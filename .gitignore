@@ -1,0 +1,15 @@
+# Private notes and third-party reference code (kept locally, never published)
+ideas.txt
+notes/
+references/
+toolkit/
+_to_delete/
+
+# Build and tooling
+node_modules/
+dist/
+.vite/
+.env
+.env.*
+.DS_Store
+Thumbs.db

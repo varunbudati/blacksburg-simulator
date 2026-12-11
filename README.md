@@ -1,0 +1,41 @@
+# VT Campus Simulator
+
+An open, community-built 3D simulator of Virginia Tech's Blacksburg campus that runs in the browser.
+Walk the Drillfield, explore the buildings, and add the Hokie traditions you care about.
+
+> **Status:** planning. Nothing is playable yet. Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+> Unofficial fan project. Not affiliated with or endorsed by Virginia Tech.
+
+## Goals
+
+- A walkable, recognizable VT campus built from open map and elevation data
+- Hokie traditions and mini-games that students, alumni and visitors will enjoy
+- Open to contributions: anyone can add a building, a landmark or a mini-game
+
+## Planned stack
+
+Based on how other open campus simulators are built (see [docs/RESEARCH.md](docs/RESEARCH.md)):
+
+- [three.js](https://threejs.org/) + [Vite](https://vite.dev/), plain JavaScript
+- Building footprints from [OpenStreetMap](https://www.openstreetmap.org/); terrain from USGS 3DEP elevation data
+- Static hosting (GitHub Pages, Vercel or Netlify); multiplayer later
+
+## Ideas on the table
+
+- Explore the Drillfield, Burruss, War Memorial Chapel, Lane Stadium, Torgersen, Newman Library and the dorms
+- Gobbler Night, the Lane Stadium "Enter Sandman" jump, the Corps of Cadets on the Upper Quad
+- Ut Prosim service quests, Blacksburg Transit routes, downtown Main Street and College Avenue
+
+Have a better idea? [Open an issue](../../issues/new/choose).
+
+## Related projects
+
+- [Hokie Simulator](https://hokiesimulator.com/), an existing VT campus simulator by Nikhil Jivan
+- [Campus Simulators](https://stanfordsimulator.com/world/), a globe of campus simulators from schools around the world
+
+## License
+
+Code is released under the [MIT License](LICENSE). Map data © OpenStreetMap contributors, available under the
+[Open Database License](https://www.openstreetmap.org/copyright). Virginia Tech names, logos and marks belong to
+Virginia Tech and are not covered by this license.
