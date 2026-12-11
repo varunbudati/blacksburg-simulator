@@ -34,6 +34,10 @@ Have a better idea? [Open an issue](../../issues/new/choose).
 - [Hokie Simulator](https://hokiesimulator.com/), an existing VT campus simulator by Nikhil Jivan
 - [Campus Simulators](https://stanfordsimulator.com/world/), a globe of campus simulators from schools around the world
 
+## AI use
+
+AI tools helped with research and project setup. All contributions are reviewed by people before they're merged.
+
 ## License
 
 Code is released under the [MIT License](LICENSE). Map data © OpenStreetMap contributors, available under the
