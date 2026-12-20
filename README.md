@@ -1,7 +1,7 @@
-# VT Campus Simulator
+# Blacksburg Simulator
 
-An open, community-built 3D simulator of Virginia Tech's Blacksburg campus that runs in the browser.
-Walk the Drillfield, explore the buildings, and add the Hokie traditions you care about.
+An open, community-built 3D simulator of Blacksburg, Virginia and the Virginia Tech campus that runs in the browser.
+It starts with campus and grows to cover the whole town. Walk the Drillfield, head down Main Street, and add the Hokie traditions you care about.
 
 > **Status:** planning. Nothing is playable yet. Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -9,7 +9,8 @@ Walk the Drillfield, explore the buildings, and add the Hokie traditions you car
 
 ## Goals
 
-- A walkable, recognizable VT campus built from open map and elevation data
+- A walkable, recognizable VT campus and Blacksburg, built from open map and elevation data
+- Campus first, then downtown, then the rest of town
 - Hokie traditions and mini-games that students, alumni and visitors will enjoy
 - Open to contributions: anyone can add a building, a landmark or a mini-game
 

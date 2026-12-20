@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping build the VT Campus Simulator. Every kind of contribution counts: ideas, building models,
+Thanks for helping build the Blacksburg Simulator. Every kind of contribution counts: ideas, building models,
 mini-games, bug reports, docs and testing.
 
 ## Ways to help

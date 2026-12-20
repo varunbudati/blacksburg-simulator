@@ -13,3 +13,8 @@ dist/
 .env.*
 .DS_Store
 Thumbs.db
+
+# Local AI tool settings (kept private)
+.claude/
+CLAUDE.md
+CLAUDE.local.md
