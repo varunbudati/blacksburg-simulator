@@ -1,0 +1,123 @@
+# Design
+
+An unofficial, walkable 3D version of Blacksburg, Virginia that runs in a web browser on a laptop or a phone. It is built from real map and elevation data, so the ground, the roads and the buildings are where they are in town.
+
+This document describes how it should look, what it covers, how fast it should run, and how it is controlled.
+
+## Styles and quality
+
+Two independent choices decide which version a person runs. Both are read once at start, and changing one reloads the page.
+
+- **Style** is the art direction. It is a single module in `src/styles/` holding a palette, the light, the fog and a few facade switches. Code outside `src/styles/` never contains a colour; it asks the active style for a colour by role (`wall`, `roof`, `grass`, `accent` and so on). A new style is therefore a new file, with no change to the world or the character.
+- **Quality** is `auto`, `smooth` or `detailed`. `auto` picks from the device. Until the quality profiles exist, everything runs as `detailed`.
+
+Both can be set in the address with `?style=classic&quality=smooth`. A valid address value wins, then the last stored choice, then the first style and `auto`.
+
+## The Classic style
+
+Clean and stylised, with simple shapes that read well on a small screen. The mood is a clear early-autumn afternoon: warm sun low in the south-west, cool soft-edged shade, and a pale haze toward the hills.
+
+- **Walls** are Hokie Stone greys, with warm tan and pink variation from building to building.
+- **Roofs** are slate grey, with pale limestone trim.
+- **Ground** is green lawn, with paved areas in warm stone.
+- **Trees** are mostly green, with some orange and red ones for autumn.
+- **Maroon and orange** appear only on the character and the interface. They are never used on the world.
+
+### Palette
+
+| Role | Value | Use |
+|---|---|---|
+| `ground` | `#a3b574` | Open ground with no other cover |
+| `grass` | `#8db46a` | Lawns |
+| `wood` | `#6f9a5a` | Wooded areas |
+| `water` | `#7fb0c4` | Ponds |
+| `pitch` | `#79b05f` | Sports fields |
+| `paving` | `#cfc8bb` | Plazas and courts |
+| `parking` | `#a9a7a3` | Car parks |
+| `road` | `#9d9c9a` | Roads |
+| `walk` | `#dcd3c2` | Footpaths |
+| `steps` | `#cbc3b4` | Steps |
+| `mall` | `#d8cdb8` | Wide pedestrian malls |
+| `stream` | `#8bb8c9` | Streams |
+| `wall` | `#9b948a` | Hokie Stone grey |
+| `wallAlt` | `#b79f88` | Warm tan stone |
+| `wallRose` | `#b39791` | Pink-toned stone |
+| `roof` | `#5f666e` | Slate roofs |
+| `trim` | `#e4dccb` | Limestone trim |
+| `base` | `#857f76` | Base course along the ground |
+| `glass` | `#6f8794` | Windows |
+| `trunk` | `#6e5a46` | Tree trunks |
+| `leaf` | `#7fae55`, `#6d9c4c`, `#93b85c` | Green crowns |
+| `leafWarm` | `#d9822b`, `#b9472f` | Orange and red crowns |
+| `needle` | `#4d7a52` | Conifers |
+| `skyTop` | `#5f9fe0` | Sky overhead |
+| `skyMid` | `#9cc7ec` | Sky at mid height |
+| `horizon` | `#d6e4ea` | Pale haze at the horizon |
+| `horizonSun` | `#f3e6c8` | Warm glow toward the sun |
+| `sun` | `#fff1cf` | Sun disc and halo |
+| `accent` | `#861F41` | Maroon: character and interface |
+| `accent2` | `#E5751F` | Orange: character and interface |
+
+### Light and fog
+
+| Value | Setting | Meaning |
+|---|---|---|
+| `sunAzimuth` | 225 | Degrees clockwise from north: south-west |
+| `sunElevation` | 38 | Degrees above the horizon: a low afternoon sun |
+| `shade` | 0.60, 0.67, 0.82 | Colour multiplier in shade; cool, borrowed from the sky |
+| `edge` | 0.55 | How hard the line between lit and shaded is, 0 soft to 1 cel-shaded |
+| `sunTint` | 1.0, 0.95, 0.86 | Warm tint on lit surfaces |
+| `bounce` | 0.08, 0.06, 0.04 | Warm light bounced from the ground onto walls |
+| fog `density` | 0.0007 | Distance haze |
+| fog `height` | 0.00012 | Extra haze near the ground |
+| fog `falloff` | 0.025 | How quickly the ground haze thins with height, per metre |
+| fog `max` | 0.85 | Most the haze can cover a distant shape |
+| fog `desat` | 0.12 | How much colour drains from distant shapes |
+
+Facade switches: windows, floor lines and a base course are all on.
+
+Shade keeps the hue of the surface it falls on, and is never brighter than about 60% of the lit side. Distance haze takes the colour of the sky at the horizon, so ground and buildings melt into it without a seam.
+
+## The Phase 1 area
+
+A 2 km by 2 km square of campus around the Drillfield. In metres from the origin (the centre of the Drillfield), it runs from 1024 m west to 1024 m east, and from 768 m north to 1280 m south. Terrain comes from public elevation data, and buildings, paths and land cover come from OpenStreetMap, all prepared ahead of time by scripts in `tools/` and served as static files.
+
+Early on, the player stands on a flat field at the origin, facing Burruss Hall. Real terrain and data arrive in later steps.
+
+### Landmarks
+
+Most buildings are generated from their outlines. A few are built by hand:
+
+- **Burruss Hall**
+- **The War Memorial and the Pylons**, treated as one landmark
+
+The teleport map also lists the Drillfield, Lane Stadium and the Duck Pond.
+
+## Budgets
+
+| Item | Budget |
+|---|---|
+| First load, everything except tiles plus the tiles around the start | under 15 MB |
+| One tile of map data | under 250 KB |
+| Draw calls at the start view, Detailed | 250 or fewer |
+| Triangles at the start view, Detailed | 1.2 million or fewer |
+| One hand-built landmark | 20,000 triangles and 3 draw calls or fewer |
+| Frame time at the start view on a mid-range laptop | 12 ms or less |
+| Phones | playable on a recent phone |
+
+## Controls
+
+| Input | Action |
+|---|---|
+| W A S D or arrow keys | Walk |
+| Shift | Run |
+| Mouse | Look around (the pointer is captured; if the browser refuses, drag to look instead) |
+
+Touch controls for phones come in a later step.
+
+## Rules
+
+- "© OpenStreetMap contributors" is visible on screen at all times.
+- No official Virginia Tech logos, wordmarks or mascot art. The character and interface use original art in maroon and orange.
+- The start screen says the project is unofficial.
+- All links in the built site are relative, so it works from a sub-path such as GitHub Pages.

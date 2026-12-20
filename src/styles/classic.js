@@ -1,0 +1,40 @@
+// classic.js: the first style. Clean and stylised, with simple shapes that read well on a phone, in a clear
+// early-autumn afternoon: warm sun from the south-west, cool soft-edged shade, pale haze toward the hills.
+// Hokie Stone greys with warm tan and pink variation, slate roofs, pale limestone trim, green lawns, mostly green
+// trees with some orange and red. Maroon and orange appear only on the character and the interface.
+// The same values are written out in docs/DESIGN.md.
+export default {
+  id: 'classic',
+  name: 'Classic',
+  palette: {
+    // ground paint: land-cover, path and water kinds
+    ground: '#a3b574', grass: '#8db46a', wood: '#6f9a5a', water: '#7fb0c4', pitch: '#79b05f',
+    paving: '#cfc8bb', parking: '#a9a7a3',
+    road: '#9d9c9a', walk: '#dcd3c2', steps: '#cbc3b4', mall: '#d8cdb8', stream: '#8bb8c9',
+    // buildings
+    wall: '#9b948a', wallAlt: '#b79f88', wallRose: '#b39791', wallJitter: 0.05,
+    roof: '#5f666e', trim: '#e4dccb', base: '#857f76', glass: '#6f8794',
+    // trees
+    trunk: '#6e5a46', leaf: ['#7fae55', '#6d9c4c', '#93b85c'], leafWarm: ['#d9822b', '#b9472f'], needle: '#4d7a52',
+    // sky
+    skyTop: '#5f9fe0', skyMid: '#9cc7ec', horizon: '#d6e4ea', horizonSun: '#f3e6c8', sun: '#fff1cf',
+    // character and interface only
+    accent: '#861F41', accent2: '#E5751F',
+  },
+  light: {
+    sunAzimuth: 225,            // degrees clockwise from north: south-west
+    sunElevation: 38,           // degrees above the horizon
+    shade: [0.60, 0.67, 0.82],  // colour multiplier in shade, cool
+    edge: 0.55,                 // 0 soft ... 1 cel-shaded
+    sunTint: [1.0, 0.95, 0.86], // lit surfaces = albedo * sunTint
+    bounce: [0.08, 0.06, 0.04], // warm light bounced from the ground onto walls
+  },
+  fog: {
+    density: 0.0007,   // distance haze
+    height: 0.00012,   // extra haze near the ground
+    falloff: 0.025,    // how fast the ground haze thins with height, per metre
+    max: 0.85,         // most the haze can cover
+    desat: 0.12,       // colour drained from distant shapes
+  },
+  facade: { windows: true, floorLines: true, baseCourse: true },
+};
