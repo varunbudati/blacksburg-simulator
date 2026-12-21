@@ -42,7 +42,7 @@ test('the per-tile cap holds with mapped trees counted first and the scattered t
   const { trees, stats } = run({ woods: [wood], mapped, cap: 100 });
   assert.equal(trees.filter((t) => t.tx === 0 && t.tz === 0).length, 100);
   assert.equal(stats.mapped, 30);
-  assert.equal(stats.scattered, 70);
+  assert.equal(trees.filter((t) => !t.mapped && t.tx === 0 && t.tz === 0).length, 70);
   assert.equal(stats.busiest, 100);
   const sc = trees.filter((t) => !t.mapped);
   const west = sc.filter((t) => t.xdm < 1280).length;
@@ -54,4 +54,20 @@ test('the per-tile cap holds with mapped trees counted first and the scattered t
 test('mapped trees are never thinned by the cap', () => {
   const mapped = Array.from({ length: 20 }, (_, i) => at(10 + i * 3, 10));
   assert.equal(run({ mapped, cap: 5 }).trees.length, 20);
+});
+
+test('scattered trees keep 3 m from the mapped trees that stayed, and out of blocking areas; dropped mapped trees block nothing', () => {
+  const wood = { rings: [sq(0, 0, 200, 200)] };
+  const water = [sq(100, 100, 160, 160)];
+  const mapped = [at(50, 50), at(52.5, 52.5)];
+  const { trees } = run({ woods: [wood], mapped, blockAreas: [water] });
+  const sc = trees.filter((t) => !t.mapped);
+  assert.ok(sc.length > 500);
+  for (const t of sc) {
+    assert.ok(!(t.x > 100 && t.x < 160 && t.z > 100 && t.z < 160), 'a tree in the water');
+    for (const m of mapped) assert.ok(Math.hypot(t.x - m.x, t.z - m.z) >= 3, 'a tree within 3 m of a mapped tree');
+  }
+  const dropped = run({ woods: [wood], mapped: [at(50, 50)], buildings: [[sq(40, 40, 60, 60)]] });
+  assert.equal(dropped.stats.droppedInBuildings, 1);
+  assert.ok(dropped.trees.some((t) => Math.hypot(t.x - 50, t.z - 50) < 3) === false, 'the building keeps trees out anyway');
 });

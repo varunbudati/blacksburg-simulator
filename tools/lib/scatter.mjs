@@ -1,12 +1,17 @@
-// scatter.mjs: trees for the wooded areas of the map. A jittered 7 m grid anchored at the world origin, thinned by
-// low-frequency noise so woods have thick and thin patches, and kept clear of buildings and paths.
+// scatter.mjs: trees for the wooded areas of the map, about 200 per hectare. Candidate points sit one per 4 m grid cell,
+// anchored at the world origin, each at a random place inside its cell, so the pattern has no rows. A candidate is kept
+// with a chance set by low-frequency noise (140 to 260 trees per hectare), and the kept ones are then accepted in rank
+// order with a 3 m exclusion (a hard-core point pattern), so trees are never closer than 3 m. Candidates are kept clear
+// of buildings, water, pitches, paving, parking, paths and mapped trees.
 //
 // Pure and deterministic: the same woods, blockers and seed give the same list. Every position comes from a grid cell,
 // so a wood cut by a tile edge still agrees on both sides, and two woods that overlap never double a tree.
 
-const CELL = 7;          // metres between grid points
-const JITTER = 1.9;      // a point moves at most this far from its cell centre in x and z: neighbours stay 3.2 m apart
-const NOISE_SCALE = 60;  // metres between noise lattice points
+const CELL = 4;          // metres: one candidate per grid cell
+const MIN_GAP = 3.1;     // metres between trees (3 m, plus the 0.1 m the tile data rounds to)
+const DENSITY_LO = 140, DENSITY_HI = 260; // trees per hectare, varied by noise
+const CALIBRATION = 1.25; // candidates are kept at this multiple of the target, because the exclusion removes some
+const NOISE_SCALE = 80;  // metres between noise lattice points
 const TILE = 256;
 const BUILDING_CLEAR = 1;  // metres kept clear around a building wall
 const PATH_CLEAR = 1;      // metres kept clear beyond half a path's width
@@ -84,50 +89,69 @@ function insideAny(rings, x, z) {
 
 // woods:    [{ rings: [outer, ...holes], leaf? }] flat [x, z, ...] rings in world metres; leaf 0 broadleaf, 1 conifer,
 //           absent means about 1 in 4 conifer by position.
-// blockers: { rings: [flat ring, ...], lines: [{ pts, w }] }: building rings and path lines with their width in metres.
+// blockers: { rings, lines, points }. rings: flat rings, or polygons given as an array of flat rings (outer first, then
+//           holes), for buildings and for water, pitch, paving and parking areas; lines: [{ pts, w }] path lines with
+//           their width in metres; points: [[x, z], ...] mapped trees, each keeping 3 m clear.
 // Returns [[x, z, h, kind], ...] sorted by x then z. At most `cap` trees per tile of `size` metres, counting the
 // `reserved` trees already there (a Map of "tx_tz" -> count, for mapped trees): when a tile is over, the ones that
 // ranked thinnest go first, so the thinning is even across the tile.
-export function scatterTrees(woods, blockers, seed = 1, { cap = 400, reserved = new Map(), size = TILE } = {}) {
+export function scatterTrees(woods, blockers, seed = 1, { cap = 1200, reserved = new Map(), size = TILE } = {}) {
   const segs = [];
-  const ringBoxes = new Map(); // index cell -> building rings whose box touches it
-  for (const f of blockers.rings || []) {
-    for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) segs.push({ ax: f[j], az: f[j + 1], bx: f[i], bz: f[i + 1], r: BUILDING_CLEAR });
-    const b = bboxOf(f);
+  const polyBoxes = new Map(); // index cell -> polygons whose box touches it
+  for (const entry of blockers.rings || []) {
+    const poly = typeof entry[0] === 'number' ? [entry] : entry;
+    for (const f of poly) for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) segs.push({ ax: f[j], az: f[j + 1], bx: f[i], bz: f[i + 1], r: BUILDING_CLEAR });
+    const b = bboxOf(poly[0]);
     for (let j = Math.floor(b.z0 / INDEX_CELL); j <= Math.floor(b.z1 / INDEX_CELL); j++) for (let i = Math.floor(b.x0 / INDEX_CELL); i <= Math.floor(b.x1 / INDEX_CELL); i++) {
       const k = `${i},${j}`;
-      (ringBoxes.get(k) || ringBoxes.set(k, []).get(k)).push(f);
+      (polyBoxes.get(k) || polyBoxes.set(k, []).get(k)).push(poly);
     }
   }
   for (const l of blockers.lines || []) {
     const r = l.w / 2 + PATH_CLEAR;
     for (let i = 0; i + 3 < l.pts.length; i += 2) segs.push({ ax: l.pts[i], az: l.pts[i + 1], bx: l.pts[i + 2], bz: l.pts[i + 3], r });
   }
+  for (const [x, z] of blockers.points || []) segs.push({ ax: x, az: z, bx: x, bz: z, r: MIN_GAP });
   const nearSegment = segmentIndex(segs);
   const blocked = (x, z) => {
-    for (const f of ringBoxes.get(`${Math.floor(x / INDEX_CELL)},${Math.floor(z / INDEX_CELL)}`) || []) if (insideAny([f], x, z)) return true;
+    for (const poly of polyBoxes.get(`${Math.floor(x / INDEX_CELL)},${Math.floor(z / INDEX_CELL)}`) || []) if (insideAny(poly, x, z)) return true;
     return nearSegment(x, z);
   };
 
-  const done = new Set(); // grid cells already holding a tree: woods may overlap
-  const found = [];       // { x, z, kind, rank }
+  // candidates: one per cell, deduplicated across overlapping woods
+  const cands = new Map();
   for (const wood of woods) {
     const b = bboxOf(wood.rings[0]);
-    for (let j = Math.floor(b.z0 / CELL) - 1; j <= Math.ceil(b.z1 / CELL); j++) {
-      for (let i = Math.floor(b.x0 / CELL) - 1; i <= Math.ceil(b.x1 / CELL); i++) {
+    for (let j = Math.floor(b.z0 / CELL); j <= Math.floor(b.z1 / CELL); j++) {
+      for (let i = Math.floor(b.x0 / CELL); i <= Math.floor(b.x1 / CELL); i++) {
         const key = `${i},${j}`;
-        if (done.has(key)) continue;
-        const x = (i + 0.5) * CELL + (cellHash(i, j, seed) * 2 - 1) * JITTER;
-        const z = (j + 0.5) * CELL + (cellHash(i, j, seed + 1) * 2 - 1) * JITTER;
+        if (cands.has(key)) continue;
+        const x = (i + cellHash(i, j, seed)) * CELL, z = (j + cellHash(i, j, seed + 1)) * CELL;
         if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1 || !insideAny(wood.rings, x, z)) continue;
-        const density = 0.1 + 0.28 * noise(x, z, seed);
+        const perHa = DENSITY_LO + (DENSITY_HI - DENSITY_LO) * noise(x, z, seed);
+        const keep = Math.min(1, (perHa * CALIBRATION * CELL * CELL) / 10000);
         const u = cellHash(i, j, seed + 2);
-        if (u >= density || blocked(x, z)) continue;
-        done.add(key);
+        if (u >= keep || blocked(x, z)) continue;
         const kind = wood.leaf === 0 || wood.leaf === 1 ? wood.leaf : cellHash(i, j, seed + 3) < 0.25 ? 1 : 0;
-        found.push({ x, z, kind, rank: u / density });
+        cands.set(key, { x, z, kind, rank: u / keep, i, j });
       }
     }
+  }
+
+  // hard-core thinning: best rank first, a candidate is dropped if an accepted tree is within MIN_GAP
+  const order = [...cands.values()].sort((p, q) => p.rank - q.rank || p.i - q.i || p.j - q.j);
+  const accepted = new Map(); // 4 m cell -> accepted trees in it
+  const found = [];
+  for (const c of order) {
+    let clash = false;
+    for (let dj = -1; dj <= 1 && !clash; dj++) {
+      for (let di = -1; di <= 1 && !clash; di++) {
+        for (const t of accepted.get(`${c.i + di},${c.j + dj}`) || []) if (Math.hypot(t.x - c.x, t.z - c.z) < MIN_GAP) { clash = true; break; }
+      }
+    }
+    if (clash) continue;
+    (accepted.get(`${c.i},${c.j}`) || accepted.set(`${c.i},${c.j}`, []).get(`${c.i},${c.j}`)).push(c);
+    found.push(c);
   }
 
   const perTile = new Map();

@@ -277,7 +277,9 @@ export function buildModel() {
   const { trees, stats: treeStats } = assembleTrees({
     mapped, tileRange: config.tileRange, size: SIZE,
     woods: areas.filter((a) => a.k === 'wood').map((a) => ({ rings: a.rings, leaf: a.leaf })),
-    buildings: records.map((r) => r.rings), paths,
+    buildings: records.map((r) => r.rings),
+    blockAreas: areas.filter((a) => ['water', 'pitch', 'paving', 'parking'].includes(a.k)).map((a) => a.rings),
+    paths,
   });
 
   const lost = [...warnings].map(([id, n]) => `relation ${id} lost ${n} way(s) that did not close into a ring`);
