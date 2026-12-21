@@ -4,7 +4,8 @@
 // thin wrapper that fetches both and adds fetchTile(key, signal), which the streamer uses to download tile heights.
 import { readPack } from '../shared/binpack.js';
 import { latticeHeight } from '../shared/heightfield.js';
-import { pointInRings } from '../shared/poly.js';
+import { pointInRings, pointInside } from '../shared/poly.js';
+import { ceilingAt, BAND_REACH } from '../shared/tiledata.js';
 import { tileOf, tileKey, tileOrigin, TILE_SIZE } from '../shared/tilegrid.js';
 
 const NEAR_N = 65; // heights per side of a tile: 64 cells of 4 m, plus the shared edge
@@ -63,14 +64,147 @@ export function makeStore(manifest, farPack) {
     return COVER_KINDS[cover[j * farN + i]] || 'grass';
   };
 
+  // ---- Collision queries. The 3 x 3 tiles around a point are looked up once per tile and kept until a tile is added
+  // or removed, so a movement substep allocates nothing.
+  let version = 0;
+  const EMPTY = new Float32Array(0);
+  const around = { tx: NaN, tz: NaN, version: -1, tiles: [], walls: [] };
+  const nearTiles = (x, z) => {
+    const tx = Math.floor(x / tileSize), tz = Math.floor(z / tileSize);
+    if (around.tx !== tx || around.tz !== tz || around.version !== version) {
+      around.tx = tx; around.tz = tz; around.version = version;
+      around.tiles.length = 0;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const t = tiles.get(tileKey(tx + dx, tz + dz)); if (t) around.tiles.push(t); }
+      around.walls.length = 0;
+      for (const t of around.tiles) around.walls.push(t.walls || EMPTY);
+    }
+    return around;
+  };
+
+  // The wall arrays of the 3 x 3 tiles around a point. A tile whose walls were replaced since the lookup is picked up.
+  const wallsNear = (x, z) => {
+    const a = nearTiles(x, z);
+    for (let i = 0; i < a.tiles.length; i++) { const w = a.tiles[i].walls || EMPTY; if (w !== a.walls[i]) a.walls[i] = w; }
+    return a.walls;
+  };
+
+  // Records with passages, with a padded box around their bands, per tile: ceilingAt skips most of them without work.
+  const passCache = new WeakMap();
+  const passRecords = t => {
+    let c = passCache.get(t);
+    if (!c || c.records !== t.records) {
+      const list = [];
+      for (const rec of t.records || []) {
+        if (!rec.gaps.length) continue;
+        const e = { rec, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+        for (const g of rec.gaps) {
+          const pad = g.w / 2 + BAND_REACH + 0.2;
+          e.minX = Math.min(e.minX, g.ax, g.bx) - pad; e.maxX = Math.max(e.maxX, g.ax, g.bx) + pad;
+          e.minZ = Math.min(e.minZ, g.az, g.bz) - pad; e.maxZ = Math.max(e.maxZ, g.az, g.bz) + pad;
+        }
+        list.push(e);
+      }
+      c = { records: t.records, list };
+      passCache.set(t, c);
+    }
+    return c.list;
+  };
+
+  // The highest passage ceiling over the point among the records of the 3 x 3 tiles, or null.
+  const ceilingAtPoint = (x, z) => {
+    const a = nearTiles(x, z);
+    let best = null;
+    for (let i = 0; i < a.tiles.length; i++) {
+      const list = passRecords(a.tiles[i]);
+      for (let k = 0; k < list.length; k++) {
+        const e = list[k];
+        if (x < e.minX || x > e.maxX || z < e.minZ || z > e.maxZ) continue;
+        const c = ceilingAt(e.rec.gaps, x, z);
+        if (c !== null && (best === null || c > best)) best = c;
+      }
+    }
+    return best;
+  };
+
+  // True inside a building footprint (not in a passage band) of the 3 x 3 tiles, or inside the outer ring of a water area
+  // of the tile that holds the point. A water island counts: nothing connects it to the shore.
+  const inside = (x, z) => {
+    const tx = Math.floor(x / tileSize), tz = Math.floor(z / tileSize);
+    const own = tiles.get(tileKey(tx, tz));
+    if (own && own.json && own.json.a) {
+      const lx = (x - tx * tileSize) * 10, lz = (z - tz * tileSize) * 10;
+      for (const area of own.json.a) if (area.k === 'water' && pointInRings([area.r[0]], lx, lz)) return true;
+    }
+    const a = nearTiles(x, z);
+    for (let i = 0; i < a.tiles.length; i++) {
+      const recs = a.tiles[i].records;
+      if (!recs) continue;
+      for (let k = 0; k < recs.length; k++) {
+        const rec = recs[k];
+        if (pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null)) return true;
+      }
+    }
+    return false;
+  };
+
+  // The outer ring of the building footprint (not a passage band) that holds the point, or null.
+  const footprintAt = (x, z) => {
+    const a = nearTiles(x, z);
+    for (let i = 0; i < a.tiles.length; i++) {
+      for (const rec of a.tiles[i].records || []) {
+        if (pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null)) return rec.rings[0];
+      }
+    }
+    return null;
+  };
+
+  const record = id => {
+    for (const t of tiles.values()) for (const rec of t.records || []) if (rec.id === id) return rec;
+    return null;
+  };
+
+  const edgeDistance = (rings, x, z) => {
+    let best = Infinity;
+    for (const f of rings) {
+      for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) {
+        const dx = f[i] - f[j], dz = f[i + 1] - f[j + 1], l2 = dx * dx + dz * dz;
+        const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - f[j]) * dx + (z - f[j + 1]) * dz) / l2)) : 0;
+        best = Math.min(best, Math.hypot(x - f[j] - dx * t, z - f[j + 1] - dz * t));
+      }
+    }
+    return best;
+  };
+
+  // A point strictly inside the record's footprint and outside its passage bands, as far from the edges as the search finds;
+  // null when its tile is not loaded or no such point exists.
+  const pointInsideRecord = id => {
+    const rec = record(id);
+    if (!rec) return null;
+    const ok = (x, z) => pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null);
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < rec.rings[0].length; i += 2) {
+      minX = Math.min(minX, rec.rings[0][i]); maxX = Math.max(maxX, rec.rings[0][i]);
+      minZ = Math.min(minZ, rec.rings[0][i + 1]); maxZ = Math.max(maxZ, rec.rings[0][i + 1]);
+    }
+    const candidates = [pointInside(rec.rings)];
+    for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) candidates.push([minX + ((maxX - minX) * (i + 0.5)) / 17, minZ + ((maxZ - minZ) * (j + 0.5)) / 17]);
+    let best = null, bestD = 0;
+    for (const c of candidates) {
+      if (!ok(c[0], c[1])) continue;
+      const d = edgeDistance(rec.rings, c[0], c[1]);
+      if (d > bestD) { bestD = d; best = c; }
+    }
+    return best;
+  };
+
   return {
-    manifest, worldBounds, coverAt,
+    manifest, worldBounds, coverAt, wallsNear, inside, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt,
     far: { h: far, n: farN, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },
     tile: key => tiles.get(key),
-    addTile: (key, data) => { tiles.set(key, data); },
-    removeTile: key => { tiles.delete(key); },
+    addTile: (key, data) => { tiles.set(key, data); version++; },
+    removeTile: key => { tiles.delete(key); version++; },
     fetchTile: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
   };
 }

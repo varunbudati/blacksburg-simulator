@@ -1,4 +1,6 @@
 export const TILE_SIZE = 256;
+// Paths and land-cover areas are clipped to each tile plus this margin (metres). The bake and the collision walls share it.
+export const CLIP_MARGIN = 8;
 
 export const tileOf = (x, z) => [Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE)];
 export const tileKey = (tx, tz) => `${tx}_${tz}`;

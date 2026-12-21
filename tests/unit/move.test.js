@@ -69,3 +69,25 @@ test('phase counts strides', () => {
   assert.ok(Math.abs(s.phase - walked / (2 * MOVE.STRIDE)) < 1e-9);
   assert.ok(Math.abs(s.phase - 2) < 0.05, `phase ${s.phase}`);
 });
+
+test('resolve is asked for the player radius, once per piece', () => {
+  const radii = [];
+  const env = { ...flat(), resolve: (x, z, r) => { radii.push(r); return [x, z]; } };
+  stepPlayer(rest(), intent({ moveZ: 1, run: true }), 0, 2, env); // a long frame is cut to DT_MAX, then to short pieces
+  assert.ok(radii.length >= 1 && radii.every(r => r === MOVE.RADIUS));
+});
+
+test('never steps inside', () => {
+  // Nothing blocks the way except `inside`: the guard alone must keep the player out of x > 0.
+  const inside = x => x > 0;
+  const env = { ...flat(), inside: (x) => inside(x) };
+  let s = { ...rest(), x: -1 };
+  for (let i = 0; i < 120; i++) { s = stepPlayer(s, intent({ moveZ: 1, run: true }), Math.PI / 2, 1 / 60, env); assert.ok(s.x <= 0, `x ${s.x}`); }
+  // Against the world edge: the clamp (maxX 0.2) would carry the player to x = 0.2, which is inside.
+  const edge = { ...env, worldBounds: { ...WIDE, maxX: 0.2 } };
+  s = { ...rest(), x: -1 };
+  for (let i = 0; i < 120; i++) { s = stepPlayer(s, intent({ moveZ: 1, run: true }), Math.PI / 2, 1 / 60, edge); assert.ok(s.x <= 0, `x ${s.x}`); }
+  // A player already inside can still move.
+  s = stepPlayer({ ...rest(), x: 5 }, intent({ moveZ: 1 }), Math.PI / 2, 1 / 60, env);
+  assert.ok(s.x > 5);
+});

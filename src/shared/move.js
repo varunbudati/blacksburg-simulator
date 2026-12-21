@@ -3,7 +3,9 @@
 // stepPlayer(state, intent, viewYaw, dt, env) -> new state
 //   state   { x, y, z, yaw, vx, vz, phase }
 //   intent  { moveX, moveZ, ... }  moveX and moveZ run -1 to 1, with right and forward positive
-//   env     { heightAt(x, z), resolve(x, z, r) -> [x, z], worldBounds }
+//   env     { heightAt(x, z), resolve(x, z, r) -> [x, z], worldBounds, inside(x, z)? }
+//           `inside`, when given, is true where the player may not stand: a piece of the move that would end there from
+//           outside is dropped, so no corner case of the walls and no world-edge clamp can carry the player in.
 // World axes: +x east, +z south. viewYaw 0 looks north and grows clockwise seen from above, so forward is
 // (sin viewYaw, -cos viewYaw) and right is (cos viewYaw, sin viewYaw).
 
@@ -43,16 +45,22 @@ export function stepPlayer(state, intent, viewYaw, dt, env) {
 
   // Apply the distance in short pieces so a wall can never be skipped.
   const pieces = Math.max(1, Math.ceil(Math.hypot(dx, dz) / SUBSTEP));
-  let x = state.x, z = state.z;
-  for (let i = 0; i < pieces; i++) {
-    [x, z] = env.resolve(x + dx / pieces, z + dz / pieces, RADIUS);
-  }
-
   const b = env.worldBounds;
-  const cx = Math.min(Math.max(x, b.minX), b.maxX);
-  const cz = Math.min(Math.max(z, b.minZ), b.maxZ);
-  const stopX = cx !== x, stopZ = cz !== z;
-  x = cx; z = cz;
+  let x = state.x, z = state.z, stopX = false, stopZ = false;
+  let was = env.inside ? env.inside(x, z) : false;
+  for (let i = 0; i < pieces; i++) {
+    let [nx, nz] = env.resolve(x + dx / pieces, z + dz / pieces, RADIUS);
+    const cx = Math.min(Math.max(nx, b.minX), b.maxX), cz = Math.min(Math.max(nz, b.minZ), b.maxZ);
+    const clampX = cx !== nx, clampZ = cz !== nz;
+    nx = cx; nz = cz;
+    if (env.inside) {
+      const now = env.inside(nx, nz);
+      if (now && !was) continue; // this piece would carry the player in: drop it
+      was = now;
+    }
+    x = nx; z = nz;
+    stopX = stopX || clampX; stopZ = stopZ || clampZ;
+  }
 
   const moved = Math.hypot(x - state.x, z - state.z);
   const yaw = Math.hypot(vx, vz) > 0.3 ? turnToward(state.yaw, Math.atan2(vx, -vz), 1 - Math.exp(-TURN_RATE * dt)) : state.yaw;

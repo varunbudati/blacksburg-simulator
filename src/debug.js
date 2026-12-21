@@ -15,16 +15,19 @@
 //   __sim.heightAt(x, z)        ground height in metres
 //   __sim.coverAt(x, z)         the land-cover kind at a point: grass, wood, water, pitch, paving, parking or building
 //   __sim.tileLod(key)          { detail, farTerrain, farBoxes } for a tile; farBoxes is true whenever the tile is drawn coarse
+//   __sim.inside(x, z)          true inside a building footprint (not a passage) or water
+//   __sim.pointInside(id)       a point inside that building's footprint, outside its passages; null if its tile is not loaded
+//   __sim.passages(id)          that building's passages as [{ ax, az, bx, bz, w }]; null if its tile is not loaded
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
 // Counts for things that do not exist yet (trees) are 0.
-export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, coverAt, tileLod }) {
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
 
   window.__sim = {
-    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, coverAt, tileLod,
+    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages,
     stats() {
       const { render: r, memory: m } = renderer.info;
       return {

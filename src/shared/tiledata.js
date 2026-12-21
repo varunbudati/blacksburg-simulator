@@ -162,18 +162,27 @@ function clipRing(ring, clip) {
 }
 
 // What a passage adds inside a footprint: `sides`, walls along the two edges of its band ({ x0, z0, x1, z1 } each, minus
-// the bands of `others`, the building's other passages, which cross it), and `ceilings`: the band rectangle clipped to
+// the bands of `others`, the building's other passages, which cross it); `ends`, the same for the line across each end of the
+// band (`end` is 'a' or 'b'): only the part inside the footprint, so an end that lies inside the building is closed, and
+// an oblique mouth leaves no slot; and `ceilings`: the band rectangle clipped to
 // the footprint, as a list of one polygon with holes, [outer, ...holes] (flat [x, z, ...] rings), or an empty list.
 export function passageParts(rings, gap, others = []) {
   const { ax, az, bx, bz } = reach(gap), dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
-  const sides = [], ceilings = [];
-  if (L < 1e-6) return { sides, ceilings };
+  const sides = [], ends = [], ceilings = [];
+  if (L < 1e-6) return { sides, ends, ceilings };
   const hw = gap.w / 2, nx = (dz / L) * hw, nz = (-dx / L) * hw;
   for (const s of [1, -1]) {
     const px = ax + nx * s, pz = az + nz * s, qx = bx + nx * s, qz = bz + nz * s;
     for (const [t0, t1] of insideIntervals(rings, px, pz, qx, qz)) {
       const seg = [px + (qx - px) * t0, pz + (qz - pz) * t0, px + (qx - px) * t1, pz + (qz - pz) * t1];
       for (const o of outsideBands(seg, others)) sides.push({ x0: o[0], z0: o[1], x1: o[2], z1: o[3] });
+    }
+  }
+  for (const [end, ex, ez] of [['a', ax, az], ['b', bx, bz]]) {
+    const px = ex + nx, pz = ez + nz, qx = ex - nx, qz = ez - nz;
+    for (const [t0, t1] of insideIntervals(rings, px, pz, qx, qz)) {
+      const seg = [px + (qx - px) * t0, pz + (qz - pz) * t0, px + (qx - px) * t1, pz + (qz - pz) * t1];
+      for (const o of outsideBands(seg, others)) ends.push({ x0: o[0], z0: o[1], x1: o[2], z1: o[3], end });
     }
   }
   const band = [[ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax - nx, az - nz]];
@@ -183,5 +192,5 @@ export function passageParts(rings, gap, others = []) {
     for (let k = 1; k < rings.length; k++) { const h = clipRing(rings[k], band); if (h) poly.push(h); }
     ceilings.push(poly);
   }
-  return { sides, ceilings };
+  return { sides, ends, ceilings };
 }

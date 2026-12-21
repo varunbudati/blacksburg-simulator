@@ -10,6 +10,7 @@ import { createInput } from './player/input.js';
 import { createAvatar } from './player/avatar.js';
 import { pixelRatio, profileFor, quality } from './quality.js';
 import { loadWorld } from './world/store.js';
+import { resolveCircle, segmentHit } from './shared/collide.js';
 import { TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
 import { buildingsLayer } from './world/buildings.js';
@@ -56,7 +57,10 @@ async function main() {
   const wb = store.worldBounds;
   const env = {
     heightAt: store.heightAt,
-    resolve: (x, z) => [x, z],
+    resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
+    inside: store.inside,
+    wallsNear: store.wallsNear,
+    footprintAt: store.footprintAt,
     worldBounds: { minX: wb.minX + EDGE_MARGIN, maxX: wb.maxX - EDGE_MARGIN, minZ: wb.minZ + EDGE_MARGIN, maxZ: wb.maxZ - EDGE_MARGIN },
   };
   const faceYaw = Math.atan2(BURRUSS.x, -BURRUSS.z); // viewYaw 0 looks north; this turns toward Burruss Hall
@@ -64,7 +68,7 @@ async function main() {
   let lastFailToast = -Infinity, atEdge = false, holding = false;
   const streamer = new TileStreamer({
     store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildingsLayer(new Set(), store.heightAt)],
-    onTileReady: () => player.refit(), // the ground under the player may have changed
+    onTileReady: () => { player.refit(); player.recover(); }, // the ground, and the walls, under the player may have changed
     onTileFailed: () => {
       if (performance.now() - lastFailToast < TOAST_QUIET_MS) return;
       lastFailToast = performance.now();
@@ -85,9 +89,14 @@ async function main() {
   addEventListener('orientationchange', resize);
   resize();
 
+  const camDeps = {
+    heightAt: store.heightAt,
+    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.wallsNear(ax, az)),
+    ceilingAt: store.ceilingAt,
+  };
   const render = () => {
     avatar.update(player.state);
-    updateCamera(camera, player.state, player.view, env.heightAt);
+    updateCamera(camera, player.state, player.view, camDeps);
     sky.update(camera.position);
     renderer.render(scene, camera);
   };
@@ -125,12 +134,19 @@ async function main() {
     settled: () => streamer.settled(),
     heightAt: store.heightAt,
     coverAt: store.coverAt,
+    inside: store.inside,
+    pointInside: id => store.pointInside(id),
+    passages: id => {
+      const rec = store.record(id);
+      return rec ? rec.gaps.map(g => ({ ax: g.ax, az: g.az, bx: g.bx, bz: g.bz, w: g.w })) : null;
+    },
     tileLod: key => streamer.tileLod(key),
     teleport: async (x, z) => {
       const b = env.worldBounds;
       x = Math.min(Math.max(x, b.minX), b.maxX); z = Math.min(Math.max(z, b.minZ), b.maxZ);
       await streamer.ensureNear(x, z);
       player.place(x, z);
+      player.recover();
     },
     state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov }),
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },

@@ -1,10 +1,11 @@
 // player.js: the player's state and the view direction. Movement itself is the pure stepPlayer() in shared/move.js.
-import { stepPlayer } from '../shared/move.js';
+import { stepPlayer, MOVE } from '../shared/move.js';
+import { recoverPoint } from '../shared/collide.js';
 
 const PITCH_MIN = -1.2, PITCH_MAX = 0.9;
 const TAU = 2 * Math.PI;
 
-// env is { heightAt, resolve, worldBounds }. `faceYaw` is the first view direction.
+// env is { heightAt, resolve, inside, wallsNear, footprintAt, worldBounds }; `inside(x, z)` is true where the player may not stand. `faceYaw` is the first view direction.
 export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
   let state = { x, y: env.heightAt(x, z), z, yaw: faceYaw, vx: 0, vz: 0, phase: 0 };
   const view = { yaw: faceYaw, pitch: 0 };
@@ -23,6 +24,15 @@ export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
     refit() { state = { ...state, y: env.heightAt(state.x, state.z) }; },
     // Put the player at a point, on the ground there, with no speed.
     place(x, z) { state = { ...state, x, z, y: env.heightAt(x, z), vx: 0, vz: 0 }; },
+    // If the player stands inside a building or water (a teleport, or walls that arrived around them), move them to the
+    // nearest open point just outside a wall, clear of every wall: see recoverPoint.
+    recover() {
+      if (!env.inside || !env.inside(state.x, state.z)) return;
+      const [x, z] = recoverPoint(state.x, state.z, MOVE.RADIUS, {
+        inside: env.inside, wallSets: env.wallsNear(state.x, state.z), ring: env.footprintAt ? env.footprintAt(state.x, state.z) : null,
+      });
+      state = { ...state, x, z, y: env.heightAt(x, z), vx: 0, vz: 0 };
+    },
     // Apply one frame of intent: turn the view, then move relative to it.
     update(intent, dt) {
       setView(view.yaw + (intent.lookYaw || 0), view.pitch + (intent.lookPitch || 0));

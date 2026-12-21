@@ -161,13 +161,20 @@ function addBuilding(B, rec, lv) {
   }
   for (const g of gaps) {
     const clear = g.ceil, cdx = g.bx - g.ax, cdz = g.bz - g.az, cl = Math.hypot(cdx, cdz) || 1;
-    const { sides, ceilings } = passageParts(rings, g, gaps.filter(o => o !== g));
+    const { sides, ends, ceilings } = passageParts(rings, g, gaps.filter(o => o !== g));
     for (const s of sides) {
       // Sides run from a toward b, so a wall's face points to the right of the passage. The right-hand side's wall must
       // face left, into the passage: it is drawn the other way round.
       const off = (((s.x0 + s.x1) / 2 - g.ax) * cdz - ((s.z0 + s.z1) / 2 - g.az) * cdx) / cl;
       if (off > 0) wall(B, s.x1, s.z1, s.x0, s.z0, foot, clear, base, wallTop, wallCol, PLAIN, style);
       else wall(B, s.x0, s.z0, s.x1, s.z1, foot, clear, base, wallTop, wallCol, PLAIN, style);
+    }
+    for (const s of ends) {
+      // An end wall faces into the passage: toward b for the a end, toward a for the b end. A wall drawn from p to q faces
+      // (qz - pz, -(qx - px)); the a end's face is (dx, dz) when it runs along (-dz, dx).
+      const along = ((s.x1 - s.x0) * -cdz + (s.z1 - s.z0) * cdx) * (s.end === 'a' ? 1 : -1);
+      if (along > 0) wall(B, s.x0, s.z0, s.x1, s.z1, foot, clear, base, wallTop, wallCol, PLAIN, style);
+      else wall(B, s.x1, s.z1, s.x0, s.z0, foot, clear, base, wallTop, wallCol, PLAIN, style);
     }
     for (const poly of ceilings) cap(B, poly, clear, rgb(palette.roof, 0.8), [0, -1, 0]); // seen from below
   }

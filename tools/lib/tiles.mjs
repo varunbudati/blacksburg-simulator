@@ -1,10 +1,10 @@
 import { writeFileSync } from 'node:fs';
 import { clipLineToRect, clipRingToRect, ringArea, simplifyDP } from '../../src/shared/poly.js';
-import { tileKey } from '../../src/shared/tilegrid.js';
+import { tileKey, CLIP_MARGIN } from '../../src/shared/tilegrid.js';
 import { DATA, config } from './terrain.mjs';
 
 const SIZE = config.tileSize;
-const MARGIN = 8;
+const MARGIN = CLIP_MARGIN;
 const { tx0, tz0, tx1, tz1 } = config.tileRange;
 const dm = (v) => Math.round(v * 10);
 
