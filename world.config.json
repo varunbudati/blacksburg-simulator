@@ -1,0 +1,10 @@
+{
+  "utmZone": 17,
+  "origin": { "e": 551258, "n": 4120280 },
+  "tileSize": 256,
+  "bakeStep": 2,
+  "nearStep": 4,
+  "farStep": 16,
+  "tileRange": { "tx0": -4, "tz0": -3, "tx1": 3, "tz1": 4 },
+  "osmMargin": 50
+}
