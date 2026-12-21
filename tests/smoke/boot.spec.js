@@ -22,6 +22,12 @@ test('boots clean', async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test('loading bar hides when ready', async ({ page }) => {
+  await boot(page);
+  await expect(page.locator('#loading')).toBeHidden();
+  await expect(page.locator('#start')).toBeVisible();
+});
+
 test('shows the map credit', async ({ page }) => {
   await boot(page);
   const credit = page.locator('#credit');
