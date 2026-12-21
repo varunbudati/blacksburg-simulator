@@ -18,6 +18,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm test
+      - run: npm run check:data
       - run: npx playwright install --with-deps chromium
       - run: npm run test:smoke
       - run: npm run check:dist

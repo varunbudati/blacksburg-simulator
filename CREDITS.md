@@ -4,6 +4,12 @@
 
 Map data comes from OpenStreetMap contributors, © OpenStreetMap contributors, and is available under the Open Database Licence (ODbL): https://www.openstreetmap.org/copyright
 
+## Elevation data
+
+The terrain is baked from the U.S. Geological Survey 3D Elevation Program (3DEP) 1 m lidar elevation data, which is in the U.S. public domain.
+
+Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). https://www.usgs.gov/3d-elevation-program
+
 ## Software
 
 ### three.js

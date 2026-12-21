@@ -42,5 +42,5 @@ AI tools helped with research and project setup. All contributions are reviewed 
 ## License
 
 Code is released under the [MIT License](LICENSE). Map data © OpenStreetMap contributors, available under the
-[Open Database License](https://www.openstreetmap.org/copyright). Virginia Tech names, logos and marks belong to
+[Open Database License](https://www.openstreetmap.org/copyright). Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Virginia Tech names, logos and marks belong to
 Virginia Tech and are not covered by this license.

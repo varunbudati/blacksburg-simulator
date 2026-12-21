@@ -13,7 +13,9 @@
     "preview": "vite preview",
     "test": "node --test \"tests/unit/*.test.js\"",
     "test:smoke": "vite build && playwright test",
-    "check:dist": "node tools/check-dist.mjs"
+    "check:dist": "node tools/check-dist.mjs",
+    "bake": "node tools/bake.mjs",
+    "check:data": "node tools/check-data.mjs"
   },
   "dependencies": {
     "three": "0.187.0"

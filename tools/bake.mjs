@@ -1,0 +1,25 @@
+import { demStage, terrainStage } from './lib/terrain.mjs';
+import { farStage } from './lib/far.mjs';
+
+const args = process.argv.slice(2);
+const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
+const flag = (name) => args.includes(`--${name}`);
+const stage = opt('stage');
+const STAGES = ['dem', 'terrain', 'far', 'all'];
+if (!STAGES.includes(stage)) {
+  console.error('usage: node tools/bake.mjs --stage=<dem|terrain|far|all> [--offline] [--refresh]');
+  process.exit(2);
+}
+const offline = flag('offline');
+const refresh = flag('refresh');
+const want = (s) => stage === 'all' || stage === s;
+
+try {
+  let tiff;
+  if (want('dem') || want('terrain')) tiff = await demStage({ offline, refresh });
+  if (want('terrain')) terrainStage(tiff);
+  if (want('far')) farStage();
+} catch (err) {
+  console.error(`bake failed: ${err.message}`);
+  process.exit(1);
+}
