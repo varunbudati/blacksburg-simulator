@@ -4,7 +4,7 @@
 // public build on purpose, so the production site can be tested too.
 //
 //   await __sim.ready           resolves when the first frame has been drawn
-//   __sim.state()               the player's state plus viewYaw, viewPitch and fov
+//   __sim.state()               the player's state plus viewYaw, viewPitch, fov, mode ('third' or 'first') and avatarVisible
 //   __sim.setIntent({ moveZ: 1 })   holds intent fields until __sim.setIntent(null); merged over keyboard and touch
 //   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
 //   __sim.choice()              { style, quality, profile }

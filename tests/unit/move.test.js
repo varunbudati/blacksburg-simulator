@@ -67,7 +67,7 @@ test('phase counts strides', () => {
   while (-s.z < 6) s = stepPlayer(s, it, 0, 1 / 60, flat());
   const walked = -s.z;
   assert.ok(Math.abs(s.phase - walked / (2 * MOVE.STRIDE)) < 1e-9);
-  assert.ok(Math.abs(s.phase - 2) < 0.05, `phase ${s.phase}`);
+  assert.ok(Math.abs(s.phase - 6 / (2 * MOVE.STRIDE)) < 0.05, `phase ${s.phase}`); // a 6 m walk is about 4.3 cycles at a 0.7 m step
 });
 
 test('resolve is asked for the player radius, once per piece', () => {

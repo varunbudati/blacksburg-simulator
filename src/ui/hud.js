@@ -53,6 +53,20 @@ export function onStart(onStart) {
   });
 }
 
+// The on-screen view switch. The label names the view a press switches to. `press` is called on each activation; the
+// button is not part of the canvas, so pressing it never captures the pointer or moves the player.
+export function wireCameraButton(press) {
+  const b = $('btn-camera');
+  b.addEventListener('click', e => {
+    press();
+    if (e.detail > 0) b.blur(); // after a mouse click, give the keys back to the game (Space would press it again)
+  });
+}
+
+export function setCameraButton(mode) {
+  $('btn-camera').textContent = mode === 'third' ? 'First-person view (V)' : 'Third-person view (V)';
+}
+
 export function wireReload() {
   $('reload').addEventListener('click', () => location.reload());
 }

@@ -10,7 +10,7 @@
 // (sin viewYaw, -cos viewYaw) and right is (cos viewYaw, sin viewYaw).
 
 export const MOVE = {
-  WALK: 3.6, RUN: 7.2, RADIUS: 0.35, EYE: 1.65, ACCEL: 12, SUBSTEP: 0.3, DT_MAX: 0.05, STRIDE: 1.5, STEP_UP: 0.45,
+  WALK: 3.6, RUN: 7.2, RADIUS: 0.35, EYE: 1.65, ACCEL: 12, SUBSTEP: 0.3, DT_MAX: 0.05, STRIDE: 0.7, STEP_UP: 0.45,
 };
 
 const TURN_RATE = 14; // per second: how quickly the body turns toward where it is going

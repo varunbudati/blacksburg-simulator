@@ -1,0 +1,55 @@
+import { test, expect } from '@playwright/test';
+
+async function boot(page) {
+  await page.goto('./');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.evaluate(() => window.__sim.ready);
+  await page.evaluate(() => window.__sim.settled());
+}
+
+const view = page => page.evaluate(() => { const s = window.__sim.state(); return { mode: s.mode, visible: s.avatarVisible, x: s.x, z: s.z }; });
+
+test('V switches between third and first person, and the figure hides', async ({ page }) => {
+  await boot(page);
+  await page.click('#start');
+  expect(await view(page)).toMatchObject({ mode: 'third', visible: true });
+  await page.keyboard.press('v');
+  await expect.poll(() => view(page)).toMatchObject({ mode: 'first', visible: false });
+  await page.keyboard.press('v');
+  await expect.poll(() => view(page)).toMatchObject({ mode: 'third', visible: true });
+  expect((await page.evaluate(() => window.__sim.stats())).glError).toBe(0);
+});
+
+test('the on-screen button toggles too, by mouse and by keyboard, without moving the player', async ({ page }) => {
+  await boot(page);
+  const start = await view(page);
+  await expect(page.locator('#btn-camera')).toBeVisible();
+  await page.click('#btn-camera'); // before the game starts it still switches the view, and does not start the game
+  await expect(page.locator('#start')).toBeVisible();
+  await expect.poll(() => view(page)).toMatchObject({ mode: 'first', visible: false });
+  await page.click('#btn-camera');
+  await expect.poll(() => view(page)).toMatchObject({ mode: 'third', visible: true });
+  await page.click('#start');
+  await page.evaluate(() => document.exitPointerLock?.()); // while the mouse is captured the cursor is hidden: Esc frees it
+  await expect.poll(() => page.evaluate(() => document.pointerLockElement === null)).toBe(true);
+  await page.click('#btn-camera');
+  expect(await page.evaluate(() => document.pointerLockElement === null), 'the button does not capture the mouse').toBe(true);
+  await expect.poll(() => view(page)).toMatchObject({ mode: 'first', visible: false });
+  await page.locator('#btn-camera').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => view(page)).toMatchObject({ mode: 'third', visible: true });
+  await page.evaluate(() => window.__sim.step(30));
+  const end = await view(page);
+  expect(Math.hypot(end.x - start.x, end.z - start.z)).toBeLessThan(0.01);
+});
+
+test('the figure is one draw call and under 1,500 triangles', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => window.__sim.step(2));
+  const third = await page.evaluate(() => window.__sim.stats());
+  await page.evaluate(() => window.__sim.setIntent({ toggleCamera: true }));
+  await page.evaluate(() => { window.__sim.step(1); window.__sim.setIntent(null); });
+  const first = await page.evaluate(() => window.__sim.stats());
+  expect(third.calls - first.calls).toBe(1);
+  expect(third.triangles - first.triangles).toBeLessThan(1500);
+});
