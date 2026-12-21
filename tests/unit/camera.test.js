@@ -121,3 +121,13 @@ test('the toggle flips once per press, even when the flag stays on', () => {
   assert.equal(rig.step(true), true);
   assert.equal(rig.mode, 'third');
 });
+
+test('two presses on consecutive frames give two flips', () => {
+  const rig = createRig();
+  rig.press();
+  assert.equal(rig.mode, 'first');
+  rig.press(); // the very next frame
+  assert.equal(rig.mode, 'third');
+  rig.press(); rig.press(); rig.press();
+  assert.equal(rig.mode, 'first');
+});

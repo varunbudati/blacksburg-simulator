@@ -55,8 +55,10 @@ export function createRig() {
   let mode = 'third', held = false;
   return {
     get mode() { return mode; },
+    // One press: flips the view. Every press counts, even on consecutive frames.
+    press() { mode = mode === 'third' ? 'first' : 'third'; return mode; },
     toggle() { mode = mode === 'third' ? 'first' : 'third'; return mode; },
-    // Feed the toggle flag each update: it flips on the frame the flag turns on, once per press, even if it stays on.
+    // For a flag that can stay on (the debug override): flips on the frame it turns on, once however long it is held.
     // Returns true when it flipped.
     step(flag) {
       const edge = !!flag && !held;

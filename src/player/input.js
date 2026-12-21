@@ -9,12 +9,12 @@ const MOVEMENT_KEYS = new Set([...FORWARD, ...BACK, ...LEFT, ...RIGHT]);
 export function createInput(canvas, { onNotice = () => {} } = {}) {
   const down = new Set();
   let lookYaw = 0, lookPitch = 0;
-  let enabled = false, dragging = false, noticed = false, toggleCamera = false;
+  let enabled = false, dragging = false, noticed = false, toggles = 0;
   const locked = () => document.pointerLockElement === canvas;
 
   addEventListener('keydown', e => {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') down.add('Shift');
-    if (e.code === 'KeyV' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggleCamera = true; // V: switch view
+    if (e.code === 'KeyV' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggles++; // V: switch view
     if (!MOVEMENT_KEYS.has(e.code)) return;
     down.add(e.code);
     if (enabled) e.preventDefault();
@@ -65,16 +65,16 @@ export function createInput(canvas, { onNotice = () => {} } = {}) {
 
   return {
     // Ask for the view to switch on the next frame, as the V key does (the on-screen button calls this).
-    requestToggleCamera() { toggleCamera = true; },
+    requestToggleCamera() { toggles++; },
     // Turn input on (after the start overlay) and try to capture the pointer.
     enable() { enabled = true; requestLock(); },
     // The intent for this frame. The look amounts are consumed.
     read() {
       const intent = {
         moveX: axis(RIGHT, LEFT), moveZ: axis(FORWARD, BACK), run: down.has('Shift'),
-        lookYaw, lookPitch, toggleCamera, openMap: false,
+        lookYaw, lookPitch, toggleCamera: toggles > 0, toggleCount: toggles, openMap: false,
       };
-      lookYaw = 0; lookPitch = 0; toggleCamera = false;
+      lookYaw = 0; lookPitch = 0; toggles = 0;
       return intent;
     },
   };

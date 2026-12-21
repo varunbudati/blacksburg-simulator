@@ -101,6 +101,13 @@ async function main() {
     clear: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
   };
   const switchView = () => { setCameraButton(rig.mode); avatar.object.visible = rig.mode === 'third'; };
+  // Every press of V or the button flips the view (even two on consecutive frames); a held debug flag flips it once.
+  const switchViews = (presses, held) => {
+    let flipped = false;
+    for (let i = 0; i < presses; i++) { rig.press(); flipped = true; }
+    if (rig.step(held)) flipped = true;
+    if (flipped) switchView();
+  };
   const render = () => {
     avatar.object.visible = rig.mode === 'third'; // in first person the camera is inside the head
     avatar.update(player.state);
@@ -111,8 +118,9 @@ async function main() {
   const update = dt => {
     const s = player.state;
     streamer.update(s.x, s.z);
-    const intent = mergeIntent(input.read(), override);
-    if (rig.step(intent.toggleCamera)) switchView();
+    const base = input.read();
+    const intent = mergeIntent(base, override);
+    switchViews(base.toggleCount, override && override.toggleCamera);
     const wants = intent.moveX !== 0 || intent.moveZ !== 0;
     // The ground under the player is still arriving: say so, and hold movement.
     const loading = streamer.tileState(s.x, s.z) === 'loading';
@@ -133,7 +141,7 @@ async function main() {
     if (started) update(dt);
     else {
       streamer.update(player.state.x, player.state.z);
-      if (rig.step(input.read().toggleCamera)) switchView(); // V and the button work behind the start panel too
+      switchViews(input.read().toggleCount); // V and the button work behind the start panel too
     }
     render();
   });

@@ -47,6 +47,24 @@ for (const [name, schedule, steps] of [
   });
 }
 
+// A stop begun at any moment of the walk cycle: the figure glides on until its feet come together, and no planted foot slides.
+for (const [name, run] of [['WALK', false], ['RUN', true]]) {
+  test(`feet don't slide through a stop begun at any moment of the cycle at ${name}`, () => {
+    const cycle = 2 * (run ? MOVE.STRIDE_RUN : MOVE.STRIDE_WALK) / (run ? MOVE.RUN : MOVE.WALK); // seconds
+    let worst = 0, worstAbs = 0;
+    for (let j = 0; j < 60; j++) {
+      const r = runs([[0.2, still], [run ? 1 : 0.1, go(false)], [3 + cycle * j / 60, go(run)], [2.5, still]]);
+      assert.ok(r.length >= 4, `${r.length} planted steps`);
+      for (const x of r) {
+        worst = Math.max(worst, x.slide / x.dist); worstAbs = Math.max(worstAbs, x.slide);
+        assert.ok(x.slide < 0.15 * x.dist, `offset ${j}: slid ${x.slide.toFixed(3)} m over ${x.dist.toFixed(3)} m`);
+      }
+    }
+    assert.ok(worstAbs < 0.1, `absolute slide ${worstAbs}`);
+    globalThis.__worstStop = { ...(globalThis.__worstStop || {}), [name]: [worst, worstAbs] };
+  });
+}
+
 test('natural cadence: step length grows with speed, at most 3.6 steps/s walking and 5.2 running', () => {
   const walk = strideAt(MOVE.WALK), run = strideAt(MOVE.RUN);
   assert.ok(walk >= 1.0 && walk <= 1.1, `walking step ${walk}`);
@@ -142,4 +160,46 @@ test('the limbs rest at zero when the player stands still', () => {
   a.update({ x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, phase: 0.37, step: 0 });
   for (const k of ['x', 'y', 'z', 'w']) assert.ok(Math.abs(u.uAng.value[k]) < 1e-12, `angle ${k}`);
   assert.ok(Math.abs(u.uLift.value.x) < 1e-12 && Math.abs(u.uLift.value.y) < 1e-12 && Math.abs(u.uLift.value.z) < 1e-12);
+});
+
+test('after a stop the figure is standing: step 0, the feet together, the body stopped', () => {
+  for (const run of [false, true]) {
+    let st = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
+    for (let i = 0; i < 200; i++) st = stepPlayer(st, go(run), EAST, 1 / 60, flat());
+    for (let i = 0; i < 150; i++) st = stepPlayer(st, still, EAST, 1 / 60, flat());
+    assert.equal(st.step, 0);
+    assert.ok(Math.abs(st.vx) < 1e-6, `vx ${st.vx}`);
+    const p = {};
+    limbPose(p, st.phase, st.step);
+    assert.ok(Math.abs(p.footFL) < 1e-9 && Math.abs(p.footFR) < 1e-9 && p.footYL < 1e-9 && p.footYR < 1e-9);
+  }
+});
+
+for (const [name, run] of [['WALK', false], ['RUN', true]]) {
+  test(`blocked by a wall at ${name}: standing within 0.4 s, not frozen mid-stride`, () => {
+    // a wall at x = 10: the move is resolved against it, but the velocity (as in the game) is left alone
+    const env = { ...flat(), resolve: (x, z) => [Math.min(x, 10), z] };
+    let st = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
+    let hitAt = -1;
+    for (let i = 0; i < 600 && hitAt < 0; i++) { st = stepPlayer(st, go(run), EAST, 1 / 60, env); if (st.x >= 10 - 1e-9) hitAt = i; }
+    assert.ok(hitAt > 0, 'reached the wall');
+    let stoodAt = -1;
+    for (let i = 0; i < 120; i++) { st = stepPlayer(st, go(run), EAST, 1 / 60, env); if (st.step === 0 && stoodAt < 0) stoodAt = i; }
+    assert.ok(stoodAt >= 0 && (stoodAt + 1) / 60 <= 0.4, `stood after ${(stoodAt + 1) / 60} s`);
+    assert.equal(st.step, 0, 'still standing while the key is held');
+    const p = {};
+    limbPose(p, st.phase, st.step);
+    assert.ok(Math.abs(p.footFL) < 1e-9 && Math.abs(p.footFR) < 1e-9, 'feet together');
+  });
+}
+
+test('the step follows the speed actually achieved, not the speed asked for', () => {
+  // pushing into a wall almost head-on: a little slides along it, so the ground speed is low
+  const env = { ...flat(), resolve: (x, z) => [Math.min(x, 10), z] };
+  let st = { x: 9.9, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
+  const it = { moveX: 0.25, moveZ: 0.97, run: true }; // forward is +x; a quarter of the push is sideways, along the wall
+  let va = 0;
+  for (let i = 0; i < 240; i++) { const z0 = st.z; st = stepPlayer(st, it, EAST, 1 / 60, env); va = Math.abs(st.z - z0) * 60; }
+  assert.ok(va > 0.5 && va < 5, `sliding at ${va} m/s`);
+  assert.ok(st.step <= strideAt(va) * 1.2 + 1e-6, `step ${st.step} for ${va} m/s`);
 });

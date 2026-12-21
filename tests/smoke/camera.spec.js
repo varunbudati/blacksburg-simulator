@@ -68,3 +68,13 @@ test('a held toggle intent flips once, and the button reports its state', async 
   expect(await view(page)).toMatchObject({ mode: 'third', visible: true });
   await expect(page.locator('#btn-camera')).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('two quick presses in one frame flip twice', async ({ page }) => {
+  await boot(page);
+  await page.click('#start');
+  await page.evaluate(() => { for (let i = 0; i < 2; i++) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV' })); });
+  await page.evaluate(() => window.__sim.step(3));
+  expect(await view(page)).toMatchObject({ mode: 'third', visible: true });
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV' })));
+  await expect.poll(() => view(page)).toMatchObject({ mode: 'first', visible: false });
+});
