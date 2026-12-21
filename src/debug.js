@@ -9,7 +9,7 @@
 //   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
 //   __sim.choice()              { style, quality, profile }
 //   __sim.step(n)               runs n updates at a fixed 1/60 s with the normal loop paused, then renders once
-//   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, glError
+//   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, trees, glError
 //   __sim.settled()             resolves when no tile is downloading, queued or building
 //   __sim.teleport(x, z)        waits for the area, then puts the player on the ground there
 //   __sim.heightAt(x, z)        ground height in metres
@@ -20,7 +20,7 @@
 //   __sim.passages(id)          that building's passages as [{ ax, az, bx, bz, w }]; null if its tile is not loaded
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
-// Counts for things that do not exist yet (trees) are 0.
+// stats().trees is the number of tree instances in the full-detail tiles that are built right now.
 export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
@@ -32,7 +32,7 @@ export function installDebug({ renderer, ready, state, setIntent, look, choice, 
       const { render: r, memory: m } = renderer.info;
       return {
         calls: r.calls, triangles: r.triangles, geometries: m.geometries, textures: m.textures,
-        ...tileStats(), trees: 0,
+        ...tileStats(),
         glError: gl.getError(),
       };
     },

@@ -87,6 +87,7 @@ for (const k of keys) {
   if (Object.keys(t).join() !== 'v,b,p,a,t') fail(`${k}.json keys are not v,b,p,a,t`);
   if (t.t.length % 4) fail(`${k}.json tree list is not a multiple of 4`);
   treeCount += t.t.length / 4;
+  if (t.t.length / 4 > 1200) fail(`${k}.json has ${t.t.length / 4} trees, over the 1,200 limit`);
   for (let i = 0; i < t.t.length; i += 4) {
     if (!(t.t[i] >= 0 && t.t[i] <= 2559 && t.t[i + 1] >= 0 && t.t[i + 1] <= 2559)) { fail(`${k}.json tree at ${t.t[i]}, ${t.t[i + 1]} is outside 0..2559`); break; }
   }
@@ -131,7 +132,7 @@ else {
 if (!buildingsById.has('w49151374')) fail('w49151374 (The Pylons) is missing');
 const torgersen = buildingsById.get('r1074689');
 if (!torgersen || (torgersen.g?.length ?? 0) < 2) fail(`r1074689 (Torgersen Hall) has ${torgersen?.g?.length ?? 0} passages, expected at least 2`);
-if (treeCount < 900) fail(`${treeCount} trees, expected at least 900`);
+if (treeCount < 4500 || treeCount > 6000) fail(`${treeCount} trees, expected 4,500 to 6,000 (mapped trees plus scattered woods)`);
 
 if (existsSync(`${DATA}overview.json`)) {
   const ov = JSON.parse(readFileSync(`${DATA}overview.json`, 'utf8'));

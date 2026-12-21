@@ -9,10 +9,12 @@ import { areaKind, buildingHeight, pathKind, skipBuilding } from './classify.mjs
 import { passageThrough } from './passages.mjs';
 import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
+import { assembleTrees } from './treelist.mjs';
 
 const OVERRIDES = `${ROOT}tools/overrides.json`;
 const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 const SIZE = config.tileSize;
+
 
 // -- helpers -------------------------------------------------------------------------------
 
@@ -67,13 +69,6 @@ function walk(f, step, closed) {
     acc += len;
   }
   return out;
-}
-
-function treeHash(xdm, zdm) {
-  let h = Math.imul(xdm | 0, 374761393) + Math.imul(zdm | 0, 668265263);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
 }
 
 // -- ground ---------------------------------------------------------------------------------
@@ -244,7 +239,9 @@ export function buildModel() {
 
   // areas -----------------------------------------------------------------------------------
   const areas = [];
-  const addArea = (id, k, groups) => {
+  // leaf_type of a wood: 1 conifer, 0 broadleaf, undefined when untagged or mixed (scatter then picks by position)
+  const leafOf = (tags) => (tags.leaf_type === 'needleleaved' ? 1 : tags.leaf_type === 'broadleaved' ? 0 : undefined);
+  const addArea = (id, k, groups, leaf) => {
     groups.forEach((g, i) => {
       const rings = [];
       for (let j = 0; j < g.length; j++) {
@@ -254,40 +251,39 @@ export function buildModel() {
         if (j > 0 && Math.abs(ringArea(s)) < 1) continue;
         rings.push(orient(s, j === 0));
       }
-      areas.push({ id: i === 0 ? id : `${id}_${i}`, k, rings });
+      areas.push({ id: i === 0 ? id : `${id}_${i}`, k, rings, ...(leaf === undefined ? {} : { leaf }) });
     });
   };
   for (const w of wayList) {
     const k = w.tags && areaKind(w.tags);
-    if (k && isClosed(w)) addArea(`w${w.id}`, k, [[orient(openRing(wayFlat(w)), true)]]);
+    if (k && isClosed(w)) addArea(`w${w.id}`, k, [[orient(openRing(wayFlat(w)), true)]], leafOf(w.tags));
   }
   for (const r of multipolygons) {
     const k = areaKind(r.tags);
-    if (k) addArea(`r${r.id}`, k, relGroups(r));
+    if (k) addArea(`r${r.id}`, k, relGroups(r), leafOf(r.tags));
   }
 
   // trees -----------------------------------------------------------------------------------
-  const trees = [];
-  const addTree = (x, z, tags) => {
-    // the tile comes from the rounded decimetre position, so every coordinate is in 0..2559
-    const gx = Math.round(x * 10), gz = Math.round(z * 10);
-    const tx = Math.floor(gx / (SIZE * 10)), tz = Math.floor(gz / (SIZE * 10));
-    if (tx < tx0 || tx > tx1 || tz < tz0 || tz > tz1) return;
-    const xdm = gx - tx * SIZE * 10, zdm = gz - tz * SIZE * 10;
-    trees.push({ x, z, tx, tz, xdm, zdm, h: round(7 + treeHash(xdm, zdm) * 7, 1), kind: tags.leaf_type === 'needleleaved' ? 1 : 0 });
-  };
+  const mapped = [];
   for (const [, n] of [...nodes.entries()].sort((a, b) => a[0] - b[0])) {
-    if (n.tags?.natural === 'tree') addTree(n.p[0], n.p[1], n.tags);
+    if (n.tags?.natural === 'tree') mapped.push({ x: n.p[0], z: n.p[1], kind: n.tags.leaf_type === 'needleleaved' ? 1 : 0 });
   }
   for (const w of wayList) {
     if (w.tags?.natural !== 'tree_row') continue;
     const f = dedupe(wayFlat(w));
-    if (f.length >= 4) for (const [x, z] of walk(f, 8, false)) addTree(x, z, w.tags);
+    if (f.length >= 4) for (const [x, z] of walk(f, 8, false)) mapped.push({ x, z, kind: w.tags.leaf_type === 'needleleaved' ? 1 : 0 });
   }
-  trees.sort((a, b) => a.tx - b.tx || a.tz - b.tz || a.xdm - b.xdm || a.zdm - b.zdm);
+  // scattered trees come from the unclipped woods, in world metres, so every tile that holds a tree gets it exactly once
+  const { trees, stats: treeStats } = assembleTrees({
+    mapped, tileRange: config.tileRange, size: SIZE,
+    woods: areas.filter((a) => a.k === 'wood').map((a) => ({ rings: a.rings, leaf: a.leaf })),
+    buildings: records.map((r) => r.rings),
+    blockAreas: areas.filter((a) => ['water', 'pitch', 'paving', 'parking'].includes(a.k)).map((a) => a.rings),
+    paths,
+  });
 
   const lost = [...warnings].map(([id, n]) => `relation ${id} lost ${n} way(s) that did not close into a ring`);
-  memo = { warnings: lost, osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM: ground.originElevM, buildings, paths, areas, trees, bySource };
+  memo = { warnings: lost, osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM: ground.originElevM, buildings, paths, areas, trees, treeStats, bySource };
   return memo;
 }
 
@@ -299,5 +295,6 @@ export function worldStage() {
   const c = out.totals;
   console.log(`world: ${c.b} buildings, ${c.p} path pieces, ${c.a} area pieces, ${c.t} trees in ${out.tiles.size} tiles; overview.json ${out.overviewBytes} bytes`);
   for (const w of model.warnings) console.warn(`world: warning: ${w}`);
+  if (model.treeStats) console.log(`world: trees: ${model.treeStats.mapped} mapped kept, ${model.treeStats.droppedInBuildings} dropped inside buildings, ${model.treeStats.droppedOnPaths} dropped on paths, ${model.treeStats.scattered} scattered, most in one tile ${model.treeStats.busiest}`);
   console.log(`world: height sources ${JSON.stringify(model.bySource)}`);
 }

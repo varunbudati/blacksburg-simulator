@@ -14,6 +14,7 @@ import { resolveCircle, segmentHit } from './shared/collide.js';
 import { TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
 import { buildingsLayer } from './world/buildings.js';
+import { treesLayer } from './world/trees.js';
 import { installDebug } from './debug.js';
 import { setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, setAreaLoading } from './ui/hud.js';
 
@@ -66,8 +67,9 @@ async function main() {
   const faceYaw = Math.atan2(BURRUSS.x, -BURRUSS.z); // viewYaw 0 looks north; this turns toward Burruss Hall
   const player = createPlayer({ env, x: 0, z: 0, faceYaw });
   let lastFailToast = -Infinity, atEdge = false, holding = false;
+  const trees = treesLayer(store.heightAt);
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildingsLayer(new Set(), store.heightAt)],
+    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildingsLayer(new Set(), store.heightAt), trees],
     onTileReady: () => { player.refit(); player.recover(); }, // the ground, and the walls, under the player may have changed
     onTileFailed: () => {
       if (performance.now() - lastFailToast < TOAST_QUIET_MS) return;
@@ -130,7 +132,7 @@ async function main() {
   const ready = new Promise(r => { finish = r; });
   installDebug({
     renderer, ready, render,
-    tileStats: () => streamer.stats(),
+    tileStats: () => ({ ...streamer.stats(), trees: trees.count() }),
     settled: () => streamer.settled(),
     heightAt: store.heightAt,
     coverAt: store.coverAt,
