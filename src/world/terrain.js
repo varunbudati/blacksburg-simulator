@@ -4,10 +4,11 @@
 // near tile and its far neighbour. On a side that is the edge of the baked area the skirt reaches down to the floor
 // disc, so there is no empty space past the edge. Colours come from the active style's palette.
 import * as THREE from 'three';
-import { TILE_SIZE, tileOrigin } from '../shared/tilegrid.js';
+import { TILE_SIZE, tileOrigin, tileKey } from '../shared/tilegrid.js';
 import { palette, solidMaterial, paint } from './look.js';
 
 const SKIRT = 3;           // metres
+const NEAR_N = 65, NEAR_STEP = 4, FAR_STEP = 16;
 const DISC_DEPTH = 8;      // the floor disc sits this far below the lowest ground
 const DISC_RADIUS = 8000;
 
@@ -16,41 +17,35 @@ export const terrainMaterial = () => (material ||= solidMaterial());
 
 export const floorY = store => store.lowestY - DISC_DEPTH;
 
-// One grid of (cells + 1)^2 vertices over a 256 m square. `heightOf(x, z)` gives the ground; `normalStep` is the sample
-// spacing for normals, taken one cell beyond each edge so lighting has no seam between tiles.
-function buildGrid(store, tx, tz, cells, heightOf) {
+// One grid of (cells + 1)^2 vertices over a 256 m square. `sample(i, j)` gives the ground height at grid node (i, j);
+// it is also asked for the ring of nodes one cell beyond each edge (i or j of -1 or cells + 1), which only the normals
+// use, so lighting has no seam between tiles. mesh.userData.refresh() redoes the normals along the four edges.
+function buildGrid(store, tx, tz, cells, sample) {
   const step = TILE_SIZE / cells, n = cells + 1;
   const [ox, oz] = tileOrigin(tx, tz);
   const r = store.manifest.tileRange;
   const edge = [tz === r.tz0, tx === r.tx1, tz === r.tz1, tx === r.tx0]; // north, east, south, west: edge of the area
   const floor = floorY(store);
 
-  const skirtCount = 4 * n;
-  const total = n * n + skirtCount;
+  const total = n * n + 4 * n;
   const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3);
 
+  const setNormal = (i, j) => {
+    const nx = sample(i - 1, j) - sample(i + 1, j);
+    const nz = sample(i, j - 1) - sample(i, j + 1);
+    const len = Math.hypot(nx, 2 * step, nz), k = (j * n + i) * 3;
+    nor[k] = nx / len; nor[k + 1] = 2 * step / len; nor[k + 2] = nz / len;
+  };
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
-      const x = ox + i * step, z = oz + j * step, k = (j * n + i) * 3;
-      const y = heightOf(x, z);
-      pos[k] = x; pos[k + 1] = y; pos[k + 2] = z;
-      const nx = heightOf(x - step, z) - heightOf(x + step, z);
-      const nz = heightOf(x, z - step) - heightOf(x, z + step);
-      const len = Math.hypot(nx, 2 * step, nz);
-      nor[k] = nx / len; nor[k + 1] = 2 * step / len; nor[k + 2] = nz / len;
+      const k = (j * n + i) * 3;
+      pos[k] = ox + i * step; pos[k + 1] = sample(i, j); pos[k + 2] = oz + j * step;
+      setNormal(i, j);
     }
   }
 
   // Border vertices in clockwise order seen from above, side by side: north (west to east), east (north to south),
   // south (east to west), west (south to north). Side s owns skirt vertices starting at n * n + s * n.
-  const index = new Uint32Array(cells * cells * 6 + 4 * cells * 6);
-  let w = 0;
-  for (let j = 0; j < cells; j++) {
-    for (let i = 0; i < cells; i++) {
-      const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-      index[w++] = a; index[w++] = c; index[w++] = b; index[w++] = c; index[w++] = d; index[w++] = b;
-    }
-  }
   const border = (side, m) => {
     switch (side) {
       case 0: return m;                       // (m, 0)
@@ -59,14 +54,29 @@ function buildGrid(store, tx, tz, cells, heightOf) {
       default: return (n - 1 - m) * n;
     }
   };
+  const index = new Uint32Array(cells * cells * 6 + 4 * cells * 6);
+  let w = 0;
+  for (let j = 0; j < cells; j++) {
+    for (let i = 0; i < cells; i++) {
+      const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+      index[w++] = a; index[w++] = c; index[w++] = b; index[w++] = c; index[w++] = d; index[w++] = b;
+    }
+  }
+  const copyNormals = side => {
+    const first = n * n + side * n;
+    for (let m = 0; m < n; m++) {
+      const p = border(side, m) * 3, q = (first + m) * 3;
+      nor[q] = nor[p]; nor[q + 1] = nor[p + 1]; nor[q + 2] = nor[p + 2];
+    }
+  };
   for (let side = 0; side < 4; side++) {
     const first = n * n + side * n;
     for (let m = 0; m < n; m++) {
       const p = border(side, m) * 3, q = (first + m) * 3;
       pos[q] = pos[p]; pos[q + 2] = pos[p + 2];
       pos[q + 1] = edge[side] ? floor : pos[p + 1] - SKIRT;
-      nor[q] = nor[p]; nor[q + 1] = nor[p + 1]; nor[q + 2] = nor[p + 2];
     }
+    copyNormals(side);
     for (let m = 0; m < cells; m++) {
       const p0 = border(side, m), p1 = border(side, m + 1), q0 = first + m, q1 = first + m + 1;
       index[w++] = p0; index[w++] = p1; index[w++] = q0; index[w++] = p1; index[w++] = q1; index[w++] = q0;
@@ -74,23 +84,43 @@ function buildGrid(store, tx, tz, cells, heightOf) {
   }
 
   const geo = new THREE.BufferGeometry();
+  const normalAttr = new THREE.BufferAttribute(nor, 3);
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  geo.setAttribute('normal', normalAttr);
   geo.setIndex(new THREE.BufferAttribute(index, 1));
   paint(geo, palette.grass);
   const mesh = new THREE.Mesh(geo, terrainMaterial());
   mesh.frustumCulled = false; // tiles are big and always near; one cull test per mesh is not worth a wrong cull
+  mesh.userData.refresh = () => {
+    for (let side = 0; side < 4; side++) {
+      for (let m = 0; m < n; m++) { const v = border(side, m); setNormal(v % n, (v / n) | 0); }
+      copyNormals(side);
+    }
+    normalAttr.needsUpdate = true;
+  };
   return mesh;
 }
 
-// Full detail: the tile's own 4 m heights (it must already be in the store).
+// Full detail. Every vertex, including the east and south edges, reads the tile's own 65 x 65 heights, so a tile looks
+// the same whatever order its neighbours arrived in. Beyond an edge (normals only) the neighbour's heights are used if
+// that tile is loaded, otherwise store.heightAt, which is the coarse surface drawn next to it.
 export function buildNearTerrain(tileData, store) {
-  return buildGrid(store, tileData.tx, tileData.tz, 64, store.heightAt);
+  const { tx, tz, heights } = tileData, N = NEAR_N, last = N - 1;
+  const [ox, oz] = tileOrigin(tx, tz);
+  const sample = (i, j) => {
+    if (i >= 0 && i < N && j >= 0 && j < N) return heights[j * N + i] / 100;
+    const dx = i < 0 ? -1 : i > last ? 1 : 0, dz = j < 0 ? -1 : j > last ? 1 : 0;
+    const nb = store.tile(tileKey(tx + dx, tz + dz));
+    if (!nb) return store.heightAt(ox + i * NEAR_STEP, oz + j * NEAR_STEP);
+    return nb.heights[(j - dz * last) * N + (i - dx * last)] / 100; // the neighbour's node on the same spot
+  };
+  return buildGrid(store, tx, tz, 64, sample);
 }
 
 // Coarse: the 16 m grid only.
 export function buildFarTerrain(store, tx, tz) {
-  return buildGrid(store, tx, tz, 16, store.farHeightAt);
+  const [ox, oz] = tileOrigin(tx, tz);
+  return buildGrid(store, tx, tz, 16, (i, j) => store.farHeightAt(ox + i * FAR_STEP, oz + j * FAR_STEP));
 }
 
 // A large flat disc in the fog colour below the lowest ground. Skirts on the edge of the area reach down to it.
@@ -109,4 +139,5 @@ export const terrainLayer = store => ({
   name: 'terrain',
   build: tileData => buildNearTerrain(tileData, store),
   dispose: mesh => mesh.geometry.dispose(),
+  refresh: mesh => mesh.userData.refresh(),
 });

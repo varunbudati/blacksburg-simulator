@@ -46,7 +46,11 @@ export function onStart(onStart) {
   const overlay = $('start');
   const go = () => { if (overlay.hidden) return; overlay.hidden = true; onStart(); };
   overlay.addEventListener('click', go);
-  addEventListener('keydown', e => { if (e.code === 'Enter' && !overlay.hidden) go(); });
+  addEventListener('keydown', e => {
+    if (e.code !== 'Enter' || overlay.hidden || !$('credits').hidden) return;
+    if (e.target instanceof Element && e.target.closest('button, a')) return; // Enter on a button or link is that control's own
+    go();
+  });
 }
 
 export function wireReload() {

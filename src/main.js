@@ -95,8 +95,8 @@ async function main() {
     streamer.update(s.x, s.z);
     const intent = mergeIntent(input.read(), override);
     const wants = intent.moveX !== 0 || intent.moveZ !== 0;
-    // The ground under the player is still arriving: hold movement and say so.
-    const loading = wants && streamer.tileState(s.x, s.z) === 'loading';
+    // The ground under the player is still arriving: say so, and hold movement.
+    const loading = streamer.tileState(s.x, s.z) === 'loading';
     if (loading) { intent.moveX = 0; intent.moveZ = 0; }
     if (loading !== holding) { holding = loading; setAreaLoading(loading); }
     player.update(intent, dt);
