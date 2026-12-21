@@ -40,7 +40,6 @@ export function makeStore(manifest, farPack) {
   };
 
   const cover = farPack.arrays.cover;
-  const r0 = r;
 
   // The land-cover kind at a point: from the tile's own areas where its JSON is loaded, from the 16 m class grid
   // otherwise. Buildings are not part of the tile areas, so under a loaded tile this answers for the ground only.
