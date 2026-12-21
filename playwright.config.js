@@ -7,7 +7,7 @@ export default defineConfig({
   testDir: 'tests/smoke',
   timeout: 90_000,
   reporter: 'list',
-  use: { baseURL: external || 'http://localhost:4173' },
+  use: { baseURL: external ? (external.endsWith('/') ? external : external + '/') : 'http://localhost:4173/' },
   webServer: external ? undefined : {
     command: 'npm run preview -- --port 4173 --strictPort',
     url: 'http://localhost:4173',

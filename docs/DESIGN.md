@@ -9,7 +9,7 @@ This document describes how it should look, what it covers, how fast it should r
 Two independent choices decide which version a person runs. Both are read once at start, and changing one reloads the page.
 
 - **Style** is the art direction. It is a single module in `src/styles/` holding a palette, the light, the fog and a few facade switches. Code outside `src/styles/` never contains a colour; it asks the active style for a colour by role (`wall`, `roof`, `grass`, `accent` and so on). A new style is therefore a new file, with no change to the world or the character.
-- **Quality** is `auto`, `smooth` or `detailed`. `auto` picks from the device. Until the quality profiles exist, everything runs as `detailed`.
+- **Quality** is `auto`, `smooth` or `detailed`. `auto` picks a profile from the device: `smooth` favours frame rate, `detailed` favours richness.
 
 Both can be set in the address with `?style=classic&quality=smooth`. A valid address value wins, then the last stored choice, then the first style and `auto`.
 
@@ -78,11 +78,11 @@ Facade switches: windows, floor lines and a base course are all on.
 
 Shade keeps the hue of the surface it falls on, and is never brighter than about 60% of the lit side. Distance haze takes the colour of the sky at the horizon, so ground and buildings melt into it without a seam.
 
-## The Phase 1 area
+## The area covered
 
-A 2 km by 2 km square of campus around the Drillfield. In metres from the origin (the centre of the Drillfield), it runs from 1024 m west to 1024 m east, and from 768 m north to 1280 m south. Terrain comes from public elevation data, and buildings, paths and land cover come from OpenStreetMap, all prepared ahead of time by scripts in `tools/` and served as static files.
+The map covers a 2 km by 2 km square of campus around the Drillfield. In metres from the origin (the centre of the Drillfield), it runs from 1024 m west to 1024 m east, and from 768 m north to 1280 m south. Terrain comes from public elevation data, and buildings, paths and land cover come from OpenStreetMap, all prepared ahead of time by scripts in `tools/` and served as static files.
 
-Early on, the player stands on a flat field at the origin, facing Burruss Hall. Real terrain and data arrive in later steps.
+The player starts at the origin, facing Burruss Hall.
 
 ### Landmarks
 
@@ -113,7 +113,7 @@ The teleport map also lists the Drillfield, Lane Stadium and the Duck Pond.
 | Shift | Run |
 | Mouse | Look around (the pointer is captured; if the browser refuses, drag to look instead) |
 
-Touch controls for phones come in a later step.
+Touch controls are planned for phones.
 
 ## Rules
 

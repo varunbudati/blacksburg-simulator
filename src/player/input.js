@@ -1,6 +1,6 @@
 // input.js: keyboard and mouse to an Intent { moveX, moveZ, run, lookYaw, lookPitch, toggleCamera, openMap }.
 // WASD and the arrow keys walk, Shift runs. Mouse movement looks around at 0.0025 radians per pixel while the pointer
-// is captured. If the browser refuses to capture it, or the pointer is not captured, dragging looks instead.
+// is captured. While the pointer is not captured, dragging looks instead, and each click tries to capture it again.
 
 const LOOK_SPEED = 0.0025;
 const FORWARD = ['KeyW', 'ArrowUp'], BACK = ['KeyS', 'ArrowDown'], LEFT = ['KeyA', 'ArrowLeft'], RIGHT = ['KeyD', 'ArrowRight'];
@@ -9,7 +9,7 @@ const MOVEMENT_KEYS = new Set([...FORWARD, ...BACK, ...LEFT, ...RIGHT]);
 export function createInput(canvas, { onNotice = () => {} } = {}) {
   const down = new Set();
   let lookYaw = 0, lookPitch = 0;
-  let enabled = false, dragOnly = false, dragging = false;
+  let enabled = false, dragging = false, noticed = false;
   const locked = () => document.pointerLockElement === canvas;
 
   addEventListener('keydown', e => {
@@ -27,22 +27,28 @@ export function createInput(canvas, { onNotice = () => {} } = {}) {
   const look = (dx, dy) => { lookYaw += dx * LOOK_SPEED; lookPitch -= dy * LOOK_SPEED; };
 
   document.addEventListener('mousemove', e => { if (enabled && locked()) look(e.movementX, e.movementY); });
+  document.addEventListener('pointerlockchange', () => { if (locked()) dragging = false; });
+
+  // Every press on the canvas tries to capture the pointer again. Until the pointer is captured, the same press
+  // also starts a drag, so looking around works even when the browser refuses.
   canvas.addEventListener('pointerdown', e => {
-    if (!enabled || e.pointerType === 'touch') return;
-    if (locked()) return;
-    if (dragOnly) { dragging = true; canvas.setPointerCapture(e.pointerId); } else requestLock();
+    if (!enabled || e.pointerType === 'touch' || locked()) return;
+    dragging = true;
+    canvas.setPointerCapture(e.pointerId);
+    requestLock();
   });
   canvas.addEventListener('pointermove', e => {
-    if (dragging) look(e.movementX, e.movementY);
+    if (dragging && !locked()) look(e.movementX, e.movementY);
   });
   const stopDrag = () => { dragging = false; };
   canvas.addEventListener('pointerup', stopDrag);
   canvas.addEventListener('pointercancel', stopDrag);
 
+  // A refused attempt only fails that attempt; the next click tries again.
   const refused = () => {
-    if (dragOnly) return;
-    dragOnly = true;
-    onNotice('Mouse capture is not available here. Drag to look around.');
+    if (noticed) return;
+    noticed = true;
+    onNotice('Mouse capture is not available right now. Drag to look around.');
   };
   document.addEventListener('pointerlockerror', refused);
 
@@ -59,7 +65,6 @@ export function createInput(canvas, { onNotice = () => {} } = {}) {
   return {
     // Turn input on (after the start overlay) and try to capture the pointer.
     enable() { enabled = true; requestLock(); },
-    get dragOnly() { return dragOnly; },
     // The intent for this frame. The look amounts are consumed.
     read() {
       const intent = {

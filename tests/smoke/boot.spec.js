@@ -8,7 +8,7 @@ function watch(page) {
   return problems;
 }
 
-async function boot(page, url = '/') {
+async function boot(page, url = './') {
   await page.goto(url);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
@@ -51,7 +51,7 @@ test('no WebGL 2', async ({ page }) => {
       return type === 'webgl2' ? null : real.call(this, type, ...rest);
     };
   });
-  await page.goto('/');
+  await page.goto('./');
   const error = page.locator('#error');
   await expect(error).toBeVisible();
   await expect(error).toContainText('WebGL');
@@ -75,9 +75,26 @@ test('pointer lock refused', async ({ page }) => {
   expect(Math.abs(after - before)).toBeGreaterThan(0.05);
 });
 
+test('pointer lock can be retried', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__lockCalls = 0;
+    HTMLCanvasElement.prototype.requestPointerLock = () => {
+      window.__lockCalls++;
+      return window.__lockCalls === 1 ? Promise.reject(new Error('refused')) : Promise.resolve();
+    };
+  });
+  await boot(page);
+  await page.click('#start');
+  const before = await page.evaluate(() => window.__lockCalls);
+  await page.click('#game');
+  await page.click('#game');
+  const after = await page.evaluate(() => window.__lockCalls);
+  expect(after - before).toBe(2);
+});
+
 test('unknown style', async ({ page }) => {
   const problems = watch(page);
-  await boot(page, '/?style=nope');
+  await boot(page, './?style=nope');
   const choice = await page.evaluate(() => window.__sim.choice());
   expect(choice.style).toBe('classic');
   expect(problems).toEqual([]);
