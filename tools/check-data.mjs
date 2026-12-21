@@ -1,6 +1,8 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readPack } from '../src/shared/binpack.js';
+import { obb, ringArea } from '../src/shared/poly.js';
+import { buildingHeight } from './lib/classify.mjs';
 import { tileKey } from '../src/shared/tilegrid.js';
 import { G, config } from './lib/terrain.mjs';
 
@@ -41,8 +43,10 @@ for (const [k, h] of tiles) {
 if (tiles.size && (min < -6000 || max > 9000)) fail(`heights outside -60 m to 90 m: ${min / 100} to ${max / 100}`);
 
 // far.bin against tiles
+let meta0 = { n: 0 };
 if (existsSync(`${DATA}far.bin`)) {
   const { meta, arrays } = readPack(readFileSync(`${DATA}far.bin`));
+  meta0 = meta;
   const n = meta.n;
   if (n !== G.farN || arrays.h.length !== n * n) fail('far.bin h has the wrong size');
   else if (tiles.size === G.tileCount) {
@@ -61,6 +65,106 @@ if (existsSync(`${DATA}far.bin`)) {
   }
 } else fail('far.bin is missing');
 
+// map data: tile JSON, overview.json, far.bin boxes
+const jsonTiles = new Map();
+let allBuildings = 0, namedCount = 0, treeCount = 0, pathCount = 0, areaCount = 0;
+const buildingsById = new Map();
+const sourceCounts = { tag: 0, levels: 0, kind: 0, area: 0 };
+const areaBuilt = [];
+const boxesFromJson = [];
+const near = (a, b, e) => Math.abs(a - b) <= e;
+for (const k of keys) {
+  const f = `${DATA}t/${k}.json`;
+  if (!existsSync(f)) { fail(`missing ${k}.json`); continue; }
+  const size = statSync(f).size;
+  if (size >= 250 * 1024) fail(`${k}.json is ${size} bytes, over the 250 KB limit`);
+  let t;
+  try { t = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { fail(`${k}.json is not valid JSON`); continue; }
+  jsonTiles.set(k, t);
+  const [tx, tz] = k.split('_').map(Number);
+  const mt = manifest.tiles[k];
+  if (!mt || mt.b !== t.b.length || mt.p !== t.p.length || mt.a !== t.a.length || mt.t !== t.t.length / 4) fail(`manifest counts for ${k} do not match ${k}.json`);
+  if (Object.keys(t).join() !== 'v,b,p,a,t') fail(`${k}.json keys are not v,b,p,a,t`);
+  if (t.t.length % 4) fail(`${k}.json tree list is not a multiple of 4`);
+  treeCount += t.t.length / 4;
+  for (let i = 0; i < t.t.length; i += 4) {
+    if (!(t.t[i] >= 0 && t.t[i] <= 2559 && t.t[i + 1] >= 0 && t.t[i + 1] <= 2559)) { fail(`${k}.json tree at ${t.t[i]}, ${t.t[i + 1]} is outside 0..2559`); break; }
+  }
+  pathCount += t.p.length;
+  areaCount += t.a.length;
+  const boxesHere = [];
+  for (const b of t.b) {
+    allBuildings++;
+    if (b.n) namedCount++;
+    buildingsById.set(b.id, b);
+    for (let r = 0; r < b.r.length; r++) {
+      const ring = b.r[r];
+      // rings are stored open: at least 3 points, an even number of numbers, and no repeated closing point
+      if (ring.length < 6 || ring.length % 2) fail(`building ${b.id} ring ${r} has ${ring.length} numbers: rings are stored open and need an even count of at least 6`);
+      else if (ring[0] === ring[ring.length - 2] && ring[1] === ring[ring.length - 1]) fail(`building ${b.id} ring ${r} repeats its first point: rings are stored open, so the last point must not repeat the first`);
+      else if (r === 0 && Math.abs(ringArea(ring)) / 100 < 12) fail(`building ${b.id} has a footprint of ${(Math.abs(ringArea(ring)) / 100).toFixed(1)} m2`);
+    }
+    const outer = b.r[0].map((v) => v / 10);
+    const area = Math.abs(ringArea(outer));
+    const lvH = b.lv !== undefined ? Math.min(65, Math.max(2.6, b.lv * 3.6 + 1.5)) : null;
+    let source = 'tag';
+    if (lvH !== null && near(b.h, lvH, 0.011)) source = 'levels';
+    else if (b.lv === undefined && near(b.h, buildingHeight({ building: b.k }, area).h, 0.011) && buildingHeight({ building: b.k }, area).source === 'kind') source = 'kind';
+    else if (near(b.h, buildingHeight({}, area).h, 0.011)) source = 'area';
+    sourceCounts[source]++;
+    if (source === 'area') areaBuilt.push({ id: b.id, n: b.n, area, h: b.h });
+    if (!(b.y0 <= b.y)) fail(`building ${b.id} has y0 ${b.y0} above y ${b.y}`);
+    const world = b.r[0].map((v, i) => v / 10 + (i % 2 ? tz : tx) * config.tileSize);
+    const box = obb(world);
+    boxesHere.push([box.cx, box.cz, box.halfW, box.halfD, b.y0, b.y + b.h]);
+  }
+  boxesFromJson.push(boxesHere);
+}
+if (allBuildings < 630 || allBuildings > 1400) fail(`${allBuildings} buildings, expected 630 to 1,400`);
+if (namedCount < 180) fail(`${namedCount} named buildings, expected at least 180`);
+const burruss = buildingsById.get('r1074686');
+if (!burruss) fail('r1074686 (Burruss Hall) is missing');
+else {
+  if (burruss.h !== 20.7) fail(`r1074686 has h ${burruss.h}, expected 20.7`);
+  if (burruss.r.length !== 1) fail(`r1074686 has ${burruss.r.length} rings, expected exactly one outer ring`);
+}
+if (!buildingsById.has('w49151374')) fail('w49151374 (The Pylons) is missing');
+const torgersen = buildingsById.get('r1074689');
+if (!torgersen || (torgersen.g?.length ?? 0) < 2) fail(`r1074689 (Torgersen Hall) has ${torgersen?.g?.length ?? 0} passages, expected at least 2`);
+if (treeCount < 900) fail(`${treeCount} trees, expected at least 900`);
+
+if (existsSync(`${DATA}overview.json`)) {
+  const ov = JSON.parse(readFileSync(`${DATA}overview.json`, 'utf8'));
+  if (ov.v !== 1 || ov.b.length !== allBuildings) fail(`overview.json has ${ov.b?.length} buildings, tiles have ${allBuildings}`);
+} else fail('overview.json is missing');
+
+if (existsSync(`${DATA}far.bin`)) {
+  const { arrays } = readPack(readFileSync(`${DATA}far.bin`));
+  if (arrays.boxes.length !== allBuildings * 7) fail(`far.bin has ${arrays.boxes.length / 7} boxes, tiles have ${allBuildings} buildings`);
+  else if (arrays.tileStart.length !== keys.length + 1 || arrays.tileStart[keys.length] !== allBuildings) fail('far.bin tileStart does not end at the building count');
+  else {
+    let bad = 0;
+    keys.forEach((k, idx) => {
+      const [tx, tz] = k.split('_').map(Number);
+      const slot = (tz - tz0) * (tx1 - tx0 + 1) + (tx - tx0);
+      const here = boxesFromJson[idx] || [];
+      if (arrays.tileStart[slot + 1] - arrays.tileStart[slot] !== here.length) { bad++; return; }
+      here.forEach((e, n) => {
+        const o = (arrays.tileStart[slot] + n) * 7;
+        const b = arrays.boxes;
+        if (!near(b[o], e[0], 0.01) || !near(b[o + 1], e[1], 0.01) || !near(b[o + 2], e[2], 0.01) || !near(b[o + 3], e[3], 0.01) || !near(b[o + 5], e[4], 0.01) || !near(b[o + 6], e[5], 0.01)) bad++;
+      });
+    });
+    if (bad) fail(`${bad} far.bin boxes or tile ranges disagree with the tile JSON`);
+    const bsum = Object.values(manifest.tiles).reduce((s, t) => s + t.b, 0);
+    if (bsum !== allBuildings) fail('manifest building counts do not add up to the tile JSON');
+  }
+  if (arrays.cover.length !== meta0.n ** 2) fail('far.bin cover has the wrong size');
+}
+if (!manifest.osmBase) fail('manifest.json has no osmBase');
+const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).'];
+if (JSON.stringify(manifest.credits) !== JSON.stringify(CREDITS)) fail(`manifest.json credits are ${JSON.stringify(manifest.credits)}`);
+
 const origin = tiles.get('0_0')?.[0];
 if (origin !== 0) fail(`height at the origin is ${origin} cm, expected 0`);
 
@@ -69,6 +173,13 @@ console.log(`origin height: ${manifest.originElevM} m above sea level (tile 0_0 
 console.log(`minimum: ${min / 100} m relative (${abs(min)} m above sea level)`);
 console.log(`maximum: ${max / 100} m relative (${abs(max)} m above sea level)`);
 console.log(`relief: ${((max - min) / 100).toFixed(2)} m over ${tiles.size} tiles`);
+console.log(`map data (OpenStreetMap base ${manifest.osmBase}):`);
+console.log(`  buildings ${allBuildings}, named ${namedCount}, path pieces ${pathCount}, area pieces ${areaCount}, trees ${treeCount}`);
+console.log(`  buildings by height source (inferred from h, lv, k and footprint; "tag" also holds overrides and raised heights): ${JSON.stringify(sourceCounts)}`);
+console.log('  ten largest buildings whose height came from area:');
+for (const b of areaBuilt.sort((a, c) => c.area - a.area || (a.id < c.id ? -1 : 1)).slice(0, 10)) {
+  console.log(`    ${b.id.padEnd(12)} ${b.area.toFixed(0).padStart(6)} m2  h ${String(b.h).padStart(5)}  ${b.n || '(no name)'}`);
+}
 if (problems.length) {
   for (const p of problems) console.error(`FAIL: ${p}`);
   process.exit(1);

@@ -14,6 +14,7 @@
     "test": "node --test \"tests/unit/*.test.js\"",
     "test:smoke": "vite build && playwright test",
     "check:dist": "node tools/check-dist.mjs",
+    "check:budget": "node tools/check-budget.mjs",
     "bake": "node tools/bake.mjs",
     "check:data": "node tools/check-data.mjs"
   },

@@ -2,7 +2,8 @@ export const USER_AGENT = 'campus-map-bake/1.0';
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// policy: { attempts, firstPauseMs, maxPauseMs, timeoutMs }. The pause grows by half each time.
+// policy: { attempts, firstPauseMs, maxPauseMs, timeoutMs, validate? }. The pause grows by half each time.
+// validate(buffer) may throw to mark a 200 response as a failure; it is then retried like a network error.
 export async function fetchWithRetry(url, options = {}, policy) {
   const { attempts, firstPauseMs, maxPauseMs, timeoutMs } = policy;
   let pause = firstPauseMs;
@@ -15,7 +16,11 @@ export async function fetchWithRetry(url, options = {}, policy) {
         headers: { 'User-Agent': USER_AGENT, ...(options.headers || {}) },
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      if (res.ok) {
+        const body = Buffer.from(await res.arrayBuffer());
+        if (policy.validate) policy.validate(body);
+        return body;
+      }
       lastError = new Error(`HTTP ${res.status} ${res.statusText} from ${new URL(url).host}`);
       lastError.status = res.status;
       retry = RETRY_STATUS.has(res.status);
