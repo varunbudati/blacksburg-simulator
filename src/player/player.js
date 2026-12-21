@@ -7,7 +7,7 @@ const TAU = 2 * Math.PI;
 
 // env is { heightAt, resolve, inside, wallsNear, footprintAt, worldBounds }; `inside(x, z)` is true where the player may not stand. `faceYaw` is the first view direction.
 export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
-  let state = { x, y: env.heightAt(x, z), z, yaw: faceYaw, vx: 0, vz: 0, phase: REST_PHASE, step: 0 };
+  let state = { x, y: env.heightAt(x, z), z, yaw: faceYaw, vx: 0, vz: 0, phase: REST_PHASE, step: 0, settle: null, settleT: 0 };
   const view = { yaw: faceYaw, pitch: 0 };
 
   const wrap = a => { a %= TAU; return a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a; };

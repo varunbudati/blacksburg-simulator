@@ -4,54 +4,13 @@
 // without a change here. No logo, no lettering.
 //
 // The limbs move without rebuilding anything: every vertex carries which part it belongs to (aPart) and the joint it
-// turns about (aPivot), and the vertex shader swings the part by an angle held in a uniform. limbPose() is the pure
-// function that turns the walk phase into those angles, so tests can check it without a GPU.
+// turns about (aPivot), and the vertex shader swings the part by an angle held in a uniform. poseFromState() (shared/gait.js) is the pure
+// function that turns the walk bookkeeping in the player state into those angles, so tests can check it without a GPU.
 import * as THREE from 'three';
 import { U, LIGHT, FOG } from '../world/look.js';
+import { LEG, limbPose, poseFromState } from '../shared/gait.js';
 
-export const LEG = 0.85;          // hip height: the legs hang this long
-const ARM_RATIO = 0.75;           // the arm swings this fraction of the leg's angle
-const CLEARANCE = 0.1;            // how high the swinging foot lifts
-const MAX_BOB = 0.1;              // the hip never drops more than this; at long strides the feet leave the ground at the ends of a step, as in a run
-
-const smooth = s => s * s * (3 - 2 * s);
-
-// A leg's forward offset of the foot from the hip, as a fraction of half a step, at cycle position u in [0, 1): a stance
-// half where the foot sweeps back at a steady rate (so it holds still against the ground as the body moves over it),
-// then a swing half where it comes forward. The leg's angle is asin(k * this).
-function legReach(u) {
-  return u < 0.5 ? 1 - 4 * u : -1 + 2 * smooth((u - 0.5) * 2);
-}
-
-// The height the swinging foot is lifted to clear the ground (module scope, so limbPose creates no closure).
-function liftOf(u, t, cs, amp) {
-  return u < 0.5 ? 0 : Math.max(0, LEG * (Math.cos(t) - cs)) + CLEARANCE * amp * Math.sin(Math.PI * (u - 0.5) * 2);
-}
-
-// The limb pose for a walk phase (one cycle = two steps) when each step is `stride` metres long (state.step: 0 for
-// standing still). Each leg swings by asin(stride / (2 * LEG)) each way, so the foot that is on the
-// ground moves back as fast as the body moves forward. Writes into out: legL, legR, armL, armR (radians, forward
-// positive); bob (the figure's change in height); footFL/footFR (how far each foot is ahead of the hip, m);
-// footYL/footYR (each foot's height above the ground); liftL/liftR (the extra height the shader gives a swinging leg);
-// plantedL/plantedR (true while that foot is the one on the ground). No allocation.
-export function limbPose(out, phase, stride) {
-  const k = Math.min(Math.max(stride, 0) / (2 * LEG), 0.9);
-  const uL = phase - Math.floor(phase), uR = (phase + 0.5) - Math.floor(phase + 0.5);
-  const tL = Math.asin(k * legReach(uL)), tR = Math.asin(k * legReach(uR));
-  const stance = uL < 0.5 ? tL : tR; // the planted leg
-  const cs = Math.cos(stance);
-  const amp = k * 2; // 0 still ... about 1 at a walking step; scales the foot lift
-  out.legL = tL; out.legR = tR;
-  out.armL = -ARM_RATIO * Math.asin(k) * Math.cos(2 * Math.PI * uL);
-  out.armR = -out.armL;
-  out.bob = Math.max(LEG * (cs - 1), -MAX_BOB); // the hip drops as the planted leg leans, so its foot stays on the ground
-  out.liftL = liftOf(uL, tL, cs, Math.min(amp, 1)); out.liftR = liftOf(uR, tR, cs, Math.min(amp, 1));
-  out.plantedL = uL < 0.5; out.plantedR = uR < 0.5;
-  out.footFL = LEG * Math.sin(tL); out.footFR = LEG * Math.sin(tR);
-  out.footYL = LEG + out.bob - LEG * Math.cos(tL) + out.liftL;
-  out.footYR = LEG + out.bob - LEG * Math.cos(tR) + out.liftR;
-  return out;
-}
+export { LEG, limbPose, poseFromState };
 
 const PART = { BODY: 0, LEG_L: 1, LEG_R: 2, ARM_L: 3, ARM_R: 4 };
 
@@ -153,7 +112,7 @@ export function buildAvatar(palette) {
     update(state) {
       object.position.set(state.x, state.y, state.z);
       object.rotation.y = -state.yaw;
-      limbPose(pose, state.phase, state.step || 0);
+      poseFromState(pose, state);
       uAng.value.set(pose.legL, pose.legR, pose.armL, pose.armR);
       uLift.value.set(pose.liftL, pose.liftR, pose.bob);
     },

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { limbPose, buildAvatar, LEG } from '../../src/player/avatar.js';
+import { limbPose, poseFromState, buildAvatar, LEG } from '../../src/player/avatar.js';
 import { MOVE, stepPlayer, strideAt } from '../../src/shared/move.js';
 import { palette } from '../../src/world/look.js';
 
@@ -19,7 +19,7 @@ function runs(schedule, fps = 60) {
   for (const [secs, intent] of schedule) {
     for (let i = 0; i < secs * fps; i++, t++) {
       s = stepPlayer(s, intent, EAST, 1 / fps, env);
-      limbPose(pose, s.phase, s.step);
+      poseFromState(pose, s);
       for (const k of ['L', 'R']) {
         if (!pose['planted' + k]) { close(k); continue; }
         const w = s.x + pose['footF' + k]; // where that foot is on the ground
@@ -47,23 +47,56 @@ for (const [name, schedule, steps] of [
   });
 }
 
-// A stop begun at any moment of the walk cycle: the figure glides on until its feet come together, and no planted foot slides.
+// A stop begun at any moment of the walk cycle, at three frame rates: the body stops by the plain rule, the feet that are
+// on the ground do not move more than 2 cm, and the figure is standing soon after the body is still.
 for (const [name, run] of [['WALK', false], ['RUN', true]]) {
   test(`feet don't slide through a stop begun at any moment of the cycle at ${name}`, () => {
     const cycle = 2 * (run ? MOVE.STRIDE_RUN : MOVE.STRIDE_WALK) / (run ? MOVE.RUN : MOVE.WALK); // seconds
-    let worst = 0, worstAbs = 0;
-    for (let j = 0; j < 60; j++) {
-      const r = runs([[0.2, still], [run ? 1 : 0.1, go(false)], [3 + cycle * j / 60, go(run)], [2.5, still]]);
-      assert.ok(r.length >= 4, `${r.length} planted steps`);
-      for (const x of r) {
-        worst = Math.max(worst, x.slide / x.dist); worstAbs = Math.max(worstAbs, x.slide);
-        assert.ok(x.slide < 0.15 * x.dist, `offset ${j}: slid ${x.slide.toFixed(3)} m over ${x.dist.toFixed(3)} m`);
+    let worst = 0, settleWorst = 0;
+    for (const fps of [30, 60, 144]) {
+      for (let j = 0; j < 40; j++) {
+        const go1 = 3 + Math.round(cycle * j / 40 * fps) / fps;
+        const r = runs([[0.2, still], [run ? 1 : 0.1, go(false)], [go1, go(run)], [2.5, still]], fps);
+        assert.ok(r.length >= 4, `${r.length} planted steps`);
+        for (const x of r) { worst = Math.max(worst, x.slide); assert.ok(x.slide < 0.02, `${fps} fps, offset ${j}: slid ${x.slide.toFixed(3)} m`); }
+        // standing: from the moment the body is nearly still, within 0.5 s
+        const env = flat(); let s = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
+        const sched = [[0.2, still], [run ? 1 : 0.1, go(false)], [go1, go(run)], [2.5, still]];
+        let t = 0, stillAt = -1, stoodAt = -1, releasedAt = 0, acc = 0;
+        for (const [secs, it] of sched) {
+          if (it === still && acc > 0.2 && !releasedAt) releasedAt = t;
+          for (let i = 0; i < Math.round(secs * fps); i++, t += 1 / fps) {
+            s = stepPlayer(s, it, EAST, 1 / fps, env);
+            if (releasedAt && stillAt < 0 && Math.hypot(s.vx, s.vz) < 0.15) stillAt = t;
+            if (releasedAt && stoodAt < 0 && s.step === 0) stoodAt = t;
+          }
+          acc += secs;
+        }
+        assert.ok(stoodAt > 0 && stoodAt - stillAt <= 0.5 + 1 / fps, `${fps} fps, offset ${j}: still at ${stillAt}, standing at ${stoodAt}`);
+        settleWorst = Math.max(settleWorst, stoodAt - stillAt);
+        const p = {}; poseFromState(p, s);
+        assert.ok(Math.abs(p.footFL) < 1e-9 && Math.abs(p.footFR) < 1e-9, 'feet together at the end');
       }
     }
-    assert.ok(worstAbs < 0.1, `absolute slide ${worstAbs}`);
-    globalThis.__worstStop = { ...(globalThis.__worstStop || {}), [name]: [worst, worstAbs] };
+    globalThis.__stop = { ...(globalThis.__stop || {}), [name]: [worst, settleWorst] };
   });
 }
+
+test('a run, not the splits: at RUN a foot is down 40% of the cycle with a flight phase, legs within 45 degrees; at WALK half the cycle', () => {
+  const p = {};
+  for (const [stride, planted, maxDeg] of [[strideAt(MOVE.RUN), 0.4, 45], [strideAt(MOVE.WALK), 0.5, 40]]) {
+    let down = 0, air = 0, maxAngle = 0, n = 4000;
+    for (let i = 0; i < n; i++) {
+      limbPose(p, i / n, stride);
+      if (p.plantedL) down++;
+      if (!p.plantedL && !p.plantedR) air++;
+      maxAngle = Math.max(maxAngle, Math.abs(p.legL), Math.abs(p.legR));
+    }
+    assert.ok(Math.abs(down / n - planted) < 0.02, `foot down ${down / n}`);
+    assert.ok(maxAngle * 180 / Math.PI <= maxDeg, `legs ${maxAngle * 180 / Math.PI} degrees`);
+    if (planted < 0.5) assert.ok(air / n > 0.15 && air / n < 0.25, `airborne ${air / n}`); else assert.equal(air, 0);
+  }
+});
 
 test('natural cadence: step length grows with speed, at most 3.6 steps/s walking and 5.2 running', () => {
   const walk = strideAt(MOVE.WALK), run = strideAt(MOVE.RUN);
@@ -203,3 +236,14 @@ test('the step follows the speed actually achieved, not the speed asked for', ()
   assert.ok(va > 0.5 && va < 5, `sliding at ${va} m/s`);
   assert.ok(st.step <= strideAt(va) * 1.2 + 1e-6, `step ${st.step} for ${va} m/s`);
 });
+
+for (const [name, run] of [['WALK', false], ['RUN', true]]) {
+  test(`released just short of a wall at ${name}: standing within 0.4 s`, () => {
+    const env = { ...flat(), resolve: (x, z) => [Math.min(x, 10), z] };
+    let st = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
+    for (let i = 0; i < 600 && st.x < 10 - 0.02; i++) st = stepPlayer(st, go(run), EAST, 1 / 60, env);
+    let stoodAt = -1;
+    for (let i = 0; i < 120; i++) { st = stepPlayer(st, still, EAST, 1 / 60, env); if (st.step === 0 && stoodAt < 0) stoodAt = (i + 1) / 60; }
+    assert.ok(stoodAt > 0 && stoodAt <= 0.4, `stood after ${stoodAt} s`);
+  });
+}
