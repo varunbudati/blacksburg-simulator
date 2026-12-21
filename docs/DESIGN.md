@@ -34,6 +34,7 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `pitch` | `#79b05f` | Sports fields |
 | `paving` | `#cfc8bb` | Plazas and courts |
 | `parking` | `#a9a7a3` | Car parks |
+| `building` | `#9a9187` | The ground under a building, seen on the far terrain |
 | `road` | `#9d9c9a` | Roads |
 | `walk` | `#dcd3c2` | Footpaths |
 | `steps` | `#cbc3b4` | Steps |

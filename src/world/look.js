@@ -91,11 +91,26 @@ vec3 fog(vec3 col, vec3 wp) {
 // with instance colours multiply them in where the vertex attribute aTint says so. Share it: a new ShaderMaterial
 // per object costs a program switch.
 export function solidMaterial() {
+  return makeSolid(false);
+}
+
+// The same material for a near terrain tile, which also reads its ground colour from a texture (uMap) wherever uPaint is
+// 1; with uPaint 0 it shows the vertex colour. Each tile makes its own (the uniforms in U stay shared), because each
+// tile has its own texture.
+export function groundMaterial() {
+  return makeSolid(true);
+}
+
+function makeSolid(mapped) {
   return new THREE.ShaderMaterial({
-    uniforms: { ...U },
+    uniforms: mapped ? { ...U, uMap: { value: null }, uPaint: { value: 0 } } : { ...U },
+    defines: mapped ? { GROUND_MAP: '' } : {},
     vertexColors: true,
     vertexShader: /* glsl */`
       varying vec3 vCol, vN, vWorld;
+      #ifdef GROUND_MAP
+      varying vec2 vUv;
+      #endif
       #ifdef USE_INSTANCING_COLOR
       attribute float aTint; // how much the per-instance colour applies (trees: crown 1, trunk 0)
       #endif
@@ -108,14 +123,25 @@ export function solidMaterial() {
         #ifdef USE_INSTANCING_COLOR
         vCol *= mix(vec3(1.0), instanceColor, aTint);
         #endif
+        #ifdef GROUND_MAP
+        vUv = uv;
+        #endif
         vec4 wp = m * vec4(position, 1.0); vWorld = wp.xyz;
         vN = normalize(mat3(m) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }`,
     fragmentShader: /* glsl */`${LIGHT}${FOG}
       varying vec3 vCol, vN, vWorld;
+      #ifdef GROUND_MAP
+      varying vec2 vUv;
+      uniform sampler2D uMap; uniform float uPaint;
+      #endif
       void main() {
-        gl_FragColor = vec4(fog(twoTone(vCol, normalize(vN), 1.0), vWorld), 1.0);
+        vec3 albedo = vCol;
+        #ifdef GROUND_MAP
+        albedo = mix(vCol, texture2D(uMap, vUv).rgb, uPaint); // the texture is sRGB: sampling gives linear
+        #endif
+        gl_FragColor = vec4(fog(twoTone(albedo, normalize(vN), 1.0), vWorld), 1.0);
         #include <colorspace_fragment>
       }`,
   });

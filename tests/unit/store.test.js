@@ -74,3 +74,37 @@ test('removeTile makes heightAt fall back to the far grid', () => {
   assert.equal(store.heightAt(128, 128), store.farHeightAt(128, 128));
   assert.equal(store.tile('0_0'), undefined);
 });
+
+// Tile JSON areas are in decimetres from the tile corner. Tile 0_0 holds a grass area over 10 to 200 m, and a water area
+// over 50 to 150 m with an island (a hole) over 90 to 110 m.
+const ring = (a, b) => [a * 10, a * 10, b * 10, a * 10, b * 10, b * 10, a * 10, b * 10];
+function coverStore(withCover) {
+  const pack = farPack();
+  if (withCover) {
+    pack.arrays.cover = new Uint8Array(FAR_N * FAR_N).fill(2);
+  }
+  const store = makeStore(manifest, pack);
+  const json = { v: 1, b: [], p: [], t: [], a: [{ k: 'water', r: [ring(50, 150), ring(90, 110)] }, { k: 'grass', r: [ring(10, 200)] }] };
+  return { store, json };
+}
+
+test('coverAt: water wins over grass, and an island stays grass', () => {
+  const { store, json } = coverStore(true);
+  store.addTile('0_0', { ...tileData(0, 0, 0), json });
+  assert.equal(store.coverAt(60, 60), 'water');   // inside grass and water
+  assert.equal(store.coverAt(100, 100), 'grass'); // on the island of the water area
+  assert.equal(store.coverAt(20, 20), 'grass');   // grass only
+  assert.equal(store.coverAt(230, 230), 'grass'); // no area: the default
+});
+
+test('coverAt: with no tile loaded the far class is returned', () => {
+  const { store } = coverStore(true);
+  assert.equal(store.coverAt(60, 60), 'water');
+  const pack = farPack();
+  pack.arrays.cover = new Uint8Array(FAR_N * FAR_N);
+  pack.arrays.cover[16 * FAR_N + 16] = 6; // the sample at (0, 0)
+  const s = makeStore(manifest, pack);
+  assert.equal(s.coverAt(1, 1), 'building');
+  assert.equal(s.coverAt(100, 100), 'grass');
+  assert.equal(s.coverAt(-1e6, 1e6), 'grass'); // outside the area: the nearest edge sample
+});

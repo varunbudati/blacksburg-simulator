@@ -102,14 +102,14 @@ export class TileStreamer {
     if (i >= 0) list.splice(i, 1);
   }
 
-  // A tile's heights came or went: built neighbours that share an edge or corner redo their edge shading.
+  // A tile's heights came or went: neighbours with a built terrain object, ready or not, that share an edge or corner redo their edge shading.
   _refreshAround(tx, tz) {
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dz) continue;
         const n = this.entries.get(tileKey(tx + dx, tz + dz));
-        if (!n || n.state !== 'ready') continue;
-        for (let i = 0; i < this.layers.length; i++) if (this.layers[i].refresh) this.layers[i].refresh(n.objects[i]);
+        if (!n || !n.objects) continue; // a tile still building has its terrain object already: it needs this too
+        for (let i = 0; i < this.layers.length; i++) if (this.layers[i].refresh && n.objects[i]) this.layers[i].refresh(n.objects[i]);
       }
     }
   }
@@ -132,13 +132,16 @@ export class TileStreamer {
     e.state = 'downloading';
     this.downloading++;
     e.abort = new AbortController();
-    let heights = null;
-    try { heights = await this.store.fetchTile(e.key, e.abort.signal); } catch { /* handled below */ }
+    let heights = null, json = null;
+    try {
+      const got = await this.store.fetchTile(e.key, e.abort.signal); // { heights, json }, or just the heights
+      if (got && got.heights) { heights = got.heights; json = got.json || null; } else heights = got;
+    } catch { /* handled below */ }
     if (e.dead) return; // released meanwhile; _release already corrected the counts
     this.downloading--;
     e.abort = null;
     if (heights) {
-      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json: null, walls: [], records: [], ready: false };
+      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
       this.store.addTile(e.key, e.data);
       this._refreshAround(e.tx, e.tz);
       e.state = 'building';

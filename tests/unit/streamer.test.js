@@ -40,3 +40,25 @@ test('a layer that throws fails its tile and leaves the others running', async (
     assert.deepEqual(streamer.stats(), { nearTiles: 1, loadingTiles: 0, failedTiles: 1 });
   } finally { console.error = errors; }
 });
+
+test('a neighbour arriving refreshes a tile whose terrain is built but whose later layers have not run', async () => {
+  const store = makeWorld();
+  let release;
+  const held = new Promise(r => { release = r; });
+  store.fetchTile = async key => { if (key === '1_0') await held; return new Int16Array(65 * 65); };
+  let refreshed = 0;
+  const wait = ms => { const t = performance.now(); while (performance.now() - t < ms); };
+  const layers = [
+    { name: 'terrain', build: t => { if (t.key === '0_0') wait(6); return new THREE.Object3D(); }, dispose() {}, refresh: () => { refreshed++; } },
+    { name: 'paint', build: () => new THREE.Object3D(), dispose() {} },
+  ];
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers });
+  streamer.update(10, 10);
+  await new Promise(r => setTimeout(r, 5));
+  streamer.update(10, 10); // runs only the terrain job of 0_0: it used up the frame's budget
+  assert.equal(streamer.tileState(10, 10), 'loading', '0_0 is still building');
+  assert.equal(refreshed, 0);
+  release();
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(refreshed, 1, 'the half-built neighbour had its edge normals redone');
+});
