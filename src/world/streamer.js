@@ -10,6 +10,8 @@
 import * as THREE from 'three';
 import { tileOf, tileKey, parseKey, inRange, updateLoaded } from '../shared/tilegrid.js';
 import { buildFarTerrain } from './terrain.js';
+import { buildFarBoxes } from './buildings.js';
+import { decodeBuildings } from '../shared/tiledata.js';
 
 const MAX_DOWNLOADS = 2;
 const BUDGET_MS = 4;
@@ -34,12 +36,15 @@ export class TileStreamer {
     this.centre = { tx: NaN, tz: NaN };
     this.focus = null;          // while ensureNear is pending, the area it asked for wins over the player's position
     this.far = new Map();
+    this.farBoxes = new Map();  // key -> the tile's plain building boxes, only for tiles that have buildings
     const r = store.manifest.tileRange;
     for (let tz = r.tz0; tz <= r.tz1; tz++) {
       for (let tx = r.tx0; tx <= r.tx1; tx++) {
         const mesh = buildFarTerrain(store, tx, tz);
         this.far.set(tileKey(tx, tz), mesh);
         scene.add(mesh);
+        const boxes = buildFarBoxes(store, tx, tz);
+        if (boxes) { this.farBoxes.set(tileKey(tx, tz), boxes); scene.add(boxes); }
       }
     }
   }
@@ -85,10 +90,17 @@ export class TileStreamer {
     this._drop(this.building, e);
     this._drop(this.failed, e);
     if (e.data) { this.store.removeTile(key); this._refreshAround(e.tx, e.tz); }
-    this.far.get(key).visible = true;
+    this._showFar(key, true);
     this.entries.delete(key);
     this.loaded.delete(key);
     this._notify();
+  }
+
+  // A tile's coarse terrain and its boxes show and hide together.
+  _showFar(key, on) {
+    this.far.get(key).visible = on;
+    const boxes = this.farBoxes.get(key);
+    if (boxes) boxes.visible = on;
   }
 
   _disposeObjects(e) {
@@ -143,6 +155,7 @@ export class TileStreamer {
     if (heights) {
       e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
       this.store.addTile(e.key, e.data);
+      e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
       this._refreshAround(e.tx, e.tz);
       e.state = 'building';
       e.objects = [];
@@ -195,7 +208,7 @@ export class TileStreamer {
     e.state = 'ready';
     e.data.ready = true;
     this.scene.add(e.group);
-    this.far.get(e.key).visible = false;
+    this._showFar(e.key, false);
     this.onTileReady(e.data);
     this._notify();
   }
@@ -255,8 +268,9 @@ export class TileStreamer {
   }
 
   tileLod(key) {
-    const e = this.entries.get(key), far = this.far.get(key);
-    return { detail: !!e && e.state === 'ready', farTerrain: !!far && far.visible, farBoxes: false };
+    const e = this.entries.get(key), far = this.far.get(key), boxes = this.farBoxes.get(key);
+    // A tile without buildings has no boxes to hide; its farBoxes still follows its far state.
+    return { detail: !!e && e.state === 'ready', farTerrain: !!far && far.visible, farBoxes: boxes ? boxes.visible : !!far && far.visible };
   }
 
   stats() {

@@ -12,6 +12,7 @@ import { pixelRatio, profileFor, quality } from './quality.js';
 import { loadWorld } from './world/store.js';
 import { TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
+import { buildingsLayer } from './world/buildings.js';
 import { installDebug } from './debug.js';
 import { setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, setAreaLoading } from './ui/hud.js';
 
@@ -62,7 +63,7 @@ async function main() {
   const player = createPlayer({ env, x: 0, z: 0, faceYaw });
   let lastFailToast = -Infinity, atEdge = false, holding = false;
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer()],
+    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildingsLayer(new Set(), store.heightAt)],
     onTileReady: () => player.refit(), // the ground under the player may have changed
     onTileFailed: () => {
       if (performance.now() - lastFailToast < TOAST_QUIET_MS) return;

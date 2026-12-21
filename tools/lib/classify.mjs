@@ -14,7 +14,9 @@ export function buildingHeight(tags, area, override) {
   const height = num(tags.height);
   const levels = num(tags['building:levels']);
   const kind = tags.building;
-  if (typeof override === 'number' && Number.isFinite(override)) { h = override; source = 'override'; }
+  // An override is a height in metres, or { h, source } where source says where the number comes from.
+  const forced = typeof override === 'object' && override ? override.h : override;
+  if (typeof forced === 'number' && Number.isFinite(forced)) { h = forced; source = 'override'; }
   else if (height > 1) { h = height; source = 'tag'; }
   else if (Number.isFinite(levels)) { h = levels * 3.6 + 1.5; source = 'levels'; }
   else if (HOUSE.has(kind)) { h = 7; source = 'kind'; }

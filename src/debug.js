@@ -14,7 +14,7 @@
 //   __sim.teleport(x, z)        waits for the area, then puts the player on the ground there
 //   __sim.heightAt(x, z)        ground height in metres
 //   __sim.coverAt(x, z)         the land-cover kind at a point: grass, wood, water, pitch, paving, parking or building
-//   __sim.tileLod(key)          { detail, farTerrain, farBoxes } for a tile
+//   __sim.tileLod(key)          { detail, farTerrain, farBoxes } for a tile; farBoxes is true whenever the tile is drawn coarse
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
 // Counts for things that do not exist yet (trees) are 0.

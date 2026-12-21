@@ -67,7 +67,7 @@ export function makeStore(manifest, farPack) {
     manifest, worldBounds, coverAt,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt,
-    far: { h: far, n: farN, x0, z0, step: farStep, cover },
+    far: { h: far, n: farN, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },
     tile: key => tiles.get(key),
     addTile: (key, data) => { tiles.set(key, data); },
     removeTile: key => { tiles.delete(key); },
