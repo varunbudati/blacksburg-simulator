@@ -17,7 +17,7 @@
   },
   "tiles": {
     "-4_-3": {
-      "b": 11,
+      "b": 10,
       "p": 97,
       "a": 12,
       "t": 5
@@ -41,7 +41,7 @@
       "t": 16
     },
     "0_-3": {
-      "b": 20,
+      "b": 19,
       "p": 187,
       "a": 18,
       "t": 18
@@ -83,7 +83,7 @@
       "t": 4
     },
     "-1_-2": {
-      "b": 8,
+      "b": 7,
       "p": 182,
       "a": 24,
       "t": 40
@@ -131,7 +131,7 @@
       "t": 28
     },
     "-1_-1": {
-      "b": 15,
+      "b": 14,
       "p": 173,
       "a": 17,
       "t": 74
@@ -179,7 +179,7 @@
       "t": 20
     },
     "-1_0": {
-      "b": 5,
+      "b": 4,
       "p": 89,
       "a": 16,
       "t": 80
@@ -194,7 +194,7 @@
       "b": 9,
       "p": 189,
       "a": 69,
-      "t": 93
+      "t": 92
     },
     "2_0": {
       "b": 46,
@@ -242,7 +242,7 @@
       "b": 2,
       "p": 99,
       "a": 32,
-      "t": 68
+      "t": 69
     },
     "2_1": {
       "b": 44,
@@ -402,9 +402,9 @@
     }
   },
   "osmBase": "2026-12-21T01:57:15Z",
-  "bakedAt": "2026-12-21T01:59:14.743Z",
+  "bakedAt": "2026-12-21T02:11:29.509Z",
   "credits": [
-    "� OpenStreetMap contributors",
-    "Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP)"
+    "© OpenStreetMap contributors",
+    "Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP)."
   ]
 }
