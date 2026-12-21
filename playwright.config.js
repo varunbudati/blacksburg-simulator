@@ -7,6 +7,9 @@ export default defineConfig({
   testDir: 'tests/smoke',
   timeout: 90_000,
   reporter: 'list',
+  // The tests share one CPU-bound software renderer and two depend on real-time retries: parallel workers only slow them.
+  workers: 1,
+  fullyParallel: false,
   use: { baseURL: external ? (external.endsWith('/') ? external : external + '/') : 'http://localhost:4173/' },
   webServer: external ? undefined : {
     command: 'npm run preview -- --port 4173 --strictPort',

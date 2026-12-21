@@ -1,0 +1,267 @@
+// streamer.js: keeps full-detail tiles around the player and the coarse ground everywhere else.
+//
+// A tile moves queued -> downloading -> building -> ready, or to failed. Within `nearRadius` tiles of the player it is
+// wanted; once it is more than nearRadius + 1 away it is released: its meshes are disposed, its heights leave the store
+// and its coarse mesh comes back. At most two tiles download at once. Building is one job per layer, run within a
+// 4 ms budget a frame. The first load of a tile is tried 4 times (pauses of 1, 2 and 4 s, during which it holds no
+// download slot), then the tile is failed. A failed tile gets one single attempt every 10 s while it is wanted, and
+// stays failed until one succeeds. The player stands on the coarse ground while a tile is failed. A layer that throws
+// fails its tile the same way.
+import * as THREE from 'three';
+import { tileOf, tileKey, parseKey, inRange, updateLoaded } from '../shared/tilegrid.js';
+import { buildFarTerrain } from './terrain.js';
+
+const MAX_DOWNLOADS = 2;
+const BUDGET_MS = 4;
+const PAUSES = [1000, 2000, 4000];
+const RETRY_MS = 10_000;
+
+export class TileStreamer {
+  // `layers` is [{ name, build(tileData) -> Object3D, dispose(object), refresh?(object) }]. refresh is called when a
+  // neighbouring tile's heights were added or removed. `onTileFailed(key)` is optional.
+  constructor({ store, scene, quality, layers, onTileReady = () => {}, onTileFailed = () => {} }) {
+    this.store = store; this.scene = scene; this.quality = quality; this.layers = layers;
+    this.onTileReady = onTileReady; this.onTileFailed = onTileFailed;
+    this.entries = new Map();   // key -> { key, tx, tz, state, data, group, objects, job, retryAt, abort, attempt, failedOnce, dead }
+    this.loaded = new Set();    // keys that are wanted (the streamer's whole book, in any state)
+    this.queue = [];            // keys waiting to download, nearest first
+    this.building = [];         // entries with downloaded heights, waiting for their layer jobs
+    this.failed = [];           // entries waiting to be retried
+    this.downloading = 0;
+    this.waiting = 0;           // first-load tiles sleeping between attempts
+    this.waiters = [];          // { tx, tz, resolve } from ensureNear
+    this.settledWaiters = [];
+    this.centre = { tx: NaN, tz: NaN };
+    this.focus = null;          // while ensureNear is pending, the area it asked for wins over the player's position
+    this.far = new Map();
+    const r = store.manifest.tileRange;
+    for (let tz = r.tz0; tz <= r.tz1; tz++) {
+      for (let tx = r.tx0; tx <= r.tx1; tx++) {
+        const mesh = buildFarTerrain(store, tx, tz);
+        this.far.set(tileKey(tx, tz), mesh);
+        scene.add(mesh);
+      }
+    }
+  }
+
+  // Call every frame with the player's position: it decides what is wanted, starts downloads and runs build jobs.
+  update(x, z) {
+    if (this.focus) { x = this.focus.x; z = this.focus.z; }
+    const [tx, tz] = tileOf(x, z);
+    if (tx !== this.centre.tx || tz !== this.centre.tz) { this.centre.tx = tx; this.centre.tz = tz; this._retarget(tx, tz); }
+    this._pump();
+  }
+
+  _retarget(tx, tz) {
+    const { load, unload } = updateLoaded(this.loaded, tx, tz, this.quality.nearRadius, this.store.manifest.tileRange);
+    for (const key of unload) this._release(key);
+    for (const key of load) {
+      const [kx, kz] = parseKey(key);
+      this.loaded.add(key);
+      this.entries.set(key, {
+        key, tx: kx, tz: kz, state: 'queued', data: null, group: null, objects: null, job: 0, retryAt: 0, abort: null,
+        attempt: 0, failedOnce: false, dead: false,
+      });
+      this.queue.push(key);
+    }
+    // Nearest first: the queue is short, and this only runs when the player crosses a tile edge.
+    this.queue.sort((a, b) => this._dist(a) - this._dist(b));
+  }
+
+  _dist(key) {
+    const [kx, kz] = parseKey(key);
+    return (kx - this.centre.tx) ** 2 + (kz - this.centre.tz) ** 2;
+  }
+
+  _release(key) {
+    const e = this.entries.get(key);
+    if (!e) return;
+    e.dead = true;
+    if (e.abort) e.abort.abort();
+    if (e.group) this._disposeObjects(e);
+    if (e.state === 'downloading') this.downloading--;
+    if (e.state === 'waiting') this.waiting--;
+    this._drop(this.queue, key);
+    this._drop(this.building, e);
+    this._drop(this.failed, e);
+    if (e.data) { this.store.removeTile(key); this._refreshAround(e.tx, e.tz); }
+    this.far.get(key).visible = true;
+    this.entries.delete(key);
+    this.loaded.delete(key);
+    this._notify();
+  }
+
+  _disposeObjects(e) {
+    this.scene.remove(e.group);
+    for (let i = 0; i < e.objects.length; i++) this.layers[i].dispose(e.objects[i]);
+    e.group = null; e.objects = null;
+  }
+
+  _drop(list, item) {
+    const i = list.indexOf(item);
+    if (i >= 0) list.splice(i, 1);
+  }
+
+  // A tile's heights came or went: built neighbours that share an edge or corner redo their edge shading.
+  _refreshAround(tx, tz) {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dz) continue;
+        const n = this.entries.get(tileKey(tx + dx, tz + dz));
+        if (!n || n.state !== 'ready') continue;
+        for (let i = 0; i < this.layers.length; i++) if (this.layers[i].refresh) this.layers[i].refresh(n.objects[i]);
+      }
+    }
+  }
+
+  _pump() {
+    const now = performance.now();
+    for (let i = 0; i < this.failed.length; i++) {
+      const e = this.failed[i];
+      if (now >= e.retryAt) { this.failed.splice(i--, 1); e.state = 'queued'; this.queue.push(e.key); }
+    }
+    while (this.downloading < MAX_DOWNLOADS && this.queue.length) this._download(this.entries.get(this.queue.shift()));
+    if (this.building.length) {
+      do { this._runJob(this.building[0]); } while (this.building.length && performance.now() - now < BUDGET_MS);
+    }
+  }
+
+  // One download attempt. After a failure the first load sleeps (holding no slot) and is queued again; a retry of a
+  // failed tile is a single attempt.
+  async _download(e) {
+    e.state = 'downloading';
+    this.downloading++;
+    e.abort = new AbortController();
+    let heights = null;
+    try { heights = await this.store.fetchTile(e.key, e.abort.signal); } catch { /* handled below */ }
+    if (e.dead) return; // released meanwhile; _release already corrected the counts
+    this.downloading--;
+    e.abort = null;
+    if (heights) {
+      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json: null, walls: [], records: [], ready: false };
+      this.store.addTile(e.key, e.data);
+      this._refreshAround(e.tx, e.tz);
+      e.state = 'building';
+      e.objects = [];
+      e.group = new THREE.Group();
+      e.job = 0;
+      this.building.push(e);
+    } else if (!e.failedOnce && e.attempt < PAUSES.length) {
+      e.state = 'waiting';
+      this.waiting++;
+      setTimeout(() => {
+        if (e.dead) return;
+        this.waiting--;
+        e.state = 'queued';
+        this.queue.unshift(e.key);
+      }, PAUSES[e.attempt++]);
+    } else {
+      this._fail(e);
+    }
+    this._notify();
+  }
+
+  _fail(e) {
+    e.failedOnce = true;
+    e.state = 'failed';
+    e.retryAt = performance.now() + RETRY_MS;
+    this.failed.push(e);
+    this.onTileFailed(e.key);
+  }
+
+  // One layer's build for the first tile in line. The last layer makes the tile ready. A layer that throws fails the
+  // tile: its partial objects are disposed and its heights leave the store, so the coarse ground shows.
+  _runJob(e) {
+    try {
+      const object = this.layers[e.job].build(e.data);
+      e.objects.push(object);
+      e.group.add(object);
+    } catch (err) {
+      console.error(`tile ${e.key}: layer ${this.layers[e.job].name} failed`, err);
+      this.building.shift();
+      this._disposeObjects(e);
+      this.store.removeTile(e.key);
+      this._refreshAround(e.tx, e.tz);
+      e.data = null;
+      this._fail(e);
+      this._notify();
+      return;
+    }
+    if (++e.job < this.layers.length) return;
+    this.building.shift();
+    e.state = 'ready';
+    e.data.ready = true;
+    this.scene.add(e.group);
+    this.far.get(e.key).visible = false;
+    this.onTileReady(e.data);
+    this._notify();
+  }
+
+  _failed(e) { return e.failedOnce && !e.data; }
+
+  _done(tx, tz) {
+    if (!inRange(tx, tz, this.store.manifest.tileRange)) return true;
+    const e = this.entries.get(tileKey(tx, tz));
+    return !!e && (e.state === 'ready' || this._failed(e));
+  }
+
+  _notify() {
+    for (let i = 0; i < this.waiters.length; i++) {
+      const w = this.waiters[i];
+      let ok = true;
+      for (let dz = -1; dz <= 1 && ok; dz++) for (let dx = -1; dx <= 1 && ok; dx++) ok = this._done(w.tx + dx, w.tz + dz);
+      if (ok || w.focus !== this.focus) { // done, or a later teleport took over and this area may have been released
+        this.waiters.splice(i--, 1);
+        if (this.focus === w.focus) this.focus = null; // before the caller continues, so the player's position rules again
+        w.resolve();
+      }
+    }
+    if (this.settledWaiters.length && this.queue.length + this.downloading + this.waiting + this.building.length === 0) {
+      for (const r of this.settledWaiters.splice(0)) r();
+    }
+  }
+
+  // Resolves once each tile of the 3 x 3 around the point is ready or failed. The point wins over the player's
+  // position until then, so the tiles are not unloaded while the player is still somewhere else.
+  ensureNear(x, z) {
+    const focus = { x, z };
+    this.focus = focus;
+    this.update(x, z);
+    const [tx, tz] = tileOf(x, z);
+    return new Promise(resolve => {
+      this.waiters.push({ tx, tz, resolve, focus });
+      this._notify();
+    });
+  }
+
+  // Resolves when no tile is downloading, queued, waiting between attempts or building. Failed tiles waiting for their
+  // next retry do not count; a retry that is running does.
+  settled() {
+    return new Promise(resolve => {
+      this.settledWaiters.push(resolve);
+      this._notify();
+    });
+  }
+
+  tileState(x, z) {
+    const [tx, tz] = tileOf(x, z);
+    if (!inRange(tx, tz, this.store.manifest.tileRange)) return 'ready';
+    const e = this.entries.get(tileKey(tx, tz));
+    if (!e) return 'loading';
+    return e.state === 'ready' ? 'ready' : this._failed(e) ? 'failed' : 'loading';
+  }
+
+  tileLod(key) {
+    const e = this.entries.get(key), far = this.far.get(key);
+    return { detail: !!e && e.state === 'ready', farTerrain: !!far && far.visible, farBoxes: false };
+  }
+
+  stats() {
+    let nearTiles = 0, failedTiles = 0;
+    for (const e of this.entries.values()) {
+      if (e.state === 'ready') nearTiles++;
+      else if (this._failed(e)) failedTiles++;
+    }
+    return { nearTiles, loadingTiles: this.queue.length + this.downloading + this.waiting + this.building.length, failedTiles };
+  }
+}

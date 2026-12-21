@@ -28,12 +28,29 @@ export function toast(message, ms = 4000) {
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
+// A small note while the ground under the player is still arriving.
+export function setAreaLoading(on) {
+  $('area-loading').hidden = !on;
+}
+
+// The credits panel, opened from a link on the start overlay. The link must not start the game.
+export function wireCredits() {
+  const panel = $('credits');
+  $('credits-link').addEventListener('click', e => { e.stopPropagation(); panel.hidden = false; $('credits-close').focus(); });
+  $('credits-close').addEventListener('click', () => { panel.hidden = true; });
+  addEventListener('keydown', e => { if (e.code === 'Escape') panel.hidden = true; });
+}
+
 // Call onStart once, when the start overlay is clicked or Enter is pressed.
 export function onStart(onStart) {
   const overlay = $('start');
   const go = () => { if (overlay.hidden) return; overlay.hidden = true; onStart(); };
   overlay.addEventListener('click', go);
-  addEventListener('keydown', e => { if (e.code === 'Enter' && !overlay.hidden) go(); });
+  addEventListener('keydown', e => {
+    if (e.code !== 'Enter' || overlay.hidden || !$('credits').hidden) return;
+    if (e.target instanceof Element && e.target.closest('button, a')) return; // Enter on a button or link is that control's own
+    go();
+  });
 }
 
 export function wireReload() {
