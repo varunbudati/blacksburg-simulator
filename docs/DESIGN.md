@@ -34,11 +34,12 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `pitch` | `#79b05f` | Sports fields |
 | `paving` | `#cfc8bb` | Plazas and courts |
 | `parking` | `#a9a7a3` | Car parks |
+| `building` | `#9a9187` | The ground under a building, seen on the far terrain |
 | `road` | `#9d9c9a` | Roads |
 | `walk` | `#dcd3c2` | Footpaths |
 | `steps` | `#cbc3b4` | Steps |
 | `mall` | `#d8cdb8` | Wide pedestrian malls |
-| `stream` | `#8bb8c9` | Streams |
+| `stream` | `#7fb0c4` | Streams (the same as `water`, so a stream that runs into a pond does not stripe it) |
 | `wall` | `#9b948a` | Hokie Stone grey |
 | `wallAlt` | `#b79f88` | Warm tan stone |
 | `wallRose` | `#b39791` | Pink-toned stone |

@@ -2,10 +2,14 @@
 // cells at 16 m from the coarse grid. Both use the index order of the shared height function (a, c, b, c, d, b), so the
 // surface matches latticeHeight exactly. Each has a 3 m skirt on all four edges, which hides the hairline between a
 // near tile and its far neighbour. On a side that is the edge of the baked area the skirt reaches down to the floor
-// disc, so there is no empty space past the edge. Colours come from the active style's palette.
+// disc, so there is no empty space past the edge. Colours come from the active style's palette: a far mesh is coloured
+// per vertex from the coarse land-cover grid, a near mesh takes the tile's painted canvas (ground-paint.js) as a texture.
 import * as THREE from 'three';
 import { TILE_SIZE, tileOrigin, tileKey } from '../shared/tilegrid.js';
-import { palette, solidMaterial, paint } from './look.js';
+import { palette, solidMaterial, groundMaterial, paint } from './look.js';
+import { COVER_KINDS } from './store.js';
+import { paintTileGround, BLEED } from './ground-paint.js';
+import { quality } from '../quality.js';
 
 const SKIRT = 3;           // metres
 const NEAR_N = 65, NEAR_STEP = 4, FAR_STEP = 16;
@@ -20,7 +24,9 @@ export const floorY = store => store.lowestY - DISC_DEPTH;
 // One grid of (cells + 1)^2 vertices over a 256 m square. `sample(i, j)` gives the ground height at grid node (i, j);
 // it is also asked for the ring of nodes one cell beyond each edge (i or j of -1 or cells + 1), which only the normals
 // use, so lighting has no seam between tiles. mesh.userData.refresh() redoes the normals along the four edges.
-function buildGrid(store, tx, tz, cells, sample) {
+// `colourAt(i, j)` gives the vertex colour (a THREE.Color it may reuse); `paintPx`, when given, adds texture coordinates
+// that map the tile onto the middle of a (paintPx + 8) pixel canvas.
+function buildGrid(store, tx, tz, cells, sample, colourAt, paintPx) {
   const step = TILE_SIZE / cells, n = cells + 1;
   const [ox, oz] = tileOrigin(tx, tz);
   const r = store.manifest.tileRange;
@@ -28,7 +34,9 @@ function buildGrid(store, tx, tz, cells, sample) {
   const floor = floorY(store);
 
   const total = n * n + 4 * n;
-  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3);
+  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
+  const uv = paintPx ? new Float32Array(total * 2) : null;
+  const span = paintPx + 2 * BLEED;
 
   const setNormal = (i, j) => {
     const nx = sample(i - 1, j) - sample(i + 1, j);
@@ -41,6 +49,12 @@ function buildGrid(store, tx, tz, cells, sample) {
       const k = (j * n + i) * 3;
       pos[k] = ox + i * step; pos[k + 1] = sample(i, j); pos[k + 2] = oz + j * step;
       setNormal(i, j);
+      const c = colourAt(i, j);
+      col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
+      if (uv) { // the canvas runs south down the page; flipY turns that into v growing north
+        uv[(j * n + i) * 2] = (BLEED + (i / cells) * paintPx) / span;
+        uv[(j * n + i) * 2 + 1] = 1 - (BLEED + (j / cells) * paintPx) / span;
+      }
     }
   }
 
@@ -75,6 +89,8 @@ function buildGrid(store, tx, tz, cells, sample) {
       const p = border(side, m) * 3, q = (first + m) * 3;
       pos[q] = pos[p]; pos[q + 2] = pos[p + 2];
       pos[q + 1] = edge[side] ? floor : pos[p + 1] - SKIRT;
+      col[q] = col[p]; col[q + 1] = col[p + 1]; col[q + 2] = col[p + 2];
+      if (uv) { uv[(first + m) * 2] = uv[(p / 3) * 2]; uv[(first + m) * 2 + 1] = uv[(p / 3) * 2 + 1]; }
     }
     copyNormals(side);
     for (let m = 0; m < cells; m++) {
@@ -88,7 +104,8 @@ function buildGrid(store, tx, tz, cells, sample) {
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', normalAttr);
   geo.setIndex(new THREE.BufferAttribute(index, 1));
-  paint(geo, palette.grass);
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (uv) geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   const mesh = new THREE.Mesh(geo, terrainMaterial());
   mesh.frustumCulled = false; // tiles are big and always near; one cull test per mesh is not worth a wrong cull
   mesh.userData.refresh = () => {
@@ -114,13 +131,22 @@ export function buildNearTerrain(tileData, store) {
     if (!nb) return store.heightAt(ox + i * NEAR_STEP, oz + j * NEAR_STEP);
     return nb.heights[(j - dz * last) * N + (i - dx * last)] / 100; // the neighbour's node on the same spot
   };
-  return buildGrid(store, tx, tz, 64, sample);
+  const grass = new THREE.Color(palette.grass); // until the tile's paint arrives
+  const paintPx = quality.paintPx;
+  tileData.paintPx = paintPx; // the ground job paints at this size, whatever quality says by then
+  const mesh = buildGrid(store, tx, tz, 64, sample, () => grass, paintPx);
+  mesh.material = groundMaterial(); // its own: it will carry this tile's texture
+  return mesh;
 }
 
 // Coarse: the 16 m grid only.
 export function buildFarTerrain(store, tx, tz) {
   const [ox, oz] = tileOrigin(tx, tz);
-  return buildGrid(store, tx, tz, 16, (i, j) => store.farHeightAt(ox + i * FAR_STEP, oz + j * FAR_STEP));
+  const kinds = COVER_KINDS.map(k => new THREE.Color(palette[k] ?? palette.grass));
+  const { cover, n, x0, z0 } = store.far;
+  const i0 = Math.round((ox - x0) / FAR_STEP), j0 = Math.round((oz - z0) / FAR_STEP);
+  const colourAt = (i, j) => kinds[(cover && cover[(j0 + j) * n + i0 + i]) || 0];
+  return buildGrid(store, tx, tz, 16, (i, j) => store.farHeightAt(ox + i * FAR_STEP, oz + j * FAR_STEP), colourAt);
 }
 
 // A large flat disc in the fog colour below the lowest ground. Skirts on the edge of the area reach down to it.
@@ -134,10 +160,45 @@ export function buildFloorDisc(store) {
   return mesh;
 }
 
+// The terrain mesh of each tile being built, so the paint layer, which runs as its own job, can find it.
+const meshOf = new WeakMap();
+
 // The layer the streamer builds for every tile.
 export const terrainLayer = store => ({
   name: 'terrain',
-  build: tileData => buildNearTerrain(tileData, store),
-  dispose: mesh => mesh.geometry.dispose(),
+  build: tileData => {
+    const mesh = buildNearTerrain(tileData, store);
+    meshOf.set(tileData, mesh);
+    return mesh;
+  },
+  dispose: mesh => { mesh.geometry.dispose(); mesh.material.dispose(); },
   refresh: mesh => mesh.userData.refresh(),
+});
+
+// The second layer: paints the tile's ground on a canvas and hands it to the terrain's own material as a texture. The
+// canvas is released as soon as the texture is uploaded, and again on dispose; the layer's object only carries the texture.
+export const groundPaintLayer = () => ({
+  name: 'ground',
+  build: tileData => {
+    const holder = new THREE.Object3D();
+    const mesh = meshOf.get(tileData);
+    meshOf.delete(tileData);
+    if (!mesh || !tileData.json) return holder; // no paint: the terrain stays plain grass
+    let canvas = paintTileGround(tileData.json, palette, tileData.paintPx);
+    const release = () => { if (canvas) { canvas.width = canvas.height = 0; canvas = null; } };
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    texture.onUpdate = () => { release(); texture.image = null; }; // the pixels now live on the graphics card
+    mesh.material.uniforms.uMap.value = texture;
+    mesh.material.uniforms.uPaint.value = 1;
+    holder.userData = { texture, release };
+    return holder;
+  },
+  dispose: holder => {
+    const { texture, release } = holder.userData;
+    if (!texture) return;
+    release();
+    texture.dispose();
+  },
 });

@@ -10,7 +10,8 @@ export default {
     // ground paint: land-cover, path and water kinds
     ground: '#a3b574', grass: '#8db46a', wood: '#6f9a5a', water: '#7fb0c4', pitch: '#79b05f',
     paving: '#cfc8bb', parking: '#a9a7a3',
-    road: '#9d9c9a', walk: '#dcd3c2', steps: '#cbc3b4', mall: '#d8cdb8', stream: '#8bb8c9',
+    building: '#9a9187', // the ground under a building, seen on the far terrain
+    road: '#9d9c9a', walk: '#dcd3c2', steps: '#cbc3b4', mall: '#d8cdb8', stream: '#7fb0c4',
     // buildings
     wall: '#9b948a', wallAlt: '#b79f88', wallRose: '#b39791', wallJitter: 0.05,
     roof: '#5f666e', trim: '#e4dccb', base: '#857f76', glass: '#6f8794',
