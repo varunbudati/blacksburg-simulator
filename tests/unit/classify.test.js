@@ -63,3 +63,9 @@ test('skipBuilding', async () => {
   assert.equal(skipBuilding({ building: 'university' }), false);
   assert.equal(skipBuilding({ 'building:part': 'yes' }, true), false);
 });
+
+test('an override may be { h, source }', async () => {
+  const { buildingHeight } = await import('../../tools/lib/classify.mjs');
+  assert.deepEqual(buildingHeight({ building: 'yes' }, 5000, { h: 23.1, source: 'https://example.org/' }), { h: 23.1, source: 'override' });
+  assert.deepEqual(buildingHeight({ building: 'yes' }, 5000, 12), { h: 12, source: 'override' });
+});
