@@ -136,7 +136,10 @@ async function main() {
     choice: () => ({ style: choice.style, quality: choice.quality, profile: profileFor(choice.quality) }),
     step: n => {
       paused = true;
-      try { for (let i = 0; i < n; i++) { update(FIXED_DT); render(); } } finally { paused = false; last = performance.now(); }
+      try {
+        for (let i = 0; i < n; i++) update(FIXED_DT);
+        render(); // once, after the last update
+      } finally { paused = false; last = performance.now(); }
     },
   });
 

@@ -8,7 +8,7 @@
 //   __sim.setIntent({ moveZ: 1 })   holds intent fields until __sim.setIntent(null); merged over keyboard and touch
 //   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
 //   __sim.choice()              { style, quality, profile }
-//   __sim.step(n)               runs n updates and renders at a fixed 1/60 s, with the normal loop paused
+//   __sim.step(n)               runs n updates at a fixed 1/60 s with the normal loop paused, then renders once
 //   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, glError
 //   __sim.settled()             resolves when no tile is downloading, queued or building
 //   __sim.teleport(x, z)        waits for the area, then puts the player on the ground there

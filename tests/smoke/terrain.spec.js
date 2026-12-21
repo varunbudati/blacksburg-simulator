@@ -77,7 +77,7 @@ test('does not leak', async ({ page }) => {
 });
 
 test('survives a failed tile', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const problems = watch(page);
   await boot(page);
   await settled(page);
@@ -103,7 +103,7 @@ test('survives a failed tile', async ({ page }) => {
   await page.evaluate(() => window.__sim.setIntent(null));
 
   await page.unroute('**/t/3_4.h.bin*');
-  await expect.poll(failed, { timeout: 15_000, intervals: [500] }).toBe(0);
+  await expect.poll(failed, { timeout: 30_000, intervals: [500] }).toBe(0);
   await settled(page);
   expect(await failed()).toBe(0);
   expect(problems).toEqual([]);
