@@ -47,7 +47,7 @@ export function makeStore(manifest, farPack) {
   // No allocation: it is called for collision.
   const coverAt = (x, z) => {
     const tx = Math.floor(x / tileSize), tz = Math.floor(z / tileSize);
-    const t = tx < r0.tx0 || tx > r0.tx1 || tz < r0.tz0 || tz > r0.tz1 ? undefined : tiles.get(tileKey(tx, tz));
+    const t = tx < r.tx0 || tx > r.tx1 || tz < r.tz0 || tz > r.tz1 ? undefined : tiles.get(tileKey(tx, tz));
     if (t && t.json) {
       const lx = (x - tx * tileSize) * 10, lz = (z - tz * tileSize) * 10; // the tile JSON is in decimetres
       const areas = t.json.a;

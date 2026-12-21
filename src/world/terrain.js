@@ -132,7 +132,9 @@ export function buildNearTerrain(tileData, store) {
     return nb.heights[(j - dz * last) * N + (i - dx * last)] / 100; // the neighbour's node on the same spot
   };
   const grass = new THREE.Color(palette.grass); // until the tile's paint arrives
-  const mesh = buildGrid(store, tx, tz, 64, sample, () => grass, quality.paintPx);
+  const paintPx = quality.paintPx;
+  tileData.paintPx = paintPx; // the ground job paints at this size, whatever quality says by then
+  const mesh = buildGrid(store, tx, tz, 64, sample, () => grass, paintPx);
   mesh.material = groundMaterial(); // its own: it will carry this tile's texture
   return mesh;
 }
@@ -182,7 +184,7 @@ export const groundPaintLayer = () => ({
     const mesh = meshOf.get(tileData);
     meshOf.delete(tileData);
     if (!mesh || !tileData.json) return holder; // no paint: the terrain stays plain grass
-    let canvas = paintTileGround(tileData.json, palette, quality.paintPx);
+    let canvas = paintTileGround(tileData.json, palette, tileData.paintPx);
     const release = () => { if (canvas) { canvas.width = canvas.height = 0; canvas = null; } };
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;

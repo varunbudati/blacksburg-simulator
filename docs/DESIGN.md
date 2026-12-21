@@ -39,7 +39,7 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `walk` | `#dcd3c2` | Footpaths |
 | `steps` | `#cbc3b4` | Steps |
 | `mall` | `#d8cdb8` | Wide pedestrian malls |
-| `stream` | `#8bb8c9` | Streams |
+| `stream` | `#7fb0c4` | Streams (the same as `water`, so a stream that runs into a pond does not stripe it) |
 | `wall` | `#9b948a` | Hokie Stone grey |
 | `wallAlt` | `#b79f88` | Warm tan stone |
 | `wallRose` | `#b39791` | Pink-toned stone |
