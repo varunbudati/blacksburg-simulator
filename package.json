@@ -12,7 +12,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test \"tests/unit/*.test.js\"",
-    "test:smoke": "vite build && playwright test"
+    "test:smoke": "vite build && playwright test",
+    "check:dist": "node tools/check-dist.mjs"
   },
   "dependencies": {
     "three": "0.187.0"
