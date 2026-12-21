@@ -1,15 +1,15 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { writePack } from '../../src/shared/binpack.js';
 import { tileKey } from '../../src/shared/tilegrid.js';
-import { DATA, GRID_N, config, loadGrid, originElevation, toCm } from './terrain.mjs';
+import { DATA, G, config, loadGrid, originElevation, toCm } from './terrain.mjs';
 
 export function farStage() {
   const grid = loadGrid();
   const originElevM = originElevation(grid);
-  const n = 129;
+  const n = G.farN;
   const h = new Int16Array(n * n);
   for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) h[j * n + i] = toCm(grid[j * 8 * GRID_N + i * 8], originElevM);
+    for (let i = 0; i < n; i++) h[j * n + i] = toCm(grid[j * G.farStride * G.width + i * G.farStride], originElevM);
   }
   const { tx0, tz0, tx1, tz1 } = config.tileRange;
   const meta = {
@@ -24,7 +24,7 @@ export function farStage() {
     h,
     cover: new Uint8Array(n * n),
     boxes: new Float32Array(0),
-    tileStart: new Uint32Array(65),
+    tileStart: new Uint32Array(G.tileCount + 1),
   });
   mkdirSync(DATA, { recursive: true });
   writeFileSync(`${DATA}far.bin`, new Uint8Array(pack));
