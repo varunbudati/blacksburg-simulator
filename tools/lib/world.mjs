@@ -5,7 +5,8 @@ import { ringArea, ringCentroid, pointInRings, simplifyDP } from '../../src/shar
 import { tileOf } from '../../src/shared/tilegrid.js';
 import { DATA, G, ROOT, config, loadGrid, originElevation, toCm } from './terrain.mjs';
 import { loadOsm } from './overpass.mjs';
-import { areaKind, buildingHeight, pathKind } from './classify.mjs';
+import { areaKind, buildingHeight, pathKind, skipBuilding } from './classify.mjs';
+import { passageThrough } from './passages.mjs';
 import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
 
@@ -88,61 +89,6 @@ function groundSampler(grid) {
   return { originElevM, at: (x, z) => latticeHeight(cm, n, step, x - G.minX, z - G.minZ) };
 }
 
-// -- passages -------------------------------------------------------------------------------
-
-function polyLength(f) {
-  let L = 0;
-  for (let i = 0; i + 3 < f.length; i += 2) L += Math.hypot(f[i + 2] - f[i], f[i + 3] - f[i + 1]);
-  return L;
-}
-function pointAt(f, s) {
-  const n = f.length;
-  const L = polyLength(f);
-  const seg = (i) => { const dx = f[i + 2] - f[i], dz = f[i + 3] - f[i + 1]; const l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l, Math.hypot(dx, dz)]; };
-  if (s <= 0) { const [ux, uz] = seg(0); return [f[0] + ux * s, f[1] + uz * s]; }
-  if (s >= L) { const [ux, uz] = seg(n - 4); return [f[n - 2] + ux * (s - L), f[n - 1] + uz * (s - L)]; }
-  let acc = 0;
-  for (let i = 0; i + 3 < n; i += 2) {
-    const [ux, uz, l] = seg(i);
-    if (acc + l >= s) return [f[i] + ux * (s - acc), f[i + 1] + uz * (s - acc)];
-    acc += l;
-  }
-  return [f[n - 2], f[n - 1]];
-}
-
-// Distances along the line `way` where it crosses the closed ring `ring`.
-function crossings(way, ring) {
-  const out = [];
-  let acc = 0;
-  for (let i = 0; i + 3 < way.length; i += 2) {
-    const px = way[i], pz = way[i + 1], rx = way[i + 2] - px, rz = way[i + 3] - pz;
-    const l = Math.hypot(rx, rz);
-    for (let a = 0, b = ring.length - 2; a < ring.length; b = a, a += 2) {
-      const qx = ring[b], qz = ring[b + 1], sx = ring[a] - qx, sz = ring[a + 1] - qz;
-      const den = rx * sz - rz * sx;
-      if (Math.abs(den) < 1e-12) continue;
-      const t = ((qx - px) * sz - (qz - pz) * sx) / den;
-      const u = ((qx - px) * rz - (qz - pz) * rx) / den;
-      if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) out.push(acc + Math.min(1, Math.max(0, t)) * l);
-    }
-    acc += l;
-  }
-  return out.sort((x, y) => x - y);
-}
-
-// The straight opening of a passage through a building, or null.
-function passageThrough(way, outer) {
-  const L = polyLength(way);
-  const ev = crossings(way, outer);
-  const startIn = pointInRings([outer], way[0], way[1]);
-  const endIn = pointInRings([outer], way[way.length - 2], way[way.length - 1]);
-  if (!ev.length && !(startIn && endIn)) return null;
-  const sMin = startIn ? 0 : ev[0];
-  const sMax = endIn ? L : ev[ev.length - 1];
-  if (sMax - sMin < 1) return null;
-  return { a: pointAt(way, sMin - 0.5), b: pointAt(way, sMax + 0.5) };
-}
-
 // -- the model ------------------------------------------------------------------------------
 
 let memo = null;
@@ -173,6 +119,7 @@ export function buildModel() {
   const wayList = [...ways.values()].sort((a, b) => a.id - b.id);
   rels.sort((a, b) => a.id - b.id);
   const multipolygons = rels.filter((r) => r.tags?.type === 'multipolygon');
+  const warnings = new Map();
   const relGroups = (r) => {
     const members = [];
     for (const m of r.members) {
@@ -180,7 +127,8 @@ export function buildModel() {
       const w = ways.get(m.ref);
       if (w) members.push({ role: m.role === 'inner' ? 'inner' : 'outer', pts: wayFlat(w) });
     }
-    const { outers, inners } = stitchRings(members);
+    const { outers, inners, dropped } = stitchRings(members);
+    if (dropped) warnings.set(r.id, dropped);
     const groups = assignHoles(outers.map((o) => orient(o, true)), inners.map((i) => orient(i, false)));
     groups.sort((a, b) => Math.abs(ringArea(b[0])) - Math.abs(ringArea(a[0])) || a[0][0] - b[0][0] || a[0][1] - b[0][1]);
     return groups;
@@ -192,15 +140,10 @@ export function buildModel() {
     if (!(r.tags.building || r.tags['building:part'])) continue;
     for (const m of r.members) if (m.type === 'way' && m.role !== 'inner') outerOfBuildingRel.add(m.ref);
   }
-  const SKIP = new Set(['roof', 'construction']);
   const candidates = []; // { id, tags, part, groups: [ [outer, ...holes] ] }
   const addCandidate = (idBase, tags, groups) => {
     const part = !tags.building;
-    if (!part && SKIP.has(tags.building)) return;
-    if (part) {
-      if (tags['building:part'] === 'bridge') return;
-      if (num(tags.min_height) > 0 || num(tags['building:min_level']) > 0) return;
-    }
+    if (skipBuilding(tags, part)) return;
     groups.forEach((g, k) => candidates.push({ id: k === 0 ? idBase : `${idBase}_${k}`, tags, part, rings: g }));
   };
   for (const w of wayList) {
@@ -326,9 +269,11 @@ export function buildModel() {
   // trees -----------------------------------------------------------------------------------
   const trees = [];
   const addTree = (x, z, tags) => {
-    const [tx, tz] = tileOf(x, z);
+    // the tile comes from the rounded decimetre position, so every coordinate is in 0..2559
+    const gx = Math.round(x * 10), gz = Math.round(z * 10);
+    const tx = Math.floor(gx / (SIZE * 10)), tz = Math.floor(gz / (SIZE * 10));
     if (tx < tx0 || tx > tx1 || tz < tz0 || tz > tz1) return;
-    const xdm = Math.round((x - tx * SIZE) * 10), zdm = Math.round((z - tz * SIZE) * 10);
+    const xdm = gx - tx * SIZE * 10, zdm = gz - tz * SIZE * 10;
     trees.push({ x, z, tx, tz, xdm, zdm, h: round(7 + treeHash(xdm, zdm) * 7, 1), kind: tags.leaf_type === 'needleleaved' ? 1 : 0 });
   };
   for (const [, n] of [...nodes.entries()].sort((a, b) => a[0] - b[0])) {
@@ -341,10 +286,10 @@ export function buildModel() {
   }
   trees.sort((a, b) => a.tx - b.tx || a.tz - b.tz || a.xdm - b.xdm || a.zdm - b.zdm);
 
-  memo = { osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM: ground.originElevM, buildings, paths, areas, trees, bySource };
+  const lost = [...warnings].map(([id, n]) => `relation ${id} lost ${n} way(s) that did not close into a ring`);
+  memo = { warnings: lost, osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM: ground.originElevM, buildings, paths, areas, trees, bySource };
   return memo;
 }
-const num = (s) => { const v = parseFloat(s); return Number.isFinite(v) ? v : NaN; };
 
 export function worldStage() {
   const model = buildModel();
@@ -353,5 +298,6 @@ export function worldStage() {
   writeTiles(out);
   const c = out.totals;
   console.log(`world: ${c.b} buildings, ${c.p} path pieces, ${c.a} area pieces, ${c.t} trees in ${out.tiles.size} tiles; overview.json ${out.overviewBytes} bytes`);
+  for (const w of model.warnings) console.warn(`world: warning: ${w}`);
   console.log(`world: height sources ${JSON.stringify(model.bySource)}`);
 }

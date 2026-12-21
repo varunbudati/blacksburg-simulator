@@ -87,6 +87,9 @@ for (const k of keys) {
   if (Object.keys(t).join() !== 'v,b,p,a,t') fail(`${k}.json keys are not v,b,p,a,t`);
   if (t.t.length % 4) fail(`${k}.json tree list is not a multiple of 4`);
   treeCount += t.t.length / 4;
+  for (let i = 0; i < t.t.length; i += 4) {
+    if (!(t.t[i] >= 0 && t.t[i] <= 2559 && t.t[i + 1] >= 0 && t.t[i + 1] <= 2559)) { fail(`${k}.json tree at ${t.t[i]}, ${t.t[i + 1]} is outside 0..2559`); break; }
+  }
   pathCount += t.p.length;
   areaCount += t.a.length;
   const boxesHere = [];
@@ -96,8 +99,9 @@ for (const k of keys) {
     buildingsById.set(b.id, b);
     for (let r = 0; r < b.r.length; r++) {
       const ring = b.r[r];
-      if (ring.length < 6 || ring.length % 2) fail(`building ${b.id} ring ${r} has ${ring.length} numbers`);
-      else if (ring[0] === ring[ring.length - 2] && ring[1] === ring[ring.length - 1]) fail(`building ${b.id} ring ${r} repeats its first point (rings are closed implicitly)`);
+      // rings are stored open: at least 3 points, an even number of numbers, and no repeated closing point
+      if (ring.length < 6 || ring.length % 2) fail(`building ${b.id} ring ${r} has ${ring.length} numbers: rings are stored open and need an even count of at least 6`);
+      else if (ring[0] === ring[ring.length - 2] && ring[1] === ring[ring.length - 1]) fail(`building ${b.id} ring ${r} repeats its first point: rings are stored open, so the last point must not repeat the first`);
       else if (r === 0 && Math.abs(ringArea(ring)) / 100 < 12) fail(`building ${b.id} has a footprint of ${(Math.abs(ringArea(ring)) / 100).toFixed(1)} m2`);
     }
     const outer = b.r[0].map((v) => v / 10);
@@ -158,6 +162,8 @@ if (existsSync(`${DATA}far.bin`)) {
   if (arrays.cover.length !== meta0.n ** 2) fail('far.bin cover has the wrong size');
 }
 if (!manifest.osmBase) fail('manifest.json has no osmBase');
+const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).'];
+if (JSON.stringify(manifest.credits) !== JSON.stringify(CREDITS)) fail(`manifest.json credits are ${JSON.stringify(manifest.credits)}`);
 
 const origin = tiles.get('0_0')?.[0];
 if (origin !== 0) fail(`height at the origin is ${origin} cm, expected 0`);

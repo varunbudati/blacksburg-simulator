@@ -50,3 +50,16 @@ test('area kinds', () => {
   assert.equal(areaKind({ highway: 'pedestrian' }), null);
   assert.equal(areaKind({ building: 'yes' }), null);
 });
+
+test('skipBuilding', async () => {
+  const { skipBuilding } = await import('../../tools/lib/classify.mjs');
+  assert.equal(skipBuilding({ building: 'roof' }), true);
+  assert.equal(skipBuilding({ building: 'construction' }), true);
+  assert.equal(skipBuilding({ building: 'bridge' }), true);
+  assert.equal(skipBuilding({ building: 'yes', 'building:min_level': '1' }), true);
+  assert.equal(skipBuilding({ building: 'yes', min_height: '3' }), true);
+  assert.equal(skipBuilding({ 'building:part': 'bridge' }, true), true);
+  assert.equal(skipBuilding({ building: 'yes', 'building:min_level': '0' }), false);
+  assert.equal(skipBuilding({ building: 'university' }), false);
+  assert.equal(skipBuilding({ 'building:part': 'yes' }, true), false);
+});

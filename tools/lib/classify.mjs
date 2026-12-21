@@ -58,3 +58,12 @@ export function areaKind(tags) {
   if (['grass', 'meadow', 'village_green', 'recreation_ground'].includes(landuse) || ['park', 'garden', 'common'].includes(leisure)) return 'grass';
   return null;
 }
+
+// True for buildings that must not become solid blocks standing on the ground:
+// roofs, construction sites, bridges, and anything raised off the ground (min_height or min_level above 0).
+export function skipBuilding(tags, isPart = !tags.building) {
+  const value = isPart ? tags['building:part'] : tags.building;
+  if (value === 'bridge') return true;
+  if (!isPart && (value === 'roof' || value === 'construction')) return true;
+  return num(tags.min_height) > 0 || num(tags['building:min_level']) > 0;
+}

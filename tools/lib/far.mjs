@@ -89,7 +89,7 @@ export function farStage() {
     tiles: tilesOut,
     osmBase: model.osmBase,
     bakedAt: new Date().toISOString(),
-    credits: ['© OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP)'],
+    credits: ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).'],
   };
   writeFileSync(`${DATA}manifest.json`, JSON.stringify(manifest, null, 2) + '\n');
   console.log(`far: far.bin ${pack.byteLength} bytes, manifest.json with ${Object.keys(tilesOut).length} tiles, ${count} boxes`);
