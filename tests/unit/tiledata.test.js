@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeBuildings, wallSpans, isSkipped, passageParts, passageCeiling, BAND_REACH } from '../../src/shared/tiledata.js';
 
+const polyArea = f => { let a = 0; for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) a += f[j] * f[i + 1] - f[i] * f[j + 1]; return a / 2; };
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs ${b}`);
 const tileJson = b => ({ v: 1, b: [b], p: [], a: [], t: [] });
 
@@ -63,7 +64,8 @@ test('passage parts lie inside the footprint', () => {
   for (const s of p.sides) { near(s.x0, 0, 'side start'); near(s.x1, 20, 'side end'); }
   assert.deepEqual(p.sides.map(s => s.z0).sort((a, b) => a - b), [7, 13]);
   assert.equal(p.ceilings.length, 1);
-  assert.deepEqual(p.ceilings[0].map(Math.round), [0, 7, 20, 7, 20, 13, 0, 13]);
+  assert.equal(p.ceilings[0].length, 1, 'no holes');
+  near(Math.abs(polyArea(p.ceilings[0][0])), 120, 'band 6 m wide over the 20 m footprint');
 });
 
 test('isSkipped', () => {
@@ -117,8 +119,17 @@ test('crossing passages: side walls are not drawn across the other passage', () 
   for (const s of crossed) assert.ok(!(Math.min(s.x0, s.x1) < 11.9 && Math.max(s.x0, s.x1) > 8.1), 'nothing inside the other band');
 });
 
-test('an oblique passage gets a ceiling only where both band edges are inside', () => {
+test('an oblique passage gets a ceiling clipped to the footprint', () => {
   const g = { ax: -3, az: 3, bx: 8, bz: 17, w: 6, c: 3 };
-  const [q] = passageParts([square], g).ceilings;
-  for (let i = 0; i < 8; i += 2) assert.ok(q[i] >= -1e-6 && q[i] <= 20 + 1e-6 && q[i + 1] >= -1e-6 && q[i + 1] <= 20 + 1e-6, `corner ${i / 2} inside`);
+  const [[q]] = passageParts([square], g).ceilings;
+  for (let i = 0; i < q.length; i += 2) assert.ok(q[i] >= -1e-6 && q[i] <= 20 + 1e-6 && q[i + 1] >= -1e-6 && q[i + 1] <= 20 + 1e-6, `corner ${i / 2} inside`);
+});
+
+test('a ceiling is kept where one band edge lies outside the footprint, and a hole is carried along', () => {
+  const g = { ax: 0, az: 1, bx: 20, bz: 1, w: 6, c: 3 }; // z -2..4: the north edge of the band is outside
+  const [poly] = passageParts([square], g).ceilings;
+  near(Math.abs(polyArea(poly[0])), 20 * 4, 'area inside');
+  const hole = [8, 1, 8, 3, 12, 3, 12, 1].reverse().reduce((a, v, i, r) => (i % 2 ? a : [...a, r[i + 1], v]), []);
+  const [withHole] = passageParts([square, hole], g).ceilings;
+  assert.equal(withHole.length, 2);
 });

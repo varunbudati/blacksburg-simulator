@@ -85,3 +85,16 @@ test('a thin building whose parapet inset would fold gets no parapet and a roof 
   const top = Math.max(...ys(m, () => true));
   assert.ok(top < 13.06, `no parapet, top ${top}`);
 });
+
+test('a passage with one band edge outside the footprint still gets a downward ceiling over the whole band inside', () => {
+  const t = tile({ id: 'w6', ...base, r: [sq(0, 0, 20)], g: [{ a: [0, 10], b: [200, 10], w: 6, c: 3 }] }, () => 2.5); // z -2..4: north edge outside
+  const { ceil } = t.records[0].gaps[0];
+  const m = buildTileBuildings(t), P = m.geometry.attributes.position, N = m.geometry.attributes.normal, I = m.geometry.index;
+  let area = 0;
+  for (let k = 0; k < I.count; k += 3) {
+    const a = I.getX(k), b = I.getX(k + 1), c = I.getX(k + 2);
+    if (N.getY(a) > -0.99 || Math.abs(P.getY(a) - ceil) > 1e-6) continue;
+    area += Math.abs((P.getX(b) - P.getX(a)) * (P.getZ(c) - P.getZ(a)) - (P.getX(c) - P.getX(a)) * (P.getZ(b) - P.getZ(a))) / 2;
+  }
+  assert.ok(Math.abs(area - 80) < 0.8, `ceiling area ${area}, band inside the footprint is 80`);
+});

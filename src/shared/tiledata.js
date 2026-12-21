@@ -5,7 +5,7 @@ import { tileOrigin } from './tilegrid.js';
 
 const FOOT_BELOW = 0.6; // walls reach this far under the lowest ground along the outline
 // A passage's baked ends lie near the outline, on either side of it (measured over the whole map: 0.26 to 11.5 m from the
-// outer ring, and up to about 1.1 m past it). The band reaches this far beyond each end along its line, so the wall it
+// outer ring; an end lies at most 0.54 m outside it, and some lie about 1.1 m inside). The band reaches this far beyond each end along its line, so the wall it
 // crosses is always cut. wallSpans, passageParts, ceilingAt and passageCeiling all use this one value; collision does too.
 export const BAND_REACH = 1.5;
 
@@ -112,13 +112,6 @@ function outsideBands(s, others) {
   return pieces.filter(p => Math.hypot(p[2] - p[0], p[3] - p[1]) > 0.05);
 }
 
-// Overlap of two sorted lists of [t0, t1] intervals.
-function overlap(A, B) {
-  const out = [];
-  for (const [a0, a1] of A) for (const [b0, b1] of B) { const t0 = Math.max(a0, b0), t1 = Math.min(a1, b1); if (t1 - t0 > 1e-9) out.push([t0, t1]); }
-  return out;
-}
-
 // The parts of the segment p-q (as parameters 0..1) that lie inside the rings (even-odd).
 function insideIntervals(rings, px, pz, qx, qz) {
   const dx = qx - px, dz = qz - pz;
@@ -146,27 +139,49 @@ function insideIntervals(rings, px, pz, qx, qz) {
   return out;
 }
 
+// Sutherland-Hodgman: the flat ring clipped to the convex polygon `clip` ([x, z] corners, any orientation). The result
+// can be empty, and for a concave ring it may carry zero-width bridges along the clip edges, which cost no area.
+function clipRing(ring, clip) {
+  let area = 0;
+  for (let i = 0, j = clip.length - 1; i < clip.length; j = i++) area += clip[j][0] * clip[i][1] - clip[i][0] * clip[j][1];
+  const sign = area >= 0 ? 1 : -1;
+  let out = [];
+  for (let i = 0; i < ring.length; i += 2) out.push([ring[i], ring[i + 1]]);
+  for (let e = 0; e < clip.length && out.length; e++) {
+    const a = clip[e], b = clip[(e + 1) % clip.length];
+    const side = p => sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+    const next = [];
+    for (let i = 0; i < out.length; i++) {
+      const p = out[i], q = out[(i + 1) % out.length], sp = side(p), sq = side(q);
+      if (sp >= 0) next.push(p);
+      if ((sp >= 0) !== (sq >= 0)) { const t = sp / (sp - sq); next.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    }
+    out = next;
+  }
+  return out.length >= 3 ? out.flat() : null;
+}
+
 // What a passage adds inside a footprint: `sides`, walls along the two edges of its band ({ x0, z0, x1, z1 } each, minus
-// the bands of `others`, the building's other passages, which cross it), and `ceilings`, flat quads over the part of the
-// band whose both edges are inside, each as [x, z] x 4 in a loop.
+// the bands of `others`, the building's other passages, which cross it), and `ceilings`: the band rectangle clipped to
+// the footprint, as a list of one polygon with holes, [outer, ...holes] (flat [x, z, ...] rings), or an empty list.
 export function passageParts(rings, gap, others = []) {
   const { ax, az, bx, bz } = reach(gap), dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
   const sides = [], ceilings = [];
   if (L < 1e-6) return { sides, ceilings };
   const hw = gap.w / 2, nx = (dz / L) * hw, nz = (-dx / L) * hw;
-  const edge = [];
   for (const s of [1, -1]) {
     const px = ax + nx * s, pz = az + nz * s, qx = bx + nx * s, qz = bz + nz * s;
-    const iv = insideIntervals(rings, px, pz, qx, qz);
-    edge.push(iv);
-    for (const [t0, t1] of iv) {
+    for (const [t0, t1] of insideIntervals(rings, px, pz, qx, qz)) {
       const seg = [px + (qx - px) * t0, pz + (qz - pz) * t0, px + (qx - px) * t1, pz + (qz - pz) * t1];
       for (const o of outsideBands(seg, others)) sides.push({ x0: o[0], z0: o[1], x1: o[2], z1: o[3] });
     }
   }
-  for (const [t0, t1] of overlap(edge[0], edge[1])) {
-    const cx0 = ax + dx * t0, cz0 = az + dz * t0, cx1 = ax + dx * t1, cz1 = az + dz * t1;
-    ceilings.push([cx0 + nx, cz0 + nz, cx1 + nx, cz1 + nz, cx1 - nx, cz1 - nz, cx0 - nx, cz0 - nz]);
+  const band = [[ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax - nx, az - nz]];
+  const outer = clipRing(rings[0], band);
+  if (outer) {
+    const poly = [outer];
+    for (let k = 1; k < rings.length; k++) { const h = clipRing(rings[k], band); if (h) poly.push(h); }
+    ceilings.push(poly);
   }
   return { sides, ceilings };
 }

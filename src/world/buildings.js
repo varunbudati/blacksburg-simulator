@@ -82,10 +82,10 @@ function wall(B, x0, z0, x1, z1, ya, yb, base, top, col, kind, style) {
 }
 
 // Flat cap over rings (outer first) at height y, facing up.
-function cap(B, rings, y, col) {
+function cap(B, rings, y, col, nrm = [0, 1, 0]) {
   const V = THREE.Vector2, pts = r => { const o = []; for (let i = 0; i < r.length; i += 2) o.push(new V(r[i], r[i + 1])); return o; };
   const contour = pts(rings[0]), holes = rings.slice(1).map(pts), all = [contour, ...holes].flat();
-  const up = [0, 1, 0], at = all.map(p => B.vert(p.x, y, p.y, up, col));
+  const at = all.map(p => B.vert(p.x, y, p.y, nrm, col));
   for (const f of THREE.ShapeUtils.triangulateShape(contour, holes)) B.tri(at[f[0]], at[f[1]], at[f[2]]);
 }
 
@@ -169,11 +169,7 @@ function addBuilding(B, rec, lv) {
       if (off > 0) wall(B, s.x1, s.z1, s.x0, s.z0, foot, clear, base, wallTop, wallCol, PLAIN, style);
       else wall(B, s.x0, s.z0, s.x1, s.z1, foot, clear, base, wallTop, wallCol, PLAIN, style);
     }
-    const down = [0, -1, 0], ceil = rgb(palette.roof, 0.8);
-    for (const q of ceilings) {
-      const v = [0, 2, 4, 6].map(i => B.vert(q[i], clear, q[i + 1], down, ceil));
-      B.quad(v[0], v[1], v[2], v[3]);
-    }
+    for (const poly of ceilings) cap(B, poly, clear, rgb(palette.roof, 0.8), [0, -1, 0]); // seen from below
   }
 
   if (parapet) {

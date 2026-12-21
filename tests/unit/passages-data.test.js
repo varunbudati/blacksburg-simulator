@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { decodeBuildings, wallSpans, BAND_REACH } from '../../src/shared/tiledata.js';
+import * as THREE from 'three';
+import { pointInRings } from '../../src/shared/poly.js';
+import { decodeBuildings, wallSpans, passageParts, BAND_REACH } from '../../src/shared/tiledata.js';
 
 // For every passage in the baked map: each end that lies within BAND_REACH of the outer ring must open the wall the
 // passage crosses nearest that end. Baked ends sit on either side of the wall, so this guards the reach.
@@ -53,4 +55,41 @@ test('every passage end near the outline opens the wall it crosses', () => {
   console.log(`passages-data: ${passages} passages, ${checked} ends within ${BAND_REACH} m of the outline checked`);
   assert.ok(checked > 20, 'found ends to check');
   assert.deepEqual(failures, []);
+});
+
+// Every passage's ceiling covers the part of its band (with the reach) that lies inside the footprint.
+test('every passage has a ceiling over its band inside the footprint', () => {
+  const V = THREE.Vector2, pts = r => { const o = []; for (let i = 0; i < r.length; i += 2) o.push(new V(r[i], r[i + 1])); return o; };
+  let lowest = Infinity, lowestId = '', count = 0;
+  const bad = [];
+  for (const f of readdirSync(dir).filter(n => n.endsWith('.json'))) {
+    const [tx, tz] = f.replace('.json', '').split('_').map(Number);
+    for (const rec of decodeBuildings(JSON.parse(readFileSync(dir + f, 'utf8')), tx, tz)) {
+      rec.gaps.forEach((g, gi) => {
+        // area of the ceiling triangles
+        let cover = 0;
+        for (const poly of passageParts(rec.rings, g).ceilings) {
+          const contour = pts(poly[0]), holes = poly.slice(1).map(pts), all = [contour, ...holes].flat();
+          for (const t of THREE.ShapeUtils.triangulateShape(contour, holes)) {
+            const [a, b, c] = t.map(i => all[i]);
+            cover += Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
+          }
+        }
+        // the same area by sampling the band on a 0.2 m grid
+        const L = Math.hypot(g.bx - g.ax, g.bz - g.az), ux = (g.bx - g.ax) / L, uz = (g.bz - g.az) / L, hw = g.w / 2, step = 0.2;
+        let inside = 0;
+        for (let u = -BAND_REACH + step / 2; u < L + BAND_REACH; u += step) {
+          for (let v = -hw + step / 2; v < hw; v += step) {
+            if (pointInRings(rec.rings, g.ax + ux * u + uz * v, g.az + uz * u - ux * v)) inside += step * step;
+          }
+        }
+        count++;
+        const ratio = inside > 0 ? cover / inside : 1;
+        if (ratio < lowest) { lowest = ratio; lowestId = `${rec.id}#${gi}`; }
+        if (ratio < 0.95) bad.push(`${rec.id}#${gi}: ceiling ${cover.toFixed(1)} of ${inside.toFixed(1)} m2`);
+      });
+    }
+  }
+  console.log(`passages-data: ${count} ceilings, lowest coverage ratio ${lowest.toFixed(3)} (${lowestId})`);
+  assert.deepEqual(bad, []);
 });
