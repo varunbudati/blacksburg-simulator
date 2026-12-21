@@ -34,6 +34,8 @@ export function cameraPose(out, state, view, deps) {
   if (ceil !== null) y = Math.min(y, ceil - CAMERA.MIN_CLEARANCE);
   y = Math.max(y, deps.heightAt(x, z) + CAMERA.MIN_CLEARANCE); // the ground rule wins
   out.x = x; out.y = y; out.z = z; out.px = px; out.py = py; out.pz = pz;
+  // With the boom this short the camera is on its pivot and has nothing to look at: look the way the player does.
+  if (dist < 0.05) { out.px = x + dx; out.py = y + dy; out.pz = z + dz; }
   return out;
 }
 

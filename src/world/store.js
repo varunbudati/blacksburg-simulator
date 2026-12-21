@@ -67,6 +67,7 @@ export function makeStore(manifest, farPack) {
   // ---- Collision queries. The 3 x 3 tiles around a point are looked up once per tile and kept until a tile is added
   // or removed, so a movement substep allocates nothing.
   let version = 0;
+  const EMPTY = new Float32Array(0);
   const around = { tx: NaN, tz: NaN, version: -1, tiles: [], walls: [] };
   const nearTiles = (x, z) => {
     const tx = Math.floor(x / tileSize), tz = Math.floor(z / tileSize);
@@ -75,7 +76,7 @@ export function makeStore(manifest, farPack) {
       around.tiles.length = 0;
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const t = tiles.get(tileKey(tx + dx, tz + dz)); if (t) around.tiles.push(t); }
       around.walls.length = 0;
-      for (const t of around.tiles) around.walls.push(t.walls);
+      for (const t of around.tiles) around.walls.push(t.walls || EMPTY);
     }
     return around;
   };
@@ -83,7 +84,7 @@ export function makeStore(manifest, farPack) {
   // The wall arrays of the 3 x 3 tiles around a point. A tile whose walls were replaced since the lookup is picked up.
   const wallsNear = (x, z) => {
     const a = nearTiles(x, z);
-    for (let i = 0; i < a.tiles.length; i++) if (a.tiles[i].walls !== a.walls[i]) a.walls[i] = a.tiles[i].walls;
+    for (let i = 0; i < a.tiles.length; i++) { const w = a.tiles[i].walls || EMPTY; if (w !== a.walls[i]) a.walls[i] = w; }
     return a.walls;
   };
 
@@ -146,6 +147,17 @@ export function makeStore(manifest, farPack) {
     return false;
   };
 
+  // The outer ring of the building footprint (not a passage band) that holds the point, or null.
+  const footprintAt = (x, z) => {
+    const a = nearTiles(x, z);
+    for (let i = 0; i < a.tiles.length; i++) {
+      for (const rec of a.tiles[i].records || []) {
+        if (pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null)) return rec.rings[0];
+      }
+    }
+    return null;
+  };
+
   const record = id => {
     for (const t of tiles.values()) for (const rec of t.records || []) if (rec.id === id) return rec;
     return null;
@@ -186,7 +198,7 @@ export function makeStore(manifest, farPack) {
   };
 
   return {
-    manifest, worldBounds, coverAt, wallsNear, inside, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
+    manifest, worldBounds, coverAt, wallsNear, inside, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt,
     far: { h: far, n: farN, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },

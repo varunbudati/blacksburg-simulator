@@ -59,6 +59,8 @@ async function main() {
     heightAt: store.heightAt,
     resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
     inside: store.inside,
+    wallsNear: store.wallsNear,
+    footprintAt: store.footprintAt,
     worldBounds: { minX: wb.minX + EDGE_MARGIN, maxX: wb.maxX - EDGE_MARGIN, minZ: wb.minZ + EDGE_MARGIN, maxZ: wb.maxZ - EDGE_MARGIN },
   };
   const faceYaw = Math.atan2(BURRUSS.x, -BURRUSS.z); // viewYaw 0 looks north; this turns toward Burruss Hall

@@ -1,7 +1,8 @@
 // collide.js: walls and circles. Pure: no DOM, no three.js. A wall set is a flat Float32Array of x0, z0, x1, z1 in world
 // metres, four numbers per wall. The functions here read those arrays and allocate nothing but their result.
 import { wallSpans, passageParts } from './tiledata.js';
-import { tileOrigin } from './tilegrid.js';
+import { pointInRings } from './poly.js';
+import { tileOrigin, TILE_SIZE, CLIP_MARGIN } from './tilegrid.js';
 
 const PASSES = 2;        // resolveCircle sweeps the walls this many times, so a corner of two walls settles
 const RING_STEP = 0.75;  // findOpenGround: spacing of its search rings, and of its steps toward the target
@@ -97,10 +98,54 @@ export function findOpenGround(x, z, isBlocked, towardX, towardZ) {
   return [x + dirX * RING_STEP * steps, z + dirZ * RING_STEP * steps];
 }
 
+// Where to put a player who stands inside a building or water: the nearest open point just outside a wall. The candidates
+// are the points r + 0.1 m off each wall on both sides, at the foot of the perpendicular from (x, z) (kept 0.1 m inside the
+// wall's ends), tried nearest first. A candidate is blocked when `inside` holds, when it is within r of any wall, or when it
+// lies in `ring`, the outer ring of the building the player stood in (so a closed courtyard is never chosen). When all are
+// blocked: findOpenGround toward the world origin with the same test. wallSets are the walls near the player.
+export function recoverPoint(x, z, r, { inside, wallSets, ring = null }) {
+  const blocked = (px, pz) => {
+    if (inside(px, pz)) return true;
+    if (ring && pointInRings([ring], px, pz)) return true;
+    const r2 = r * r;
+    for (let s = 0; s < wallSets.length; s++) {
+      const w = wallSets[s];
+      for (let i = 0; i + 3 < w.length; i += 4) {
+        const ax = w[i], az = w[i + 1], dx = w[i + 2] - ax, dz = w[i + 3] - az, l2 = dx * dx + dz * dz;
+        let t = l2 > 0 ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ex = px - ax - dx * t, ez = pz - az - dz * t;
+        if (ex * ex + ez * ez < r2) return true;
+      }
+    }
+    return false;
+  };
+  const cand = []; // flat: px, pz, distance
+  const off = r + 0.1;
+  for (let s = 0; s < wallSets.length; s++) {
+    const w = wallSets[s];
+    for (let i = 0; i + 3 < w.length; i += 4) {
+      const ax = w[i], az = w[i + 1], dx = w[i + 2] - ax, dz = w[i + 3] - az, L = Math.hypot(dx, dz);
+      if (L < 1e-6) continue;
+      let t = ((x - ax) * dx + (z - az) * dz) / (L * L);
+      const m = 0.1 / L;
+      t = m >= 0.5 ? 0.5 : Math.min(Math.max(t, m), 1 - m);
+      const fx = ax + dx * t, fz = az + dz * t, nx = (dz / L) * off, nz = (-dx / L) * off;
+      cand.push(fx + nx, fz + nz, Math.hypot(fx + nx - x, fz + nz - z), fx - nx, fz - nz, Math.hypot(fx - nx - x, fz - nz - z));
+    }
+  }
+  const order = [];
+  for (let i = 0; i < cand.length; i += 3) order.push(i);
+  order.sort((p, q) => cand[p + 2] - cand[q + 2]);
+  for (const i of order) if (!blocked(cand[i], cand[i + 1])) return [cand[i], cand[i + 1]];
+  return findOpenGround(x, z, blocked, 0, 0);
+}
+
 // The wall array of one tile, from its building records and its JSON. Buildings: every ring's un-raised spans plus the
-// two side walls of each passage. Water: the outer ring's edges, except those that lie on the tile's clip rectangle, which
-// clipping made and which are not shores. Water coordinates are decimetres from the tile corner; the clip is 0..CLIP.
-const CLIP = 2560;
+// side walls and end walls of each passage. Water: the outer ring's edges, except those that lie on the tile's clip rectangle, which
+// clipping made and which are not shores. Water coordinates are decimetres from the tile corner; the clip rectangle is the
+// tile plus the bake's margin: CLIP_LO..CLIP_HI.
+const CLIP_LO = -CLIP_MARGIN * 10, CLIP_HI = (TILE_SIZE + CLIP_MARGIN) * 10;
 export function buildTileWalls(records, json, tx, tz) {
   const out = [];
   const add = (x0, z0, x1, z1) => { if (x0 !== x1 || z0 !== z1) out.push(x0, z0, x1, z1); };
@@ -108,7 +153,9 @@ export function buildTileWalls(records, json, tx, tz) {
     for (const ring of rec.rings) for (const s of wallSpans(ring, rec.gaps)) if (!s.raised) add(s.x0, s.z0, s.x1, s.z1);
     for (let g = 0; g < rec.gaps.length; g++) {
       const others = rec.gaps.filter((_, i) => i !== g);
-      for (const s of passageParts(rec.rings, rec.gaps[g], others).sides) add(s.x0, s.z0, s.x1, s.z1);
+      const parts = passageParts(rec.rings, rec.gaps[g], others);
+      for (const s of parts.sides) add(s.x0, s.z0, s.x1, s.z1);
+      for (const s of parts.ends) add(s.x0, s.z0, s.x1, s.z1);
     }
   }
   const [ox, oz] = tileOrigin(tx, tz);
@@ -117,7 +164,7 @@ export function buildTileWalls(records, json, tx, tz) {
     const f = area.r[0];
     for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) {
       const ax = f[j], az = f[j + 1], bx = f[i], bz = f[i + 1];
-      const onClip = (ax === 0 && bx === 0) || (ax === CLIP && bx === CLIP) || (az === 0 && bz === 0) || (az === CLIP && bz === CLIP);
+      const onClip = (ax === CLIP_LO && bx === CLIP_LO) || (ax === CLIP_HI && bx === CLIP_HI) || (az === CLIP_LO && bz === CLIP_LO) || (az === CLIP_HI && bz === CLIP_HI);
       if (!onClip) add(ox + ax / 10, oz + az / 10, ox + bx / 10, oz + bz / 10);
     }
   }

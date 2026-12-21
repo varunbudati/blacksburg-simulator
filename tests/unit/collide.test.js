@@ -30,7 +30,7 @@ test('leaves a clear circle alone', () => {
 
 test('slides', () => {
   const w = walls([-10, 0, 10, 0]); // a 20 m wall; walk toward it at 45 degrees
-  let s = rest(-8, -6);
+  let s = rest(-8, -1); // 1 m from the wall
   const it = intent({ moveZ: 1, moveX: 0 });
   // viewYaw 3 * pi / 4 looks south-east (forward = (sin, -cos) = (0.707, 0.707)).
   for (let i = 0; i < 120; i++) {
@@ -38,6 +38,7 @@ test('slides', () => {
     assert.ok(distToSeg(s.x, s.z, [-10, 0, 10, 0]) >= R - EPS, `distance ${distToSeg(s.x, s.z, [-10, 0, 10, 0])}`);
   }
   assert.ok(s.x - -8 > 3, `moved ${s.x + 8} m along the wall`);
+  assert.ok(s.z <= -R + EPS, `z ${s.z}: the player reached the wall`);
 });
 
 test('corners', () => {

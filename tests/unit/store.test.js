@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeStore } from '../../src/world/store.js';
 import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
-import { stepPlayer } from '../../src/shared/move.js';
+import { stepPlayer, MOVE } from '../../src/shared/move.js';
 import { createPlayer } from '../../src/player/player.js';
 import { pointInRings } from '../../src/shared/poly.js';
 
@@ -123,7 +123,7 @@ function collisionWorld(records, json = null) {
   store.addTile('0_0', data);
   return { store, data };
 }
-const envOf = store => ({ heightAt: store.heightAt, resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)), inside: store.inside, worldBounds: { minX: -1e6, maxX: 1e6, minZ: -1e6, maxZ: 1e6 } });
+const envOf = store => ({ heightAt: store.heightAt, resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)), inside: store.inside, wallsNear: store.wallsNear, footprintAt: store.footprintAt, worldBounds: { minX: -1e6, maxX: 1e6, minZ: -1e6, maxZ: 1e6 } });
 const walkIt = (o = {}) => ({ moveX: 0, moveZ: 0, run: false, lookYaw: 0, lookPitch: 0, toggleCamera: false, openMap: false, ...o });
 function walk(env, s, it, viewYaw, seconds) {
   for (let i = 0; i < seconds * 60; i++) s = stepPlayer(s, it, viewYaw, 1 / 60, env);
@@ -177,16 +177,28 @@ test('recover leaves an open player where they stand', () => {
 });
 
 test('clip edges are not walls', () => {
-  // A water ring (decimetres) whose west and north sides lie on the tile's clip rectangle: they are cuts, not shores.
-  const json = { a: [{ k: 'water', r: [[0, 0, 1000, 0, 1000, 1000, 0, 1000]] }] };
+  // The bake clips to the tile plus an 8 m margin: cuts lie at -80 and 2640 dm. A water ring cut on its west and north
+  // sides, 2 shores left.
+  const json = { a: [{ k: 'water', r: [[-80, -80, 1000, -80, 1000, 1000, -80, 1000]] }] };
   const { store, data } = collisionWorld([], json);
   assert.equal(data.walls.length, 8, 'two shores');
   for (let i = 0; i < data.walls.length; i += 4) {
     const [x0, z0, x1, z1] = data.walls.slice(i, i + 4);
-    assert.ok(!(x0 === 0 && x1 === 0) && !(z0 === 0 && z1 === 0), `a wall along the cut: ${[x0, z0, x1, z1]}`);
+    assert.ok(!(x0 === -8 && x1 === -8) && !(z0 === -8 && z1 === -8), `a wall along the cut: ${[x0, z0, x1, z1]}`);
   }
   assert.equal(store.inside(50, 50), true, 'inside the water');
   assert.equal(store.inside(120, 50), false);
+});
+
+test('clip edges are not walls, concave ring with a zero-width bridge', () => {
+  // Like the Duck Pond's tile: along the cut at 2640 the ring goes down, and later comes back over part of the same line.
+  const ring = [2640, 300, 2000, 300, 2000, 1000, 2640, 1000, 2640, 2500, 2000, 2500, 2000, 1500, 2640, 1500, 2640, 1000];
+  const walls = buildTileWalls([], { a: [{ k: 'water', r: [ring] }] }, 0, 0);
+  for (let i = 0; i < walls.length; i += 4) assert.ok(!(walls[i] === 264 && walls[i + 2] === 264), 'a wall along the cut at x = 264 m');
+  assert.ok(walls.length > 0);
+  // And an edge on 0 or 2560 is a real shore.
+  const inner = buildTileWalls([], { a: [{ k: 'water', r: [[0, 0, 500, 0, 500, 500, 0, 500]] }] }, 0, 0);
+  assert.equal(inner.length, 16);
 });
 
 test('a water island counts as blocked', () => {
@@ -204,4 +216,48 @@ test('pointInside is strictly inside and outside the passage bands', () => {
   assert.equal(store.ceilingAt(p[0], p[1]), null);
   assert.equal(store.inside(p[0], p[1]), true);
   assert.equal(store.pointInside('nope'), null);
+});
+
+test('band ends inside are walled', () => {
+  // A 20 m square at 100..120 with a passage w = 4 from the west face to 5 m inside it (its band reaches 1.5 m more).
+  const gap = { ax: 100, az: 110, bx: 105, bz: 110, w: 4, c: 3, ceil: 3.5 };
+  const { store } = collisionWorld([building('w1', 100, 100, 20, [gap])]);
+  const env = envOf(store);
+  const start = { x: 94, y: 0, z: 110, yaw: 0, vx: 0, vz: 0, phase: 0 };
+  const along = walk(env, start, walkIt({ moveZ: 1 }), Math.PI / 2, 5);
+  assert.ok(along.x > 100 && along.x < 106.5, `stopped at x ${along.x}`);
+  assert.equal(store.inside(along.x, along.z), false);
+  // Walkers leaving the band at 16 headings never reach an inside point.
+  for (let h = 0; h < 16; h++) {
+    let s = { x: 103, y: 0, z: 110, yaw: 0, vx: 0, vz: 0, phase: 0 };
+    for (let i = 0; i < 300; i++) {
+      s = stepPlayer(s, walkIt({ moveZ: 1, run: true }), (h * Math.PI) / 8, 1 / 60, env);
+      assert.equal(store.inside(s.x, s.z), false, `heading ${h}: inside at ${s.x}, ${s.z}`);
+    }
+  }
+});
+
+test('recover lands clear', () => {
+  const A = building('A', -20, -20, 40), B = building('B', 20, -20, 20); // B abuts A on the east
+  const { store } = collisionWorld([A, B]);
+  const player = createPlayer({ env: envOf(store), x: 15, z: 0 });
+  player.recover();
+  const p = player.state;
+  assert.equal(store.inside(p.x, p.z), false);
+  assert.ok(Math.hypot(p.x - 15, p.z) <= 21, `moved ${Math.hypot(p.x - 15, p.z)} m`);
+  for (const w of store.wallsNear(p.x, p.z)) {
+    for (let i = 0; i < w.length; i += 4) {
+      const dx = w[i + 2] - w[i], dz = w[i + 3] - w[i + 1], t = Math.max(0, Math.min(1, ((p.x - w[i]) * dx + (p.z - w[i + 1]) * dz) / (dx * dx + dz * dz)));
+      assert.ok(Math.hypot(p.x - w[i] - dx * t, p.z - w[i + 1] - dz * t) >= MOVE.RADIUS - 1e-6, 'within a radius of a wall');
+    }
+  }
+  const after = stepPlayer(p, walkIt(), 0, 1 / 60, envOf(store));
+  assert.equal(store.inside(after.x, after.z), false);
+});
+
+test('a tile without walls does not break wallsNear', () => {
+  const store = makeStore(manifest, farPack());
+  store.addTile('0_0', { ...tileData(0, 0, 0), walls: undefined });
+  const w = store.wallsNear(10, 10);
+  assert.deepEqual(resolveCircle(10, 10, 0.35, w), [10, 10]);
 });
