@@ -46,4 +46,15 @@ test('the pond is water', async ({ page }) => {
     return out;
   });
   expect(kinds.filter(k => k === 'water').length).toBeGreaterThanOrEqual(15);
+
+  // Now with the pond's own tile loaded: this reads the tile's areas, and the island's hole.
+  await page.evaluate(() => window.__sim.teleport(-560, 168));
+  await page.evaluate(() => window.__sim.settled());
+  const loaded = await page.evaluate(() => {
+    const out = [];
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) out.push(window.__sim.coverAt(-560 + i * 20, 168 + j * 20));
+    return { out, island: window.__sim.coverAt(-520, 168) };
+  });
+  expect(loaded.out.filter(k => k === 'water').length).toBeGreaterThanOrEqual(15);
+  expect(loaded.island).not.toBe('water'); // an island of the pond
 });

@@ -134,8 +134,8 @@ export class TileStreamer {
     e.abort = new AbortController();
     let heights = null, json = null;
     try {
-      const got = await this.store.fetchTile(e.key, e.abort.signal); // { heights, json }, or just the heights
-      if (got && got.heights) { heights = got.heights; json = got.json || null; } else heights = got;
+      const got = await this.store.fetchTile(e.key, e.abort.signal); // { heights, json }
+      ({ heights, json = null } = got);
     } catch { /* handled below */ }
     if (e.dead) return; // released meanwhile; _release already corrected the counts
     this.downloading--;
