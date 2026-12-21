@@ -1,8 +1,9 @@
-// camera.js: a third-person camera 4.5 m behind the player, along the view direction.
+// camera.js: a third-person camera 4.5 m behind the player (pivot at eye height), or a first-person one at the eyes.
 // Pitch is limited by the player (-1.2 to 0.9 radians; positive looks up). No allocation per frame.
 import * as THREE from 'three';
+import { MOVE } from '../shared/move.js';
 
-export const CAMERA = { DISTANCE: 4.5, PIVOT_HEIGHT: 1.5, FOV_LANDSCAPE: 55, FOV_PORTRAIT: 72, NEAR: 0.3, FAR: 9000, MIN_CLEARANCE: 0.3, HIT_GAP: 0.2 };
+export const CAMERA = { DISTANCE: 4.5, FOV_LANDSCAPE: 55, FOV_PORTRAIT: 72, NEAR: 0.3, FAR: 9000, MIN_CLEARANCE: 0.3, HIT_GAP: 0.2 };
 
 export function createCamera() {
   return new THREE.PerspectiveCamera(CAMERA.FOV_LANDSCAPE, 1, CAMERA.NEAR, CAMERA.FAR);
@@ -19,11 +20,18 @@ export function resizeCamera(camera, width, height) {
 // hit(ax, az, bx, bz) -> the fraction along that line of the first wall, or null, ceilingAt(x, z) -> a passage ceiling or
 // null }. The boom pulls in to HIT_GAP short of a wall. The camera stays CLEARANCE above the ground and CLEARANCE below the
 // lower passage ceiling at its point and at the player's, but the ground rule wins where the two conflict.
+// mode 'first' puts the camera at the eyes (MOVE.EYE above the player) looking along the view, with no boom and none of
+// the wall or ceiling rules; the near plane is 0.3 m and the player's radius 0.35 m, so a wall stays outside it.
+// mode 'third' (the default) is the boom above.
 // Pure, and allocation-free when deps are.
-export function cameraPose(out, state, view, deps) {
+export function cameraPose(out, state, view, deps, mode = 'third') {
   const cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
   const dx = Math.sin(view.yaw) * cp, dy = sp, dz = -Math.cos(view.yaw) * cp; // the way the player looks
-  const px = state.x, py = state.y + CAMERA.PIVOT_HEIGHT, pz = state.z;
+  const px = state.x, py = state.y + MOVE.EYE, pz = state.z;
+  if (mode === 'first') {
+    out.x = px; out.y = py; out.z = pz; out.px = px + dx; out.py = py + dy; out.pz = pz + dz;
+    return out;
+  }
   let dist = CAMERA.DISTANCE;
   const t = deps.hit(px, pz, px - dx * dist, pz - dz * dist);
   if (t !== null) dist = Math.max(0, Math.min(dist, t * dist - CAMERA.HIT_GAP));
@@ -39,10 +47,19 @@ export function cameraPose(out, state, view, deps) {
   return out;
 }
 
+// Which view is on. One press of the toggle flips it once; the main loop reads intent.toggleCamera and calls toggle().
+export function createRig() {
+  let mode = 'third';
+  return {
+    get mode() { return mode; },
+    toggle() { mode = mode === 'third' ? 'first' : 'third'; return mode; },
+  };
+}
+
 const pose = { x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0 };
 
-export function updateCamera(camera, state, view, deps) {
-  cameraPose(pose, state, view, deps);
+export function updateCamera(camera, state, view, deps, mode = 'third') {
+  cameraPose(pose, state, view, deps, mode);
   camera.position.set(pose.x, pose.y, pose.z);
   camera.lookAt(pose.px, pose.py, pose.pz);
 }
