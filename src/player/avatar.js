@@ -1,6 +1,6 @@
 // avatar.js: the player's body, an original low-poly figure of boxes and two small spheres, about 1.7 m tall, in one
 // mesh and so one draw call. The top is the style's accent (maroon in the first style) and the trim its second accent
-// (orange); the trousers, skin, socks and shoes come from other palette roles, so a new style recolours the figure
+// (orange); the trousers, skin and shoes come from the roles cloth, skin and shoe, and the socks from trim, so a new style recolours the figure
 // without a change here. No logo, no lettering.
 //
 // The limbs move without rebuilding anything: every vertex carries which part it belongs to (aPart) and the joint it
@@ -10,35 +10,43 @@ import * as THREE from 'three';
 import { U, LIGHT, FOG } from '../world/look.js';
 
 export const LEG = 0.85;          // hip height: the legs hang this long
-const LEG_SWING = 0.42;           // radians each way: the leg's swing about the hip (about 24 degrees)
-const ARM_SWING = 0.5;            // radians each way: the arm's swing about the shoulder
+const ARM_RATIO = 0.75;           // the arm swings this fraction of the leg's angle
 const CLEARANCE = 0.1;            // how high the swinging foot lifts
-const FULL_SPEED = 0.8;           // m/s at which the swing reaches its full size; slower, it shrinks to a standing pose
+const MAX_BOB = 0.1;              // the hip never drops more than this; at long strides the feet leave the ground at the ends of a step, as in a run
 
 const smooth = s => s * s * (3 - 2 * s);
 
-// One leg's angle (forward positive) at cycle position u in [0, 1): a stance half where it sweeps back at a steady rate
-// (so the foot holds still against the ground), then a swing half where it comes forward.
-function legAngle(u, amp) {
-  const a = u < 0.5 ? LEG_SWING * (1 - 4 * u) : LEG_SWING * (-1 + 2 * smooth((u - 0.5) * 2));
-  return a * amp;
+// A leg's forward offset of the foot from the hip, as a fraction of half a step, at cycle position u in [0, 1): a stance
+// half where the foot sweeps back at a steady rate (so it holds still against the ground as the body moves over it),
+// then a swing half where it comes forward. The leg's angle is asin(k * this).
+function legReach(u) {
+  return u < 0.5 ? 1 - 4 * u : -1 + 2 * smooth((u - 0.5) * 2);
 }
 
-// The limb pose for a walk phase (one cycle = two steps = 2 * STRIDE metres) at swing size amp (0 still, 1 full).
-// Writes into out: legL, legR, armL, armR (radians, forward positive); bob (the whole figure's change in height);
-// footFL/footFR (how far each foot is ahead of the hip, in metres); footYL/footYR (each foot's height above the
-// ground, 0 for a planted foot); liftL/liftR (the extra height the shader gives a swinging leg). Allocation-free.
-export function limbPose(out, phase, amp = 1) {
+// The height the swinging foot is lifted to clear the ground (module scope, so limbPose creates no closure).
+function liftOf(u, t, cs, amp) {
+  return u < 0.5 ? 0 : Math.max(0, LEG * (Math.cos(t) - cs)) + CLEARANCE * amp * Math.sin(Math.PI * (u - 0.5) * 2);
+}
+
+// The limb pose for a walk phase (one cycle = two steps) when each step is `stride` metres long (state.step: 0 for
+// standing still). Each leg swings by asin(stride / (2 * LEG)) each way, so the foot that is on the
+// ground moves back as fast as the body moves forward. Writes into out: legL, legR, armL, armR (radians, forward
+// positive); bob (the figure's change in height); footFL/footFR (how far each foot is ahead of the hip, m);
+// footYL/footYR (each foot's height above the ground); liftL/liftR (the extra height the shader gives a swinging leg);
+// plantedL/plantedR (true while that foot is the one on the ground). No allocation.
+export function limbPose(out, phase, stride) {
+  const k = Math.min(Math.max(stride, 0) / (2 * LEG), 0.9);
   const uL = phase - Math.floor(phase), uR = (phase + 0.5) - Math.floor(phase + 0.5);
-  const tL = legAngle(uL, amp), tR = legAngle(uR, amp);
+  const tL = Math.asin(k * legReach(uL)), tR = Math.asin(k * legReach(uR));
   const stance = uL < 0.5 ? tL : tR; // the planted leg
   const cs = Math.cos(stance);
+  const amp = k * 2; // 0 still ... about 1 at a walking step; scales the foot lift
   out.legL = tL; out.legR = tR;
-  out.armL = -ARM_SWING * amp * Math.cos(2 * Math.PI * uL);
+  out.armL = -ARM_RATIO * Math.asin(k) * Math.cos(2 * Math.PI * uL);
   out.armR = -out.armL;
-  out.bob = LEG * (cs - 1); // the hip drops as the planted leg leans, so its foot stays on the ground
-  const lift = (u, t) => (u < 0.5 ? 0 : Math.max(0, LEG * (Math.cos(t) - cs)) + CLEARANCE * amp * Math.sin(Math.PI * (u - 0.5) * 2));
-  out.liftL = lift(uL, tL); out.liftR = lift(uR, tR);
+  out.bob = Math.max(LEG * (cs - 1), -MAX_BOB); // the hip drops as the planted leg leans, so its foot stays on the ground
+  out.liftL = liftOf(uL, tL, cs, Math.min(amp, 1)); out.liftR = liftOf(uR, tR, cs, Math.min(amp, 1));
+  out.plantedL = uL < 0.5; out.plantedR = uR < 0.5;
   out.footFL = LEG * Math.sin(tL); out.footFR = LEG * Math.sin(tR);
   out.footYL = LEG + out.bob - LEG * Math.cos(tL) + out.liftL;
   out.footYR = LEG + out.bob - LEG * Math.cos(tR) + out.liftR;
@@ -70,21 +78,21 @@ function figure(p) {
   // torso, hem in the trim colour, neck, head, cap with its brim (the front is -z)
   box(0.44, 0.5, 0.24, p.accent, PART.BODY, still, 0, 1.15, 0);
   box(0.46, 0.06, 0.26, p.accent2, PART.BODY, still, 0, 0.9, 0);
-  add(new THREE.CylinderGeometry(0.05, 0.055, 0.1, 8), p.wallRose, PART.BODY, still, 0, 1.43, 0);
-  add(new THREE.SphereGeometry(0.115, 10, 8), p.wallRose, PART.BODY, still, 0, 1.55, 0);
+  add(new THREE.CylinderGeometry(0.05, 0.055, 0.1, 8), p.skin, PART.BODY, still, 0, 1.43, 0);
+  add(new THREE.SphereGeometry(0.115, 10, 8), p.skin, PART.BODY, still, 0, 1.55, 0);
   add(new THREE.SphereGeometry(0.13, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2), p.accent, PART.BODY, still, 0, 1.57, 0);
   box(0.18, 0.025, 0.12, p.accent2, PART.BODY, still, 0, 1.585, -0.15);
 
   for (const side of [-1, 1]) {
     const leg = side < 0 ? PART.LEG_L : PART.LEG_R, hip = [side * 0.1, LEG, 0];
-    box(0.15, 0.6, 0.17, p.roof, leg, hip, side * 0.1, 0.55, 0);        // trousers
+    box(0.15, 0.6, 0.17, p.cloth, leg, hip, side * 0.1, 0.55, 0);        // trousers
     box(0.165, 0.05, 0.185, p.accent2, leg, hip, side * 0.1, 0.225, 0); // cuff
-    box(0.12, 0.13, 0.14, p.trim, leg, hip, side * 0.1, 0.135, 0);      // sock
-    box(0.15, 0.07, 0.27, p.trunk, leg, hip, side * 0.1, 0.035, -0.05); // shoe
+    box(0.12, 0.13, 0.14, p.trim, leg, hip, side * 0.1, 0.135, 0);      // sock (the trim role: a pale cloth)
+    box(0.15, 0.07, 0.27, p.shoe, leg, hip, side * 0.1, 0.035, -0.05); // shoe
     const arm = side < 0 ? PART.ARM_L : PART.ARM_R, shoulder = [side * 0.275, 1.37, 0];
     box(0.11, 0.28, 0.13, p.accent, arm, shoulder, side * 0.275, 1.23, 0);   // sleeve
     box(0.12, 0.04, 0.14, p.accent2, arm, shoulder, side * 0.275, 1.09, 0);  // cuff
-    box(0.09, 0.2, 0.1, p.wallRose, arm, shoulder, side * 0.275, 0.97, 0);   // forearm and hand
+    box(0.09, 0.2, 0.1, p.skin, arm, shoulder, side * 0.275, 0.97, 0);   // forearm and hand
   }
 
   const geo = new THREE.BufferGeometry();
@@ -145,8 +153,7 @@ export function buildAvatar(palette) {
     update(state) {
       object.position.set(state.x, state.y, state.z);
       object.rotation.y = -state.yaw;
-      const amp = Math.min(1, Math.hypot(state.vx, state.vz) / FULL_SPEED);
-      limbPose(pose, state.phase, amp);
+      limbPose(pose, state.phase, state.step || 0);
       uAng.value.set(pose.legL, pose.legR, pose.armL, pose.armR);
       uLift.value.set(pose.liftL, pose.liftR, pose.bob);
     },

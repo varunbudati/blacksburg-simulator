@@ -1,60 +1,101 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { limbPose, buildAvatar, LEG } from '../../src/player/avatar.js';
-import { MOVE } from '../../src/shared/move.js';
+import { MOVE, stepPlayer, strideAt } from '../../src/shared/move.js';
 import { palette } from '../../src/world/look.js';
 
-// Over each step the planted foot is held where it landed: the player covers 2 * STRIDE per phase, and the foot, which
-// is placed by the limb pose, must move less than 15% of that distance against the ground. A foot is planted while it
-// is within 5 mm of the ground.
-function drift(samplesPerCycle = 2000, cycles = 4) {
-  const pose = {};
-  const worst = [];
-  for (const leg of ['footYL', 'footYR']) {
-    const fwd = leg === 'footYL' ? 'footFL' : 'footFR';
-    let run = null;
-    const finish = () => {
-      if (run && run.dist > 0.2 * MOVE.STRIDE) worst.push({ slide: run.max - run.min, dist: run.dist });
-      run = null;
-    };
-    for (let i = 0; i <= samplesPerCycle * cycles; i++) {
-      const phase = i / samplesPerCycle;
-      limbPose(pose, phase, 1);
-      const world = 2 * MOVE.STRIDE * phase + pose[fwd]; // where the foot is on the ground, walking +x
-      if (pose[leg] < 0.005) {
-        if (!run) run = { start: phase, min: world, max: world, dist: 0 };
-        run.min = Math.min(run.min, world); run.max = Math.max(run.max, world);
-        run.dist = (phase - run.start) * 2 * MOVE.STRIDE;
-      } else finish();
+const flat = () => ({ heightAt: () => 0, resolve: (x, z) => [x, z], worldBounds: { minX: -1e5, maxX: 1e5, minZ: -1e5, maxZ: 1e5 } });
+const EAST = Math.PI / 2; // view yaw: forward is +x
+
+// Drive the real movement rule through a schedule of [seconds, intent], reading the pose the way the avatar does, and
+// return every run of frames in which one foot is the planted one: how far that foot moved against the ground, and how far
+// the body went in the meantime.
+function runs(schedule, fps = 60) {
+  const env = flat(), pose = {}, out = [];
+  let s = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25 };
+  const open = { L: null, R: null };
+  const close = k => { const r = open[k]; if (r) out.push({ slide: r.max - r.min, dist: r.last - r.x0, from: r.t }); open[k] = null; };
+  let t = 0;
+  for (const [secs, intent] of schedule) {
+    for (let i = 0; i < secs * fps; i++, t++) {
+      s = stepPlayer(s, intent, EAST, 1 / fps, env);
+      limbPose(pose, s.phase, s.step);
+      for (const k of ['L', 'R']) {
+        if (!pose['planted' + k]) { close(k); continue; }
+        const w = s.x + pose['footF' + k]; // where that foot is on the ground
+        const r = open[k] || (open[k] = { x0: s.x, min: w, max: w, last: s.x, t });
+        r.min = Math.min(r.min, w); r.max = Math.max(r.max, w); r.last = s.x;
+      }
     }
-    finish();
   }
-  return worst;
+  close('L'); close('R');
+  return out.filter(r => r.dist > 0.1);
 }
 
-test("feet don't slide", () => {
-  const runs = drift();
-  assert.ok(runs.length >= 7, `found ${runs.length} planted runs`);
-  for (const r of runs) assert.ok(r.slide < 0.15 * r.dist, `slid ${r.slide.toFixed(3)} m over a step of ${r.dist.toFixed(3)} m`);
+const go = (run = false) => ({ moveX: 0, moveZ: 1, run });
+const still = { moveX: 0, moveZ: 0, run: false };
+
+for (const [name, schedule, steps] of [
+  ['at WALK', [[0.3, still], [4, go(false)]], 8],
+  ['at RUN', [[0.3, still], [1, go(false)], [4, go(true)]], 10],
+  ['through a start from rest and a stop', [[0.5, still], [2, go(false)], [1.5, still], [2, go(true)], [1.5, still]], 14],
+]) {
+  test(`feet don't slide ${name}`, () => {
+    const r = runs(schedule);
+    assert.ok(r.length >= steps, `${r.length} planted steps`);
+    for (const x of r) assert.ok(x.slide < 0.15 * x.dist, `slid ${x.slide.toFixed(3)} m over ${x.dist.toFixed(3)} m (frame ${x.from})`);
+  });
+}
+
+test('natural cadence: step length grows with speed, at most 3.6 steps/s walking and 5.2 running', () => {
+  const walk = strideAt(MOVE.WALK), run = strideAt(MOVE.RUN);
+  assert.ok(walk >= 1.0 && walk <= 1.1, `walking step ${walk}`);
+  assert.ok(run >= 1.4 && run <= 1.5, `running step ${run}`);
+  assert.ok(MOVE.WALK / walk <= 3.6, `${MOVE.WALK / walk} steps/s walking`);
+  assert.ok(MOVE.RUN / run <= 5.2, `${MOVE.RUN / run} steps/s running`);
+  let prev = 0;
+  for (let v = 0.05; v <= MOVE.RUN; v += 0.05) {
+    const s = strideAt(v);
+    assert.ok(s >= prev - 1e-12, `grows at ${v}`);
+    assert.ok(v / s <= 3.6 + (v > MOVE.WALK ? 1.6 * (v - MOVE.WALK) / (MOVE.RUN - MOVE.WALK) : 0) + 1e-9, `${v / s} steps/s at ${v} m/s`);
+    prev = s;
+  }
+  assert.equal(strideAt(0), 0);
 });
 
-test('the limbs swing: legs and arms opposite, the figure rests when still', () => {
+test('phase counts strides: one cycle is two steps of the speed-dependent length', () => {
+  const env = flat();
+  for (const run of [false, true]) {
+    let s = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
+    for (let i = 0; i < 60 * 4; i++) s = stepPlayer(s, go(run), EAST, 1 / 60, env); // settle at speed
+    const p0 = s.phase, x0 = s.x;
+    for (let i = 0; i < 60; i++) s = stepPlayer(s, go(run), EAST, 1 / 60, env);
+    assert.ok(Math.abs(s.step - strideAt(run ? MOVE.RUN : MOVE.WALK)) < 1e-3, `step ${s.step}`);
+    assert.ok(Math.abs((s.phase - p0) - (s.x - x0) / (2 * s.step)) < 1e-3, `phase ${s.phase - p0}`);
+  }
+});
+
+test('the limbs swing: legs and arms opposite; they close up at a stop', () => {
   const p = {};
-  limbPose(p, 0.1, 1);
+  limbPose(p, 0.1, strideAt(MOVE.WALK));
   assert.ok(p.legL * p.legR < 0, 'legs opposite');
   assert.ok(p.armL * p.armR < 0, 'arms opposite');
   assert.ok(p.legL * p.armL < 0, 'each arm swings against its own-side leg');
   limbPose(p, 0.1, 0);
-  for (const k of ["legL", "legR", "armL", "armR", "bob"]) assert.ok(Math.abs(p[k]) < 1e-12, `${k} ${p[k]}`);
+  for (const k of ['legL', 'legR', 'armL', 'armR', 'bob', 'footFL', 'footFR']) assert.ok(Math.abs(p[k]) < 1e-12, `${k} ${p[k]}`);
 });
 
 test('feet never go below the ground', () => {
   const p = {};
-  for (let i = 0; i < 1000; i++) {
-    limbPose(p, i / 400, 1);
-    assert.ok(p.footYL > -1e-6 && p.footYR > -1e-6, `foot at ${p.footYL}, ${p.footYR}`);
+  for (const v of [0.3, 1, MOVE.WALK, 5, MOVE.RUN]) {
+    for (let i = 0; i < 1000; i++) {
+      limbPose(p, i / 400, strideAt(v));
+      assert.ok(p.footYL > -1e-6 && p.footYR > -1e-6, `foot at ${p.footYL}, ${p.footYR} at ${v} m/s`);
+    }
   }
 });
+
+const meshOf = a => a.object.children[0];
 
 test('the figure is small, one mesh, and wears the palette', () => {
   const a = buildAvatar(palette);
@@ -62,18 +103,43 @@ test('the figure is small, one mesh, and wears the palette', () => {
   a.object.traverse(o => { if (o.isMesh) { meshes++; tris += o.geometry.attributes.position.count / 3; } });
   assert.equal(meshes, 1, 'one draw call');
   assert.ok(tris > 100 && tris < 1500, `${tris} triangles`);
-  const col = a.object.children[0].geometry.attributes.color;
+  const col = meshOf(a).geometry.attributes.color;
   const seen = new Set();
   for (let i = 0; i < col.count; i++) seen.add([col.getX(i), col.getY(i), col.getZ(i)].map(v => v.toFixed(3)).join());
-  assert.ok(seen.size >= 4, `${seen.size} colours`);
+  const has = hex => {
+    const c = new (col.constructor === Float32Array ? Object : Object)();
+    const n = parseInt(hex.slice(1), 16);
+    const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return seen.has([lin((n >> 16) & 255), lin((n >> 8) & 255), lin(n & 255)].map(v => v.toFixed(3)).join());
+  };
+  assert.ok(has(palette.accent), 'the top is palette.accent');
+  assert.ok(has(palette.accent2), 'the trim is palette.accent2');
+  for (const role of ['skin', 'cloth', 'shoe']) assert.ok(has(palette[role]), `palette.${role} is worn`);
   assert.ok(LEG > 0.7 && LEG < 1);
 });
 
-test('update places the figure and turns it without allocating a new mesh', () => {
+test('update places the figure and drives the limbs from the phase', () => {
   const a = buildAvatar(palette);
-  const mesh = a.object.children[0];
-  a.update({ x: 3, y: 4, z: -2, yaw: 0.5, vx: 1, vz: 1, phase: 0.2 });
+  const mesh = meshOf(a), u = mesh.material.uniforms;
+  const speed = MOVE.WALK;
+  a.update({ x: 3, y: 4, z: -2, yaw: 0.5, vx: speed, vz: 0, phase: 0.1, step: strideAt(speed) });
   assert.equal(a.object.position.x, 3); assert.equal(a.object.position.y, 4); assert.equal(a.object.position.z, -2);
   assert.ok(Math.abs(a.object.rotation.y + 0.5) < 1e-12);
   assert.equal(a.object.children[0], mesh);
+  const p = {};
+  limbPose(p, 0.1, strideAt(speed));
+  assert.ok(Math.abs(u.uAng.value.x - p.legL) < 1e-6 && Math.abs(u.uAng.value.y - p.legR) < 1e-6, 'legs from the phase');
+  assert.ok(Math.abs(u.uAng.value.z - p.armL) < 1e-6 && Math.abs(u.uAng.value.w - p.armR) < 1e-6, 'arms from the phase');
+  assert.ok(Math.abs(u.uLift.value.z - p.bob) < 1e-6);
+  const before = u.uAng.value.x;
+  a.update({ x: 3, y: 4, z: -2, yaw: 0.5, vx: speed, vz: 0, phase: 0.3, step: strideAt(speed) });
+  assert.notEqual(u.uAng.value.x, before, 'a new phase moves the legs');
+});
+
+test('the limbs rest at zero when the player stands still', () => {
+  const a = buildAvatar(palette);
+  const u = meshOf(a).material.uniforms;
+  a.update({ x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, phase: 0.37, step: 0 });
+  for (const k of ['x', 'y', 'z', 'w']) assert.ok(Math.abs(u.uAng.value[k]) < 1e-12, `angle ${k}`);
+  assert.ok(Math.abs(u.uLift.value.x) < 1e-12 && Math.abs(u.uLift.value.y) < 1e-12 && Math.abs(u.uLift.value.z) < 1e-12);
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stepPlayer, MOVE } from '../../src/shared/move.js';
+import { stepPlayer, MOVE, REST_PHASE, strideAt } from '../../src/shared/move.js';
 
 const WIDE = { minX: -1e6, maxX: 1e6, minZ: -1e6, maxZ: 1e6 };
 const flat = (worldBounds = WIDE) => ({ heightAt: () => 0, resolve: (x, z) => [x, z], worldBounds });
@@ -61,13 +61,35 @@ test('forward follows the view', () => {
   assert.ok(east.x > 1 && Math.abs(east.z) < 1e-9, `east ${east.x}, ${east.z}`);
 });
 
-test('phase counts strides', () => {
-  let s = rest();
-  const it = intent({ moveZ: 1 });
-  while (-s.z < 6) s = stepPlayer(s, it, 0, 1 / 60, flat());
-  const walked = -s.z;
-  assert.ok(Math.abs(s.phase - walked / (2 * MOVE.STRIDE)) < 1e-9);
-  assert.ok(Math.abs(s.phase - 6 / (2 * MOVE.STRIDE)) < 0.05, `phase ${s.phase}`); // a 6 m walk is about 4.3 cycles at a 0.7 m step
+test('phase counts strides: one cycle is two steps of the length for the speed', () => {
+  for (const [run, step] of [[false, MOVE.STRIDE_WALK], [true, MOVE.STRIDE_RUN]]) {
+    let s = rest();
+    const it = intent({ moveZ: 1, run });
+    for (let i = 0; i < 240; i++) s = stepPlayer(s, it, 0, 1 / 60, flat()); // up to speed
+    const p0 = s.phase, z0 = s.z;
+    for (let i = 0; i < 60; i++) s = stepPlayer(s, it, 0, 1 / 60, flat());
+    const walked = z0 - s.z;
+    assert.ok(Math.abs(walked - (run ? MOVE.RUN : MOVE.WALK)) < 0.05, `walked ${walked}`);
+    assert.ok(Math.abs(s.step - step) < 1e-3, `step ${s.step}`);
+    assert.ok(Math.abs((s.phase - p0) - walked / (2 * s.step)) < 1e-6, `phase ${s.phase - p0}`);
+  }
+});
+
+test('standing still, the phase rests at mid-stance and does not move', () => {
+  let s = { ...rest(), phase: 3.1, step: 0.8 };
+  for (let i = 0; i < 40; i++) s = stepPlayer(s, intent({}), 0, 1 / 60, flat()); // the step closes up, then rests
+  assert.ok(Math.abs((s.phase - REST_PHASE) * 2 - Math.round((s.phase - REST_PHASE) * 2)) < 1e-9, `phase ${s.phase}`);
+  assert.equal(s.step, 0);
+  const p = s.phase;
+  s = stepPlayer(s, intent({}), 0, 1 / 60, flat());
+  assert.equal(s.phase, p);
+});
+
+test('strideAt is zero at rest and grows with speed', () => {
+  assert.equal(strideAt(0), 0);
+  assert.ok(strideAt(1) < strideAt(2) && strideAt(2) < strideAt(MOVE.WALK) && strideAt(MOVE.WALK) < strideAt(MOVE.RUN));
+  assert.equal(strideAt(MOVE.WALK), MOVE.STRIDE_WALK);
+  assert.equal(strideAt(MOVE.RUN), MOVE.STRIDE_RUN);
 });
 
 test('resolve is asked for the player radius, once per piece', () => {

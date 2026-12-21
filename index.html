@@ -34,6 +34,7 @@
   #credits a { color: #861F41; }
   #credits-close { justify-self: start; padding: 8px 20px; border: 0; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
   #btn-camera { position: fixed; z-index: 22; top: 12px; right: 12px; padding: 8px 14px; border: 0; border-bottom: 3px solid #E5751F; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+  #btn-camera[aria-pressed="true"] { background: #6b1833; }
   #btn-camera:hover { background: #9c2a4f; }
   #btn-camera:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px #861F41; }
   #credit { position: fixed; z-index: 40; right: 0; bottom: 0; padding: 3px 8px; border-radius: 6px 0 0 0; background: rgb(255 255 255 / .75); color: #2b2326; font-size: 11px; pointer-events: none; }
@@ -75,7 +76,7 @@
   </div>
 </div>
 
-<button id="btn-camera" type="button">First-person view (V)</button>
+<button id="btn-camera" type="button" aria-pressed="false">First-person view (V)</button>
 <div id="area-loading" role="status" hidden>Loading this area…</div>
 <div id="toast" role="status" hidden></div>
 <div id="credit">© OpenStreetMap contributors</div>

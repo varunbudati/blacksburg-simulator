@@ -38,6 +38,7 @@ test('the on-screen button toggles too, by mouse and by keyboard, without moving
   await page.locator('#btn-camera').focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => view(page)).toMatchObject({ mode: 'third', visible: true });
+  await expect(page.locator('#btn-camera')).not.toBeFocused(); // the keys go back to the game: a later Space does not press it again
   await page.evaluate(() => window.__sim.step(30));
   const end = await view(page);
   expect(Math.hypot(end.x - start.x, end.z - start.z)).toBeLessThan(0.01);
@@ -52,4 +53,18 @@ test('the figure is one draw call and under 1,500 triangles', async ({ page }) =
   const first = await page.evaluate(() => window.__sim.stats());
   expect(third.calls - first.calls).toBe(1);
   expect(third.triangles - first.triangles).toBeLessThan(1500);
+});
+
+test('a held toggle intent flips once, and the button reports its state', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => window.__sim.setIntent({ toggleCamera: true }));
+  await page.evaluate(() => window.__sim.step(5));
+  await page.evaluate(() => window.__sim.setIntent(null));
+  expect(await view(page)).toMatchObject({ mode: 'first', visible: false });
+  await expect(page.locator('#btn-camera')).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => window.__sim.setIntent({ toggleCamera: true }));
+  await page.evaluate(() => window.__sim.step(4));
+  await page.evaluate(() => window.__sim.setIntent(null));
+  expect(await view(page)).toMatchObject({ mode: 'third', visible: true });
+  await expect(page.locator('#btn-camera')).toHaveAttribute('aria-pressed', 'false');
 });

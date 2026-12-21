@@ -21,6 +21,7 @@ export default {
     skyTop: '#5f9fe0', skyMid: '#9cc7ec', horizon: '#d6e4ea', horizonSun: '#f3e6c8', sun: '#fff1cf',
     // character and interface only
     accent: '#861F41', accent2: '#E5751F',
+    skin: '#b39791', cloth: '#5f666e', shoe: '#6e5a46', // the figure's skin, trousers and shoes, apart from the building roles
   },
   light: {
     sunAzimuth: 225,            // degrees clockwise from north: south-west

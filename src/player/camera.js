@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { MOVE } from '../shared/move.js';
 
-export const CAMERA = { DISTANCE: 4.5, FOV_LANDSCAPE: 55, FOV_PORTRAIT: 72, NEAR: 0.3, FAR: 9000, MIN_CLEARANCE: 0.3, HIT_GAP: 0.2 };
+export const CAMERA = { DISTANCE: 4.5, FOV_LANDSCAPE: 55, FOV_PORTRAIT: 72, NEAR: 0.15, WALL_GAP: 0.3, FAR: 9000, MIN_CLEARANCE: 0.3, HIT_GAP: 0.2 };
 
 export function createCamera() {
   return new THREE.PerspectiveCamera(CAMERA.FOV_LANDSCAPE, 1, CAMERA.NEAR, CAMERA.FAR);
@@ -18,10 +18,12 @@ export function resizeCamera(camera, width, height) {
 
 // Where the camera goes, written into `out` as { x, y, z, px, py, pz } (the pivot is p). deps = { heightAt(x, z),
 // hit(ax, az, bx, bz) -> the fraction along that line of the first wall, or null, ceilingAt(x, z) -> a passage ceiling or
-// null }. The boom pulls in to HIT_GAP short of a wall. The camera stays CLEARANCE above the ground and CLEARANCE below the
+// null, clear(x, z, r) -> [x, z] (optional: the point moved out of every wall by r) }. After the boom is pulled in,
+// the camera is pushed to WALL_GAP from every wall, so at a grazing angle it still never touches one. The boom pulls in to HIT_GAP short of a wall. The camera stays CLEARANCE above the ground and CLEARANCE below the
 // lower passage ceiling at its point and at the player's, but the ground rule wins where the two conflict.
 // mode 'first' puts the camera at the eyes (MOVE.EYE above the player) looking along the view, with no boom and none of
-// the wall or ceiling rules; the near plane is 0.3 m and the player's radius 0.35 m, so a wall stays outside it.
+// the wall or ceiling rules. The player stops 0.35 m (MOVE.RADIUS) from a wall, and the near plane's corner is under
+// that from the eye at 16:9, 21:9 and portrait (see nearCorner), so a wall at contact is never cut by the near plane.
 // mode 'third' (the default) is the boom above.
 // Pure, and allocation-free when deps are.
 export function cameraPose(out, state, view, deps, mode = 'third') {
@@ -35,7 +37,8 @@ export function cameraPose(out, state, view, deps, mode = 'third') {
   let dist = CAMERA.DISTANCE;
   const t = deps.hit(px, pz, px - dx * dist, pz - dz * dist);
   if (t !== null) dist = Math.max(0, Math.min(dist, t * dist - CAMERA.HIT_GAP));
-  const x = px - dx * dist, z = pz - dz * dist;
+  let x = px - dx * dist, z = pz - dz * dist;
+  if (deps.clear) [x, z] = deps.clear(x, z, CAMERA.WALL_GAP);
   let y = py - dy * dist;
   const here = deps.ceilingAt(x, z), at = deps.ceilingAt(px, pz);
   const ceil = here === null ? at : at === null ? here : Math.min(here, at);
@@ -49,11 +52,25 @@ export function cameraPose(out, state, view, deps, mode = 'third') {
 
 // Which view is on. One press of the toggle flips it once; the main loop reads intent.toggleCamera and calls toggle().
 export function createRig() {
-  let mode = 'third';
+  let mode = 'third', held = false;
   return {
     get mode() { return mode; },
     toggle() { mode = mode === 'third' ? 'first' : 'third'; return mode; },
+    // Feed the toggle flag each update: it flips on the frame the flag turns on, once per press, even if it stays on.
+    // Returns true when it flipped.
+    step(flag) {
+      const edge = !!flag && !held;
+      held = !!flag;
+      if (edge) mode = mode === 'third' ? 'first' : 'third';
+      return edge;
+    },
   };
+}
+
+// How far the near plane's corner is from the eye (m), for a vertical field of view in degrees and an aspect ratio.
+export function nearCorner(fovDeg, aspect, near = CAMERA.NEAR) {
+  const h = near * Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2), w = h * aspect;
+  return Math.hypot(near, w, h);
 }
 
 const pose = { x: 0, y: 0, z: 0, px: 0, py: 0, pz: 0 };

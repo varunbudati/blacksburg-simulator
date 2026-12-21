@@ -80,6 +80,7 @@ async function main() {
   });
   const input = createInput(canvas, { onNotice: toast });
   wireCameraButton(() => input.requestToggleCamera());
+  setCameraButton(rig.mode);
   let override = null; // held by __sim.setIntent
   let started = false;
 
@@ -97,8 +98,9 @@ async function main() {
     heightAt: store.heightAt,
     hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.wallsNear(ax, az)),
     ceilingAt: store.ceilingAt,
+    clear: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
   };
-  const switchView = () => { setCameraButton(rig.toggle()); avatar.object.visible = rig.mode === 'third'; };
+  const switchView = () => { setCameraButton(rig.mode); avatar.object.visible = rig.mode === 'third'; };
   const render = () => {
     avatar.object.visible = rig.mode === 'third'; // in first person the camera is inside the head
     avatar.update(player.state);
@@ -110,7 +112,7 @@ async function main() {
     const s = player.state;
     streamer.update(s.x, s.z);
     const intent = mergeIntent(input.read(), override);
-    if (intent.toggleCamera) switchView();
+    if (rig.step(intent.toggleCamera)) switchView();
     const wants = intent.moveX !== 0 || intent.moveZ !== 0;
     // The ground under the player is still arriving: say so, and hold movement.
     const loading = streamer.tileState(s.x, s.z) === 'loading';
@@ -131,7 +133,7 @@ async function main() {
     if (started) update(dt);
     else {
       streamer.update(player.state.x, player.state.z);
-      if (input.read().toggleCamera) switchView(); // V and the button work behind the start panel too
+      if (rig.step(input.read().toggleCamera)) switchView(); // V and the button work behind the start panel too
     }
     render();
   });

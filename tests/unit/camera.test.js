@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cameraPose } from '../../src/player/camera.js';
+import { cameraPose, createRig, nearCorner, CAMERA } from '../../src/player/camera.js';
 import { createPlayer, PITCH_MIN, PITCH_MAX } from '../../src/player/player.js';
 import { MOVE } from '../../src/shared/move.js';
+import { resolveCircle, segmentHit } from '../../src/shared/collide.js';
 
 const flat = { heightAt: () => 0, hit: () => null, ceilingAt: () => null };
 const state = { x: 0, y: 0, z: 0 };
@@ -81,4 +82,42 @@ test('pitch is limited to -1.2 and 0.9', () => {
   assert.equal(player.view.pitch, 0.9);
   assert.equal(PITCH_MIN, -1.2);
   assert.equal(PITCH_MAX, 0.9);
+});
+
+test('no see-through: the near plane\'s corner is closer than 0.3 m, so a wall at contact (0.35 m) is never cut', () => {
+  for (const [name, fov, aspect] of [['16:9', 55, 16 / 9], ['21:9', 55, 21 / 9], ['9:16 portrait', 72, 9 / 16]]) {
+    const r = nearCorner(fov, aspect);
+    assert.ok(r < 0.3, `${name}: ${r.toFixed(3)} m`);
+    assert.ok(r < MOVE.RADIUS);
+  }
+  assert.equal(CAMERA.NEAR, 0.15);
+});
+
+test('no see-through: at a grazing angle to a wall the boom ends at least 0.3 m from it', () => {
+  const walls = [new Float32Array([1, -50, 1, 50])]; // a wall along z at x = 1, east of the player
+  const deps = {
+    ...flat,
+    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, walls),
+    clear: (x, z, r) => resolveCircle(x, z, r, walls),
+  };
+  const st = { x: 0.65, y: 0, z: 0 }; // standing at contact
+  for (const yaw of [-0.1, -0.2, -0.4, -0.8]) { // looks north, a little west: the boom swings back toward the wall
+    cameraPose(pose, st, { yaw, pitch: 0 }, deps, 'third');
+    assert.ok(1 - pose.x >= 0.3 - 1e-6, `yaw ${yaw}: ${1 - pose.x} m from the wall`);
+  }
+  // without the push-out it ends closer than the gap
+  cameraPose(pose, st, { yaw: -0.4, pitch: 0 }, { ...deps, clear: undefined }, 'third');
+  assert.ok(1 - pose.x < 0.3, 'the pull-in alone leaves it close');
+});
+
+test('the toggle flips once per press, even when the flag stays on', () => {
+  const rig = createRig();
+  assert.equal(rig.mode, 'third');
+  assert.equal(rig.step(true), true);
+  assert.equal(rig.mode, 'first');
+  for (let i = 0; i < 5; i++) assert.equal(rig.step(true), false); // held
+  assert.equal(rig.mode, 'first');
+  assert.equal(rig.step(false), false);
+  assert.equal(rig.step(true), true);
+  assert.equal(rig.mode, 'third');
 });
