@@ -12,6 +12,7 @@ import { tileOf, tileKey, parseKey, inRange, updateLoaded } from '../shared/tile
 import { buildFarTerrain } from './terrain.js';
 import { buildFarBoxes } from './buildings.js';
 import { decodeBuildings } from '../shared/tiledata.js';
+import { buildTileWalls } from '../shared/collide.js';
 
 const MAX_DOWNLOADS = 2;
 const BUDGET_MS = 4;
@@ -156,6 +157,7 @@ export class TileStreamer {
       e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
       this.store.addTile(e.key, e.data);
       e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
+      e.data.walls = buildTileWalls(e.data.records, json, e.tx, e.tz);
       this._refreshAround(e.tx, e.tz);
       e.state = 'building';
       e.objects = [];

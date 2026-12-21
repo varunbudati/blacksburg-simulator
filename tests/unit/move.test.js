@@ -69,3 +69,10 @@ test('phase counts strides', () => {
   assert.ok(Math.abs(s.phase - walked / (2 * MOVE.STRIDE)) < 1e-9);
   assert.ok(Math.abs(s.phase - 2) < 0.05, `phase ${s.phase}`);
 });
+
+test('resolve is asked for the player radius, once per piece', () => {
+  const radii = [];
+  const env = { ...flat(), resolve: (x, z, r) => { radii.push(r); return [x, z]; } };
+  stepPlayer(rest(), intent({ moveZ: 1, run: true }), 0, 2, env); // a long frame is cut to DT_MAX, then to short pieces
+  assert.ok(radii.length >= 1 && radii.every(r => r === MOVE.RADIUS));
+});
