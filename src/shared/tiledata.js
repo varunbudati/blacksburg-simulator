@@ -4,9 +4,10 @@ import { splitSegmentByBand, pointInRings } from './poly.js';
 import { tileOrigin } from './tilegrid.js';
 
 const FOOT_BELOW = 0.6; // walls reach this far under the lowest ground along the outline
-// The bake puts a passage's ends exactly on the outline, so a wall that crosses the band square-on would only touch the
-// band's end line. Reaching this far past each end makes the band cut the wall cleanly.
-const BAND_REACH = 0.5;
+// A passage's baked ends lie near the outline, on either side of it (measured over the whole map: 0.26 to 11.5 m from the
+// outer ring, and up to about 1.1 m past it). The band reaches this far beyond each end along its line, so the wall it
+// crosses is always cut. wallSpans, passageParts, ceilingAt and passageCeiling all use this one value; collision does too.
+export const BAND_REACH = 1.5;
 
 function reach(g) {
   const dx = g.bx - g.ax, dz = g.bz - g.az, L = Math.hypot(dx, dz);
@@ -15,8 +16,9 @@ function reach(g) {
   return { ax: g.ax - dx * k, az: g.az - dz * k, bx: g.bx + dx * k, bz: g.bz + dz * k };
 }
 
-// Record: { id, name, kind, rings, gaps, base, foot, top } in world metres. Rings stay open, outer first.
-export function decodeBuildings(tileJson, tx, tz) {
+// Record: { id, name, kind, rings, gaps, base, foot, top } in world metres. Rings stay open, outer first. When
+// `heightAt(x, z)` (ground height in metres) is given, each gap also gets `ceil`: see passageCeiling.
+export function decodeBuildings(tileJson, tx, tz, heightAt) {
   const list = tileJson && tileJson.b;
   if (!list) return [];
   const [ox, oz] = tileOrigin(tx, tz);
@@ -25,16 +27,12 @@ export function decodeBuildings(tileJson, tx, tz) {
     for (let i = 0; i < f.length; i += 2) { out[i] = ox + f[i] / 10; out[i + 1] = oz + f[i + 1] / 10; }
     return out;
   };
-  return list.map(b => ({
-    id: b.id,
-    name: b.n ?? null,
-    kind: b.k ?? 'yes',
-    rings: b.r.map(toWorld),
-    gaps: (b.g || []).map(g => ({ ax: ox + g.a[0] / 10, az: oz + g.a[1] / 10, bx: ox + g.b[0] / 10, bz: oz + g.b[1] / 10, w: g.w, c: g.c })),
-    base: b.y,
-    foot: b.y0 - FOOT_BELOW,
-    top: b.y + b.h,
-  }));
+  return list.map(b => {
+    const rings = b.r.map(toWorld), top = b.y + b.h;
+    const gaps = (b.g || []).map(g => ({ ax: ox + g.a[0] / 10, az: oz + g.a[1] / 10, bx: ox + g.b[0] / 10, bz: oz + g.b[1] / 10, w: g.w, c: g.c }));
+    if (heightAt) for (const g of gaps) g.ceil = passageCeiling(rings, g, heightAt, top);
+    return { id: b.id, name: b.n ?? null, kind: b.k ?? 'yes', rings, gaps, base: b.y, foot: b.y0 - FOOT_BELOW, top };
+  });
 }
 
 // True when `id` is in the set, or is a later outer ring of a relation whose id is (r123_1 is skipped with r123).
@@ -71,15 +69,54 @@ export function wallSpans(ring, gaps) {
   return out;
 }
 
-// The clearance of the highest passage whose band (reaching past its ends, as wallSpans does) holds the point; 0 if none.
-export function clearanceAt(gaps, x, z) {
-  let c = 0;
+// The ceiling height (`ceil`) of the highest passage whose band (reaching past its ends, as wallSpans does) holds the
+// point; null if no band does. Gaps need `ceil`.
+export function ceilingAt(gaps, x, z) {
+  let best = null;
   for (const g of gaps) {
     const { ax, az, bx, bz } = reach(g), dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz) || 1;
     const u = ((x - ax) * dx + (z - az) * dz) / L, v = (-(x - ax) * dz + (z - az) * dx) / L;
-    if (u >= -0.05 && u <= L + 0.05 && Math.abs(v) <= g.w / 2 + 0.05) c = Math.max(c, g.c);
+    if (u >= -0.05 && u <= L + 0.05 && Math.abs(v) <= g.w / 2 + 0.05 && (best === null || g.ceil > best)) best = g.ceil;
   }
-  return c;
+  return best;
+}
+
+// Ceiling of a passage in world metres: the highest ground along its band inside the footprint plus its clear height
+// `c`, and never above top - 0.5. The clear height is measured from the ground, so a sloping site does not bury the
+// opening. `heightAt(x, z)` is the ground height.
+export function passageCeiling(rings, gap, heightAt, top) {
+  const { ax, az, bx, bz } = reach(gap), dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
+  let hi = -Infinity;
+  if (L > 1e-6) {
+    const hw = gap.w / 2, nx = (dz / L) * hw, nz = (-dx / L) * hw;
+    for (const s of [0, 1, -1]) {
+      const px = ax + nx * s, pz = az + nz * s;
+      for (const [t0, t1] of insideIntervals(rings, px, pz, px + dx, pz + dz)) {
+        const n = Math.max(1, Math.ceil(((t1 - t0) * L) / 1));
+        for (let k = 0; k <= n; k++) { const t = t0 + ((t1 - t0) * k) / n; hi = Math.max(hi, heightAt(px + dx * t, pz + dz * t)); }
+      }
+    }
+  }
+  if (hi === -Infinity) hi = heightAt((gap.ax + gap.bx) / 2, (gap.az + gap.bz) / 2);
+  return Math.min(hi + gap.c, top - 0.5);
+}
+
+// Pieces of segment s = [x0, z0, x1, z1] outside every band of `others`.
+function outsideBands(s, others) {
+  let pieces = [s];
+  for (const o of others) {
+    const band = { ...reach(o), halfW: o.w / 2 }, next = [];
+    for (const p of pieces) next.push(...splitSegmentByBand(p[0], p[1], p[2], p[3], band).outside);
+    pieces = next;
+  }
+  return pieces.filter(p => Math.hypot(p[2] - p[0], p[3] - p[1]) > 0.05);
+}
+
+// Overlap of two sorted lists of [t0, t1] intervals.
+function overlap(A, B) {
+  const out = [];
+  for (const [a0, a1] of A) for (const [b0, b1] of B) { const t0 = Math.max(a0, b0), t1 = Math.min(a1, b1); if (t1 - t0 > 1e-9) out.push([t0, t1]); }
+  return out;
 }
 
 // The parts of the segment p-q (as parameters 0..1) that lie inside the rings (even-odd).
@@ -109,20 +146,25 @@ function insideIntervals(rings, px, pz, qx, qz) {
   return out;
 }
 
-// What a passage adds inside a footprint: `sides`, two walls along the edges of its band ({ x0, z0, x1, z1 } each), and
-// `ceilings`, flat quads over the part of the band that is inside, each as [x, z] x 4 in a loop.
-export function passageParts(rings, gap) {
+// What a passage adds inside a footprint: `sides`, walls along the two edges of its band ({ x0, z0, x1, z1 } each, minus
+// the bands of `others`, the building's other passages, which cross it), and `ceilings`, flat quads over the part of the
+// band whose both edges are inside, each as [x, z] x 4 in a loop.
+export function passageParts(rings, gap, others = []) {
   const { ax, az, bx, bz } = reach(gap), dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
   const sides = [], ceilings = [];
   if (L < 1e-6) return { sides, ceilings };
   const hw = gap.w / 2, nx = (dz / L) * hw, nz = (-dx / L) * hw;
+  const edge = [];
   for (const s of [1, -1]) {
     const px = ax + nx * s, pz = az + nz * s, qx = bx + nx * s, qz = bz + nz * s;
-    for (const [t0, t1] of insideIntervals(rings, px, pz, qx, qz)) {
-      sides.push({ x0: px + (qx - px) * t0, z0: pz + (qz - pz) * t0, x1: px + (qx - px) * t1, z1: pz + (qz - pz) * t1 });
+    const iv = insideIntervals(rings, px, pz, qx, qz);
+    edge.push(iv);
+    for (const [t0, t1] of iv) {
+      const seg = [px + (qx - px) * t0, pz + (qz - pz) * t0, px + (qx - px) * t1, pz + (qz - pz) * t1];
+      for (const o of outsideBands(seg, others)) sides.push({ x0: o[0], z0: o[1], x1: o[2], z1: o[3] });
     }
   }
-  for (const [t0, t1] of insideIntervals(rings, ax, az, bx, bz)) {
+  for (const [t0, t1] of overlap(edge[0], edge[1])) {
     const cx0 = ax + dx * t0, cz0 = az + dz * t0, cx1 = ax + dx * t1, cz1 = az + dz * t1;
     ceilings.push([cx0 + nx, cz0 + nz, cx1 + nx, cz1 + nz, cx1 - nx, cz1 - nz, cx0 - nx, cz0 - nz]);
   }

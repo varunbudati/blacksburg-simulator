@@ -18,7 +18,7 @@ The 3D engine. MIT licence. Copyright © 2010-2026 three.js authors. https://thr
 
 ### Campus toolkit
 
-`src/world/look.js`, `src/world/sky.js` and `src/debug.js` are adapted from the Campus toolkit, which is released under the MIT licence:
+`src/world/look.js`, `src/world/sky.js` and `src/debug.js` are adapted from the Campus toolkit, which is released under the MIT licence. So are the facade shader and the wall, cap and parapet builders in `src/world/buildings.js`:
 
 ```
 MIT License

@@ -153,8 +153,9 @@ export class TileStreamer {
     this.downloading--;
     e.abort = null;
     if (heights) {
-      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: decodeBuildings(json, e.tx, e.tz), ready: false };
+      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
       this.store.addTile(e.key, e.data);
+      e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
       this._refreshAround(e.tx, e.tz);
       e.state = 'building';
       e.objects = [];

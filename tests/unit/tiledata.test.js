@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeBuildings, wallSpans, isSkipped, passageParts, clearanceAt } from '../../src/shared/tiledata.js';
+import { decodeBuildings, wallSpans, isSkipped, passageParts, passageCeiling, BAND_REACH } from '../../src/shared/tiledata.js';
 
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs ${b}`);
 const tileJson = b => ({ v: 1, b: [b], p: [], a: [], t: [] });
@@ -75,19 +75,50 @@ test('isSkipped', () => {
   assert.equal(isSkipped('w5', new Set()), false);
 });
 
-test('a passage that ends exactly on the wall still opens it', () => {
-  // The bake puts the ends of a passage on the outline: a at x = 0 and b at x = 20, on two walls of the square.
-  const g = { ax: 0, az: 10, bx: 20, bz: 10, w: 6, c: 3 };
+test('BAND_REACH is 1.5 m', () => assert.equal(BAND_REACH, 1.5));
+
+test('an end 0.75 m inside the outline still opens the crossed wall', () => {
+  // a is 0.75 m inside the west wall (x = 0), b is 0.75 m inside the east wall (x = 20).
+  const g = { ax: 0.75, az: 10, bx: 19.25, bz: 10, w: 6, c: 3 };
   const spans = wallSpans(square, [g]);
   assert.equal(spans.filter(s => s.raised).length, 2);
   const p = passageParts([square], g);
-  near(p.sides[0].x0, 0, 'side meets the wall');
-  near(p.sides[0].x1, 20, 'side meets the far wall');
+  near(p.sides[0].x0, 0, 'side meets the west wall');
+  near(p.sides[0].x1, 20, 'side meets the east wall');
 });
 
-test('clearance is found for a wall piece cut by a passage', () => {
+test('an end 0.5 m outside the outline still opens the crossed wall', () => {
+  const g = { ax: -0.5, az: 10, bx: 20.5, bz: 10, w: 6, c: 3 };
+  assert.equal(wallSpans(square, [g]).filter(s => s.raised).length, 2);
+  assert.equal(passageParts([square], g).ceilings.length, 1);
+});
+
+test('the ceiling is the highest ground along the band plus the clear height, capped under the roof', () => {
   const g = { ax: 0, az: 10, bx: 20, bz: 10, w: 6, c: 3 };
-  const raised = wallSpans(square, [g]).filter(s => s.raised);
-  for (const s of raised) assert.equal(clearanceAt([g], (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2), 3);
-  assert.equal(clearanceAt([g], 10, 0), 0);
+  const slope = x => 0.1 * x; // rises 2 m across the building
+  near(passageCeiling([square], g, slope, 30), 2 + 3, 'ceiling');
+  near(passageCeiling([square], g, slope, 5), 4.5, 'capped at top - 0.5');
+  near(passageCeiling([square], g, () => 7, 30), 10, 'flat ground');
+});
+
+test('decodeBuildings stores the ceiling on each gap when it is given the ground', () => {
+  const json = tileJson({ id: 'w1', h: 10, y: 3, y0: 2.5, k: 'yes', r: [[0, 0, 200, 0, 200, 200, 0, 200]], g: [{ a: [0, 100], b: [200, 100], w: 6, c: 3 }] });
+  const [rec] = decodeBuildings(json, 0, 0, (x) => 3 + 0.1 * x);
+  near(rec.gaps[0].ceil, 3 + 2 + 3, 'ceil');
+  assert.equal(decodeBuildings(json, 0, 0)[0].gaps[0].ceil, undefined);
+});
+
+test('crossing passages: side walls are not drawn across the other passage', () => {
+  const g1 = { ax: 0, az: 10, bx: 20, bz: 10, w: 4, c: 3 }, g2 = { ax: 10, az: 0, bx: 10, bz: 20, w: 4, c: 3 };
+  const alone = passageParts([square], g1).sides;
+  const crossed = passageParts([square], g1, [g2]).sides;
+  assert.equal(alone.length, 2);
+  assert.equal(crossed.length, 4); // each side wall is cut in two around the crossing
+  for (const s of crossed) assert.ok(!(Math.min(s.x0, s.x1) < 11.9 && Math.max(s.x0, s.x1) > 8.1), 'nothing inside the other band');
+});
+
+test('an oblique passage gets a ceiling only where both band edges are inside', () => {
+  const g = { ax: -3, az: 3, bx: 8, bz: 17, w: 6, c: 3 };
+  const [q] = passageParts([square], g).ceilings;
+  for (let i = 0; i < 8; i += 2) assert.ok(q[i] >= -1e-6 && q[i] <= 20 + 1e-6 && q[i + 1] >= -1e-6 && q[i + 1] <= 20 + 1e-6, `corner ${i / 2} inside`);
 });

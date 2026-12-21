@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { U, LIGHT, FOG, palette, facade, solidMaterial } from './look.js';
 import { ringArea } from '../shared/poly.js';
 import { tileOrigin } from '../shared/tilegrid.js';
-import { decodeBuildings, wallSpans, passageParts, clearanceAt, isSkipped } from '../shared/tiledata.js';
+import { decodeBuildings, wallSpans, passageParts, ceilingAt, isSkipped } from '../shared/tiledata.js';
 
 const PARAPET_AREA = 80;   // m2: bigger footprints get a parapet
 const PARAPET_H = 0.7, PARAPET_INSET = 0.3;
@@ -38,8 +38,15 @@ class Batch {
     this.F.push(u, v, top, kind); this.S.push(style[0], style[1], style[2], style[3]);
     return this.n++;
   }
-  tri(a, b, c) { this.I.push(a, b, c); }
-  quad(a, b, c, d) { this.I.push(a, b, c, a, c, d); }
+  // The triangle is wound so that its front face looks the way vertex a's normal points, whatever order it is given in.
+  tri(a, b, c) {
+    const P = this.P, N = this.N, i = 3 * a, j = 3 * b, k = 3 * c;
+    const ux = P[j] - P[i], uy = P[j + 1] - P[i + 1], uz = P[j + 2] - P[i + 2];
+    const vx = P[k] - P[i], vy = P[k + 1] - P[i + 1], vz = P[k + 2] - P[i + 2];
+    const d = (uy * vz - uz * vy) * N[i] + (uz * vx - ux * vz) * N[i + 1] + (ux * vy - uy * vx) * N[i + 2];
+    if (d < 0) this.I.push(a, c, b); else this.I.push(a, b, c);
+  }
+  quad(a, b, c, d) { this.tri(a, b, c); this.tri(a, c, d); }
   get empty() { return this.I.length === 0; }
   mesh(material) {
     const g = new THREE.BufferGeometry();
@@ -97,6 +104,22 @@ function inset(r, d) {
   return out;
 }
 
+// True when two edges that do not share a corner cross.
+function selfIntersects(r) {
+  const n = r.length / 2;
+  const side = (ax, az, bx, bz, px, pz) => (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+  for (let i = 0; i < n; i++) {
+    const i2 = (i + 1) % n;
+    for (let j = i + 2; j < n; j++) {
+      const j2 = (j + 1) % n;
+      if (j2 === i) continue;
+      const a = [r[2 * i], r[2 * i + 1], r[2 * i2], r[2 * i2 + 1]], b = [r[2 * j], r[2 * j + 1], r[2 * j2], r[2 * j2 + 1]];
+      if (side(...a, b[0], b[1]) * side(...a, b[2], b[3]) < 0 && side(...b, a[0], a[1]) * side(...b, a[2], a[3]) < 0) return true;
+    }
+  }
+  return false;
+}
+
 const reversed = r => { const o = []; for (let i = r.length - 2; i >= 0; i -= 2) o.push(r[i], r[i + 1]); return o; };
 
 // The colours and facade rhythm of one building, from a hash of its id.
@@ -113,22 +136,32 @@ function look(id, kind, h, lv) {
 
 // Everything of one building into B.
 function addBuilding(B, rec, lv) {
-  const { rings, gaps, base, foot } = rec;
+  const { rings, base, foot } = rec;
   const outer = rings[0], j = hash(rec.id);
   const T = rec.top + j * 0.05; // roofs differ by up to 5 cm, so overlapping footprints do not flicker
   const { wallCol, style } = look(rec.id, rec.kind, rec.top - base, lv);
-  const parapet = Math.abs(ringArea(outer)) > PARAPET_AREA;
+  // A passage the streamer gave no ceiling (no ground heights were known): its clear height above the pad.
+  const gaps = rec.gaps.map(g => (g.ceil != null ? g : { ...g, ceil: Math.min(base + g.c, rec.top - 0.5) }));
+  let ins = null;
+  if (Math.abs(ringArea(outer)) > PARAPET_AREA) {
+    // A mitred inset can fold over itself on thin shapes: then there is no parapet.
+    ins = rings.map(r => inset(r, PARAPET_INSET));
+    // An inset past the middle of a thin shape also turns inside out, which flips the sign of its area.
+    const ok = ins.every((s, k) => !selfIntersects(s) && ringArea(s) * ringArea(rings[k]) > 0 && (k > 0 || Math.abs(ringArea(s)) < Math.abs(ringArea(rings[0]))));
+    if (!ok) ins = null;
+  }
+  const parapet = ins !== null;
   const wallTop = parapet ? T + PARAPET_H : T, trim = rgb(palette.trim), roof = rgb(palette.roof, 0.94 + j * 0.12);
 
   for (const ring of rings) {
     for (const s of wallSpans(ring, gaps)) {
-      const ya = s.raised ? Math.min(base + clearanceAt(gaps, (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2), T - 0.5) : foot;
+      const ya = s.raised ? (ceilingAt(gaps, (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2) ?? foot) : foot;
       wall(B, s.x0, s.z0, s.x1, s.z1, ya, wallTop, base, wallTop, wallCol, FACADE, style);
     }
   }
   for (const g of gaps) {
-    const clear = Math.min(base + g.c, T - 0.5), cdx = g.bx - g.ax, cdz = g.bz - g.az, cl = Math.hypot(cdx, cdz) || 1;
-    const { sides, ceilings } = passageParts(rings, g);
+    const clear = g.ceil, cdx = g.bx - g.ax, cdz = g.bz - g.az, cl = Math.hypot(cdx, cdz) || 1;
+    const { sides, ceilings } = passageParts(rings, g, gaps.filter(o => o !== g));
     for (const s of sides) {
       // Sides run from a toward b, so a wall's face points to the right of the passage. The right-hand side's wall must
       // face left, into the passage: it is drawn the other way round.
@@ -144,7 +177,6 @@ function addBuilding(B, rec, lv) {
   }
 
   if (parapet) {
-    const ins = rings.map(r => inset(r, PARAPET_INSET));
     ins.forEach((s, k) => {
       const r = rings[k], n = r.length / 2, up = [0, 1, 0];
       const flip = reversed(s); // the inner face looks onto the roof
@@ -173,7 +205,6 @@ export function buildingMaterial() {
   if (facade.floorLines) defines.FLOOR_LINES = '';
   if (facade.baseCourse) defines.BASE_COURSE = '';
   facadeMaterial = new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, // passage ceilings and side walls are seen from either side
     vertexColors: true,
     defines,
     uniforms: { ...U, uTrim: { value: new THREE.Color(palette.trim) }, uBase: { value: new THREE.Color(palette.base) }, uGlass: { value: new THREE.Color(palette.glass) } },
@@ -237,10 +268,10 @@ export function buildTileBuildings(tileData, skipIds = new Set()) {
 }
 
 // The layer the streamer builds for every tile, third after the terrain and the ground paint.
-export const buildingsLayer = (skipIds = new Set()) => ({
+export const buildingsLayer = (skipIds = new Set(), heightAt) => ({
   name: 'buildings',
   build: tileData => {
-    if (!tileData.records?.length && tileData.json) tileData.records = decodeBuildings(tileData.json, tileData.tx, tileData.tz);
+    if (!tileData.records?.length && tileData.json) tileData.records = decodeBuildings(tileData.json, tileData.tx, tileData.tz, heightAt);
     return buildTileBuildings(tileData, skipIds);
   },
   dispose: object => { if (object.geometry) object.geometry.dispose(); }, // the facade material is shared: never disposed
