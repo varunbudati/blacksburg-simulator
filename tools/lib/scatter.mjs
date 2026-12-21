@@ -85,8 +85,10 @@ function insideAny(rings, x, z) {
 // woods:    [{ rings: [outer, ...holes], leaf? }] flat [x, z, ...] rings in world metres; leaf 0 broadleaf, 1 conifer,
 //           absent means about 1 in 4 conifer by position.
 // blockers: { rings: [flat ring, ...], lines: [{ pts, w }] }: building rings and path lines with their width in metres.
-// Returns [[x, z, h, kind], ...] sorted by x then z, at most `cap` per 256 m tile (the thinnest-ranked trees go first).
-export function scatterTrees(woods, blockers, seed = 1, { cap = 400 } = {}) {
+// Returns [[x, z, h, kind], ...] sorted by x then z. At most `cap` trees per tile of `size` metres, counting the
+// `reserved` trees already there (a Map of "tx_tz" -> count, for mapped trees): when a tile is over, the ones that
+// ranked thinnest go first, so the thinning is even across the tile.
+export function scatterTrees(woods, blockers, seed = 1, { cap = 400, reserved = new Map(), size = TILE } = {}) {
   const segs = [];
   const ringBoxes = new Map(); // index cell -> building rings whose box touches it
   for (const f of blockers.rings || []) {
@@ -130,13 +132,14 @@ export function scatterTrees(woods, blockers, seed = 1, { cap = 400 } = {}) {
 
   const perTile = new Map();
   for (const t of found) {
-    const k = `${Math.floor(t.x / TILE)},${Math.floor(t.z / TILE)}`;
+    const k = `${Math.floor(Math.round(t.x * 10) / (size * 10))}_${Math.floor(Math.round(t.z * 10) / (size * 10))}`;
     (perTile.get(k) || perTile.set(k, []).get(k)).push(t);
   }
   const kept = [];
-  for (const list of perTile.values()) {
-    if (list.length > cap) list.sort((p, q) => p.rank - q.rank || p.x - q.x || p.z - q.z);
-    kept.push(...list.slice(0, cap));
+  for (const [k, list] of perTile) {
+    const room = Math.max(0, cap - (reserved.get(k) || 0));
+    if (list.length > room) list.sort((p, q) => p.rank - q.rank || p.x - q.x || p.z - q.z);
+    kept.push(...list.slice(0, room));
   }
   kept.sort((p, q) => p.x - q.x || p.z - q.z);
   return kept.map((t) => {

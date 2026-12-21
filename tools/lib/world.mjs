@@ -9,13 +9,12 @@ import { areaKind, buildingHeight, pathKind, skipBuilding } from './classify.mjs
 import { passageThrough } from './passages.mjs';
 import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
-import { scatterTrees, treeHeight } from './scatter.mjs';
+import { assembleTrees } from './treelist.mjs';
 
 const OVERRIDES = `${ROOT}tools/overrides.json`;
 const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 const SIZE = config.tileSize;
-const MAX_TREES = 400; // per tile
-let treeStats = null;
+
 
 // -- helpers -------------------------------------------------------------------------------
 
@@ -265,46 +264,21 @@ export function buildModel() {
   }
 
   // trees -----------------------------------------------------------------------------------
-  const trees = [];
-  const buildingRings = records.map((r) => ({ rings: r.rings, box: bboxes.get(r) }));
-  let droppedTrees = 0;
-  const addTree = (x, z, tags, kind = tags.leaf_type === 'needleleaved' ? 1 : 0, mapped = true) => {
-    // the tile comes from the rounded decimetre position, so every coordinate is in 0..2559
-    const gx = Math.round(x * 10), gz = Math.round(z * 10);
-    const tx = Math.floor(gx / (SIZE * 10)), tz = Math.floor(gz / (SIZE * 10));
-    if (tx < tx0 || tx > tx1 || tz < tz0 || tz > tz1) return;
-    // a mapped trunk inside a building footprint is a data error
-    if (mapped && buildingRings.some((b) => x >= b.box.x0 && x <= b.box.x1 && z >= b.box.z0 && z <= b.box.z1 && pointInRings(b.rings, x, z))) { droppedTrees++; return; }
-    const xdm = gx - tx * SIZE * 10, zdm = gz - tz * SIZE * 10;
-    trees.push({ x, z, tx, tz, xdm, zdm, h: treeHeight(xdm, zdm), kind, mapped });
-  };
+  const mapped = [];
   for (const [, n] of [...nodes.entries()].sort((a, b) => a[0] - b[0])) {
-    if (n.tags?.natural === 'tree') addTree(n.p[0], n.p[1], n.tags);
+    if (n.tags?.natural === 'tree') mapped.push({ x: n.p[0], z: n.p[1], kind: n.tags.leaf_type === 'needleleaved' ? 1 : 0 });
   }
   for (const w of wayList) {
     if (w.tags?.natural !== 'tree_row') continue;
     const f = dedupe(wayFlat(w));
-    if (f.length >= 4) for (const [x, z] of walk(f, 8, false)) addTree(x, z, w.tags);
+    if (f.length >= 4) for (const [x, z] of walk(f, 8, false)) mapped.push({ x, z, kind: w.tags.leaf_type === 'needleleaved' ? 1 : 0 });
   }
-  const mappedCount = trees.length;
-  // scattered trees: unclipped woods, in world metres, so every tile that holds a tree gets it exactly once
-  const woods = areas.filter((a) => a.k === 'wood').map((a) => ({ rings: a.rings, leaf: a.leaf }));
-  const blockers = { rings: buildings.map((b) => b.rings[0]), lines: paths.map((p) => ({ pts: p.pts, w: p.w })) };
-  const scattered = scatterTrees(woods, blockers, 1);
-  for (const [x, z, , kind] of scattered) addTree(x, z, {}, kind, false);
-  // at most 400 trees in a tile: mapped trees first, then the scattered ones that fit
-  const perTile = new Map();
-  const kept = [];
-  for (const t of trees) {
-    const k = `${t.tx}_${t.tz}`;
-    if (!t.mapped && (perTile.get(k) || 0) >= MAX_TREES) continue;
-    perTile.set(k, (perTile.get(k) || 0) + 1);
-    kept.push(t);
-  }
-  trees.length = 0;
-  trees.push(...kept);
-  treeStats = { mapped: mappedCount, dropped: droppedTrees, scattered: trees.filter((t) => !t.mapped).length, busiest: Math.max(0, ...perTile.values()) };
-  trees.sort((a, b) => a.tx - b.tx || a.tz - b.tz || a.xdm - b.xdm || a.zdm - b.zdm);
+  // scattered trees come from the unclipped woods, in world metres, so every tile that holds a tree gets it exactly once
+  const { trees, stats: treeStats } = assembleTrees({
+    mapped, tileRange: config.tileRange, size: SIZE,
+    woods: areas.filter((a) => a.k === 'wood').map((a) => ({ rings: a.rings, leaf: a.leaf })),
+    buildings: records.map((r) => r.rings), paths,
+  });
 
   const lost = [...warnings].map(([id, n]) => `relation ${id} lost ${n} way(s) that did not close into a ring`);
   memo = { warnings: lost, osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM: ground.originElevM, buildings, paths, areas, trees, treeStats, bySource };
@@ -319,6 +293,6 @@ export function worldStage() {
   const c = out.totals;
   console.log(`world: ${c.b} buildings, ${c.p} path pieces, ${c.a} area pieces, ${c.t} trees in ${out.tiles.size} tiles; overview.json ${out.overviewBytes} bytes`);
   for (const w of model.warnings) console.warn(`world: warning: ${w}`);
-  if (model.treeStats) console.log(`world: trees: ${model.treeStats.mapped} mapped kept, ${model.treeStats.dropped} mapped dropped inside buildings, ${model.treeStats.scattered} scattered, most in one tile ${model.treeStats.busiest}`);
+  if (model.treeStats) console.log(`world: trees: ${model.treeStats.mapped} mapped kept, ${model.treeStats.droppedInBuildings} dropped inside buildings, ${model.treeStats.droppedOnPaths} dropped on paths, ${model.treeStats.scattered} scattered, most in one tile ${model.treeStats.busiest}`);
   console.log(`world: height sources ${JSON.stringify(model.bySource)}`);
 }

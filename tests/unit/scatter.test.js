@@ -48,13 +48,31 @@ test('spacing: no two trees are closer than 3 m', () => {
   assert.ok(min >= 3, `closest pair ${min.toFixed(2)} m`);
 });
 
-test('cap: a wood covering a whole tile gives at most 400 trees for that tile', () => {
-  const wood = { rings: [sq(-300, -300, 600, 600)] };
-  const trees = scatterTrees([wood], { rings: [], lines: [] }, 11);
-  const perTile = new Map();
-  for (const [x, z] of trees) { const k = `${Math.floor(x / 256)}_${Math.floor(z / 256)}`; perTile.set(k, (perTile.get(k) || 0) + 1); }
-  assert.ok(perTile.get('0_0') > 150, `tile 0_0 got ${perTile.get('0_0')}, the wood should be well filled`);
-  for (const [k, n] of perTile) assert.ok(n <= 400, `tile ${k} has ${n} trees`);
+const tileOf = ([x, z]) => `${Math.floor(x / 256)}_${Math.floor(z / 256)}`;
+const countBy = (trees) => { const m = new Map(); for (const t of trees) m.set(tileOf(t), (m.get(tileOf(t)) || 0) + 1); return m; };
+const wholeTile = { rings: [sq(-300, -300, 600, 600)] };
+const open = { rings: [], lines: [] };
+
+test('cap: no tile goes over the cap, the survivors are some of the uncapped trees, thinned evenly', () => {
+  const all = scatterTrees([wholeTile], open, 11, { cap: Infinity });
+  const capped = scatterTrees([wholeTile], open, 11, { cap: 50 });
+  assert.ok(countBy(all).get('0_0') > 150, 'the uncapped tile is well over the small cap');
+  for (const [k, n] of countBy(capped)) assert.ok(n <= 50, `tile ${k} has ${n}`);
+  assert.equal(countBy(capped).get('0_0'), 50);
+  const key = (t) => t.join();
+  const allKeys = new Set(all.map(key));
+  assert.ok(capped.every((t) => allKeys.has(key(t))), 'capped is a subset of uncapped');
+  const tile = capped.filter((t) => tileOf(t) === '0_0');
+  const west = tile.filter((t) => t[0] < 128).length, north = tile.filter((t) => t[1] < 128).length;
+  assert.ok(west >= 15 && west <= 35 && north >= 15 && north <= 35, `uneven: ${west} of 50 in the west half, ${north} in the north half`);
+});
+
+test('cap: the default cap is 400 per tile, and mapped trees already in a tile use up its room', () => {
+  for (const [k, n] of countBy(scatterTrees([wholeTile], open, 13))) assert.ok(n <= 400, `tile ${k} has ${n}`);
+  const reserved = new Map([['0_0', 30]]);
+  const trees = scatterTrees([wholeTile], open, 11, { cap: 50, reserved });
+  assert.equal(countBy(trees).get('0_0'), 20);
+  assert.equal(countBy(scatterTrees([wholeTile], open, 11, { cap: 50, reserved: new Map([['0_0', 60]]) })).get('0_0') || 0, 0);
 });
 
 test('kind follows the wood leaf type, and height follows the mapped-tree rule', () => {

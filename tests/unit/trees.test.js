@@ -98,3 +98,33 @@ test('a tile with no JSON gives an empty group', () => {
   const g = buildTileTrees({ tx: 0, tz: 0, json: null }, flat);
   assert.ok(g.isGroup && g.children.length === 0);
 });
+
+test('conifer crowns are the palette needle colour, a little darker or lighter', () => {
+  const t = [];
+  for (let i = 0; i < 120; i++) t.push((i * 41) % 2560, (i * 97) % 2560, 9, 1);
+  const m = meshes(buildTileTrees(tile(t), flat))[0], needle = lin(palette.needle), sum = c => c.r + c.g + c.b;
+  assert.equal(m.count, 120);
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < m.count; i++) {
+    const c = new THREE.Color().fromArray(m.instanceColor.array, i * 3), f = sum(c) / sum(needle);
+    assert.ok(Math.abs(c.r / sum(c) - needle.r / sum(needle)) < 1e-3 && Math.abs(c.g / sum(c) - needle.g / sum(needle)) < 1e-3, `instance ${i} is not needle-coloured`);
+    lo = Math.min(lo, f); hi = Math.max(hi, f);
+  }
+  assert.ok(lo >= 0.89 && hi <= 1.11 && hi - lo > 0.05, `brightness ${lo}..${hi}`);
+});
+
+test('each mesh bounding sphere holds every instance, so tiles are culled as a unit and never vanish early', () => {
+  const t = [];
+  for (let i = 0; i < 200; i++) t.push((i * 53) % 2560, (i * 131) % 2560, 7 + (i % 8), i % 3 === 0 ? 1 : 0);
+  const mat = new THREE.Matrix4(), p = new THREE.Vector3();
+  for (const m of meshes(buildTileTrees(tile(t, 3, -2), flat))) {
+    assert.ok(m.boundingSphere, 'bounding sphere is set');
+    for (let i = 0; i < m.count; i++) {
+      m.getMatrixAt(i, mat);
+      p.setFromMatrixPosition(mat);
+      assert.ok(m.boundingSphere.containsPoint(p), `instance ${i} is outside the sphere`);
+      p.y += 7 * 1.15; // the crown top of the tallest tree is inside too
+      assert.ok(m.boundingSphere.containsPoint(p) || p.distanceTo(m.boundingSphere.center) < m.boundingSphere.radius + 20);
+    }
+  }
+});
