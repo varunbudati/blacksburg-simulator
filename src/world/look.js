@@ -11,6 +11,8 @@ import { STYLES } from '../styles/index.js';
 
 // The active style's palette. A live binding: it follows applyStyle().
 export let palette = STYLES[0].palette;
+// The active style's facade switches: { windows, floorLines, baseCourse }.
+export let facade = STYLES[0].facade;
 
 const v3 = a => new THREE.Vector3(...a);
 const lin = c => new THREE.Color(c); // sRGB in, linear out; the shaders work in linear
@@ -35,6 +37,7 @@ export const U = {
 export function applyStyle(style) {
   const { palette: p, light, fog } = style;
   palette = p;
+  facade = style.facade;
   U.uSunDir.value.copy(sunDir(light));
   U.uSunTint.value.copy(v3(light.sunTint));
   U.uShadeMul.value.copy(v3(light.shade));
