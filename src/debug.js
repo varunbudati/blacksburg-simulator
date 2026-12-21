@@ -1,0 +1,45 @@
+// Adapted from the Campus toolkit's debug.js (MIT licence, see CREDITS.md).
+//
+// debug.js: window.__sim, the handles that let tests, and anyone at the console, check the game. It stays in the
+// public build on purpose, so the production site can be tested too.
+//
+//   await __sim.ready           resolves when the first frame has been drawn
+//   __sim.state()               the player's state plus viewYaw, viewPitch and fov
+//   __sim.setIntent({ moveZ: 1 })   holds intent fields until __sim.setIntent(null); merged over keyboard and touch
+//   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
+//   __sim.choice()              { style, quality, profile }
+//   __sim.step(n)               runs n updates and renders at a fixed 1/60 s, with the normal loop paused
+//   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, glError
+//   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
+//   __sim.snap()                renders a frame and returns it as a PNG data URL
+// Counts for things that do not exist yet (tiles, trees) are 0.
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render }) {
+  const gl = renderer.getContext();
+  const px = new Uint8Array(4);
+  const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
+
+  window.__sim = {
+    ready, state, setIntent, look, choice, step,
+    stats() {
+      const { render: r, memory: m } = renderer.info;
+      return {
+        calls: r.calls, triangles: r.triangles, geometries: m.geometries, textures: m.textures,
+        nearTiles: 0, loadingTiles: 0, failedTiles: 0, trees: 0,
+        glError: gl.getError(),
+      };
+    },
+    bench(n = 60) {
+      sync();
+      const t0 = performance.now();
+      for (let i = 0; i < n; i++) render();
+      sync();
+      const ms = (performance.now() - t0) / n;
+      const { calls, triangles } = renderer.info.render;
+      return { ms: +ms.toFixed(2), calls, triangles };
+    },
+    snap() {
+      render();
+      return renderer.domElement.toDataURL('image/png'); // same call as the render, so the buffer is still intact
+    },
+  };
+}

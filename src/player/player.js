@@ -1,0 +1,45 @@
+// player.js: the player's state and the view direction. Movement itself is the pure stepPlayer() in shared/move.js.
+import { stepPlayer } from '../shared/move.js';
+
+const PITCH_MIN = -1.2, PITCH_MAX = 0.9;
+const TAU = 2 * Math.PI;
+
+// env is { heightAt, resolve, worldBounds }. `faceYaw` is the first view direction.
+export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
+  let state = { x, y: env.heightAt(x, z), z, yaw: faceYaw, vx: 0, vz: 0, phase: 0 };
+  const view = { yaw: faceYaw, pitch: 0 };
+
+  const wrap = a => { a %= TAU; return a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a; };
+  const setView = (yaw, pitch) => {
+    view.yaw = wrap(yaw);
+    view.pitch = Math.min(Math.max(pitch, PITCH_MIN), PITCH_MAX);
+  };
+
+  return {
+    get state() { return state; },
+    view,
+    setView,
+    // Apply one frame of intent: turn the view, then move relative to it.
+    update(intent, dt) {
+      setView(view.yaw + (intent.lookYaw || 0), view.pitch + (intent.lookPitch || 0));
+      state = stepPlayer(state, intent, view.yaw, dt, env);
+    },
+  };
+}
+
+export { PITCH_MIN, PITCH_MAX };
+
+// Merge a held override (from __sim.setIntent) over the intent read from the keyboard, mouse or touch.
+// Movement values from the override replace; look amounts add; the one-frame flags combine.
+export function mergeIntent(base, override) {
+  if (!override) return base;
+  const out = { ...base };
+  if (typeof override.moveX === 'number') out.moveX = override.moveX;
+  if (typeof override.moveZ === 'number') out.moveZ = override.moveZ;
+  out.run = !!(base.run || override.run);
+  out.lookYaw = base.lookYaw + (override.lookYaw || 0);
+  out.lookPitch = base.lookPitch + (override.lookPitch || 0);
+  out.toggleCamera = !!(base.toggleCamera || override.toggleCamera);
+  out.openMap = !!(base.openMap || override.openMap);
+  return out;
+}

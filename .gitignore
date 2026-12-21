@@ -18,3 +18,8 @@ Thumbs.db
 .claude/
 CLAUDE.md
 CLAUDE.local.md
+
+# Bake cache and test output
+tools/cache/
+test-results/
+playwright-report/
