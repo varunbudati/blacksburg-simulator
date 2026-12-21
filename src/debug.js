@@ -10,21 +10,25 @@
 //   __sim.choice()              { style, quality, profile }
 //   __sim.step(n)               runs n updates and renders at a fixed 1/60 s, with the normal loop paused
 //   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, glError
+//   __sim.settled()             resolves when no tile is downloading, queued or building
+//   __sim.teleport(x, z)        waits for the area, then puts the player on the ground there
+//   __sim.heightAt(x, z)        ground height in metres
+//   __sim.tileLod(key)          { detail, farTerrain, farBoxes } for a tile
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
-// Counts for things that do not exist yet (tiles, trees) are 0.
-export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render }) {
+// Counts for things that do not exist yet (trees) are 0.
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, tileLod }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
 
   window.__sim = {
-    ready, state, setIntent, look, choice, step,
+    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, tileLod,
     stats() {
       const { render: r, memory: m } = renderer.info;
       return {
         calls: r.calls, triangles: r.triangles, geometries: m.geometries, textures: m.textures,
-        nearTiles: 0, loadingTiles: 0, failedTiles: 0, trees: 0,
+        ...tileStats(), trees: 0,
         glError: gl.getError(),
       };
     },

@@ -1,0 +1,76 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeStore } from '../../src/world/store.js';
+
+// A small synthetic world: tiles 256 m, tileRange tx -1..0, tz -1..0 (so x and z from -256 to 256).
+// Far grid: 33 x 33 at 16 m, origin (-256, -256). Heights in centimetres follow a plane: 100 + 3 * i + 5 * j.
+const FAR_N = 33, NEAR_N = 65;
+const manifest = { tileSize: 256, nearStep: 4, farStep: 16, tileRange: { tx0: -1, tz0: -1, tx1: 0, tz1: 0 }, bakedAt: 'test' };
+const farPlane = (i, j) => 100 + 3 * i + 5 * j;
+
+function farPack() {
+  const h = new Int16Array(FAR_N * FAR_N);
+  for (let j = 0; j < FAR_N; j++) for (let i = 0; i < FAR_N; i++) h[j * FAR_N + i] = farPlane(i, j);
+  return { meta: { n: FAR_N, x0: -256, z0: -256, farStep: 16 }, arrays: { h } };
+}
+
+// A near tile: the same plane sampled every 4 m, plus a bump of +200 cm at the centre so it differs from the far grid.
+function nearHeights(tx, tz, bump = 0) {
+  const h = new Int16Array(NEAR_N * NEAR_N);
+  const i0 = (tx * 256 + 256) / 16, j0 = (tz * 256 + 256) / 16; // far-grid index of the tile corner
+  for (let j = 0; j < NEAR_N; j++) {
+    for (let i = 0; i < NEAR_N; i++) {
+      h[j * NEAR_N + i] = farPlane(i0 + i / 4, j0 + j / 4) + (i === 32 && j === 32 ? bump : 0);
+    }
+  }
+  return h;
+}
+
+const tileData = (tx, tz, bump) => ({ key: `${tx}_${tz}`, tx, tz, heights: nearHeights(tx, tz, bump), json: null, walls: [], records: [], ready: true });
+
+test('uses the tile when loaded', () => {
+  const store = makeStore(manifest, farPack());
+  // The tile centre of 0_0 is (128, 128). Without the tile only the 16 m grid is known: the plane there.
+  const farValue = store.heightAt(128, 128);
+  assert.equal(farValue, farPlane(24, 24) / 100);
+  store.addTile('0_0', tileData(0, 0, 200));
+  assert.equal(store.heightAt(128, 128), (farPlane(24, 24) + 200) / 100); // 4 m value now
+  assert.equal(store.heightAt(-128, -128), farPlane(8, 8) / 100);          // tile -1_-1 is not loaded: 16 m value
+  assert.ok(store.tile('0_0'));
+  assert.equal(store.tile('-1_-1'), undefined);
+});
+
+test('far and near agree at shared nodes', () => {
+  const store = makeStore(manifest, farPack());
+  store.addTile('-1_0', tileData(-1, 0, 0));
+  // Every 16 m node inside the loaded tile: near and far give the same height.
+  for (let j = 0; j <= 16; j++) {
+    for (let i = 0; i <= 16; i++) {
+      const x = -256 + i * 16, z = j * 16;
+      if (i === 16) continue; // x = 0 belongs to tile 0_0, which is not loaded
+      assert.ok(Math.abs(store.heightAt(x, z) - store.farHeightAt(x, z)) < 1e-9, `node ${x},${z}`);
+    }
+  }
+});
+
+test('outside the area', () => {
+  const store = makeStore(manifest, farPack());
+  store.addTile('0_0', tileData(0, 0, 0));
+  for (const [x, z] of [[-1e6, -1e6], [1e6, 1e6], [1e6, -5], [-5, 1e6], [256, 256], [-256, -256]]) {
+    const v = store.heightAt(x, z);
+    assert.ok(Number.isFinite(v), `finite at ${x},${z}`);
+    assert.equal(v, store.farHeightAt(x, z));
+  }
+  assert.equal(store.heightAt(-1e6, -1e6), farPlane(0, 0) / 100);
+  assert.equal(store.heightAt(1e6, 1e6), farPlane(32, 32) / 100);
+  assert.deepEqual(store.worldBounds, { minX: -256, maxX: 256, minZ: -256, maxZ: 256 });
+});
+
+test('removeTile makes heightAt fall back to the far grid', () => {
+  const store = makeStore(manifest, farPack());
+  store.addTile('0_0', tileData(0, 0, 200));
+  assert.notEqual(store.heightAt(128, 128), store.farHeightAt(128, 128));
+  store.removeTile('0_0');
+  assert.equal(store.heightAt(128, 128), store.farHeightAt(128, 128));
+  assert.equal(store.tile('0_0'), undefined);
+});
