@@ -7,6 +7,12 @@ export function setProgress(fraction, text) {
   if (text !== undefined) $('status').textContent = text;
 }
 
+// The loading screen again, for a jump to another place.
+export function showLoading(text) {
+  setProgress(0.6, text);
+  $('loading').classList.remove('done');
+}
+
 export function hideLoading() {
   $('loading').classList.add('done');
 }
@@ -16,6 +22,8 @@ export function showError(message) {
   $('error-text').textContent = message;
   $('error').hidden = false;
   $('start').hidden = true;
+  $('map').hidden = true; // nothing may stand between the keyboard and the Reload button
+  $('btn-map').hidden = true;
   $('loading').classList.add('done');
 }
 
@@ -67,27 +75,39 @@ export function onStart(onStart) {
   });
 }
 
-// The on-screen view switch. `press` is called on each activation; the button is not part of the canvas, so pressing it
-// never captures the pointer or moves the player. It gives the keys back to the game afterwards, so a later Space or
-// Enter does not press it again.
-export function wireCameraButton(press) {
-  const b = $('btn-camera');
+// Call press(byMouse) on each activation of an on-screen button, whatever other fingers are doing. The button is not
+// part of the canvas, so pressing it never captures the pointer or moves the player. With `blur` it gives the keys back
+// to the game afterwards, so a later Space or Enter does not press it again.
+export function wireTap(b, press, { blur = false } = {}) {
   // A finger presses when it lifts off while still on the button. Browsers make a click for some fingers and not for
   // others (only for the first one down, or for none when another lands meanwhile), so a finger's click is ignored.
-  // The mouse and the keyboard press by click.
-  let touched = false;
-  b.addEventListener('pointerdown', () => { touched = false; });
+  // The mouse and the keyboard press by click. A tap can also leave a click on a button that appeared under the finger:
+  // no pointer went down on that one, so it is ignored too.
+  let touched = false, pointer = null;
+  b.addEventListener('pointerdown', e => { touched = false; pointer = e.pointerType; });
   b.addEventListener('pointerup', e => {
     if (e.pointerType !== 'touch') return;
     touched = true;
-    if (document.elementFromPoint(e.clientX, e.clientY) === b) press(); // a finger that slid off changes nothing
+    if (b.contains(document.elementFromPoint(e.clientX, e.clientY))) press(false); // a finger that slid off changes nothing
   });
   b.addEventListener('click', e => {
-    const fromTouch = touched && e.detail !== 0; // detail 0 is a click from the keyboard
+    const key = e.detail === 0; // a click from the keyboard
+    const ignore = !key && (touched || pointer === null);
+    const byMouse = !key && pointer === 'mouse';
     touched = false;
-    if (!fromTouch) press();
-    b.blur();
+    pointer = null;
+    if (!ignore) press(byMouse);
+    if (blur) b.blur();
   });
+}
+
+// The on-screen view switch and map button.
+export function wireCameraButton(press) {
+  wireTap($('btn-camera'), press, { blur: true });
+}
+
+export function wireMapButton(press) {
+  wireTap($('btn-map'), press, { blur: true });
 }
 
 // The label stays "First-person view" and aria-pressed says whether it is on. The "(V)" hint is left off on a touch screen.

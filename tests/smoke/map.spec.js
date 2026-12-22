@@ -1,0 +1,400 @@
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { PLACES } from '../../src/ui/places.js';
+import { makeProjector } from '../../src/shared/geo.js';
+import style from '../../src/styles/classic.js';
+
+const projector = makeProjector(JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8')));
+
+function watch(page) {
+  const problems = [];
+  page.on('console', m => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
+  page.on('pageerror', e => problems.push(`page: ${e.message}`));
+  return problems;
+}
+
+async function boot(page) {
+  await page.goto('./');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.evaluate(() => window.__sim.ready);
+  await page.evaluate(() => window.__sim.settled());
+}
+
+// Start the game, with the pointer capture calls counted and never really made.
+async function start(page, isMobile) {
+  await page.evaluate(() => {
+    window.__locks = { exit: 0, request: 0 };
+    document.exitPointerLock = () => { window.__locks.exit++; };
+    document.getElementById('game').requestPointerLock = () => { window.__locks.request++; return Promise.resolve(); };
+  });
+  if (isMobile) await page.tap('#start .go');
+  else await page.click('#start .go');
+}
+
+const openMap = (page, isMobile) => (isMobile ? page.tap('#btn-map') : page.keyboard.press('KeyM'));
+const state = page => page.evaluate(() => window.__sim.state());
+const minimap = page => page.evaluate(() => document.getElementById('minimap').toDataURL());
+const project = id => { const p = PLACES.find(q => q.id === id); return projector.toWorld(p.lat, p.lon); };
+const fromPlace = async (page, id) => { const [x, z] = project(id), s = await state(page); return Math.hypot(s.x - x, s.z - z); };
+const choose = async (locator, isMobile) => { if (isMobile) await locator.tap(); else await locator.click(); };
+
+// Real multi-touch through the DevTools protocol: each event lists the finger it is about, or all that are down.
+async function fingers(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const centre = async selector => { const b = await page.locator(selector).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+  // Tap a button with a second finger while `held` stays down.
+  const tapBeside = async (held, selector) => {
+    const p = { id: 2, ...(await centre(selector)) };
+    await touch('touchStart', [held, p]);
+    await touch('touchEnd', [p]);
+  };
+  return { touch, tapBeside };
+}
+
+const focusInMap = page => page.evaluate(() => document.getElementById('map').contains(document.activeElement));
+
+// The world points read off the minimap: a building 90 m away, and grass where a mirrored or wrongly turned picture would
+// look for it (picked from overview.json: each has 5 m of one kind all round).
+const EYE = [-100, -130], OFF = [-72, -54];
+const SAMPLES = [
+  [OFF[0], OFF[1], 'building'], [-OFF[0], -OFF[1], 'grass'], [-OFF[0], OFF[1], 'grass'], [OFF[0], -OFF[1], 'grass'],
+];
+
+// The palette kinds at those points, as the minimap draws them with the view turned to `yaw`.
+const read = (page, yaw) => page.evaluate(({ samples, yaw, colours }) => {
+  const c = document.getElementById('minimap'), ctx = c.getContext('2d');
+  const k = c.width / 300; // canvas pixels per metre: it shows 300 m across
+  return samples.map(([dx, dz]) => {
+    const x = c.width / 2 + (dx * Math.cos(yaw) + dz * Math.sin(yaw)) * k;
+    const y = c.height / 2 + (-dx * Math.sin(yaw) + dz * Math.cos(yaw)) * k;
+    const d = ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+    const near = Object.keys(colours).find(n => [0, 1, 2].every(i => Math.abs(parseInt(colours[n].slice(1 + 2 * i, 3 + 2 * i), 16) - d[i]) <= 6));
+    return near ?? `rgb(${d[0]},${d[1]},${d[2]})`;
+  });
+}, { samples: SAMPLES, yaw, colours: { building: style.palette.building, grass: style.palette.grass } });
+
+test('minimap draws', async ({ page }) => {
+  await boot(page);
+  await expect(page.locator('#minimap')).toBeVisible();
+  await page.evaluate(([x, z]) => window.__sim.teleport(x, z), EYE);
+  const s = await state(page);
+  expect(Math.hypot(s.x - EYE[0], s.z - EYE[1])).toBeLessThan(0.01);
+  for (const yaw of [0, Math.PI / 2]) {
+    await page.evaluate(a => window.__sim.look(a, 0), yaw);
+    await expect.poll(() => read(page, yaw), { message: `view turned to ${yaw}` }).toEqual(SAMPLES.map(p => p[2]));
+  }
+  // It lets a finger or a click through to the game.
+  const under = await page.evaluate(() => {
+    const r = document.getElementById('minimap').getBoundingClientRect();
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).id;
+  });
+  expect(under).not.toBe('minimap');
+});
+
+test('the overview is asked for with the data version', async ({ page }) => {
+  const asked = [];
+  page.on('request', r => { if (r.url().includes('/data/overview.json')) asked.push(r.url()); });
+  await boot(page);
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toMatch(/overview\.json\?v=./);
+});
+
+test('without the overview the minimap stays hidden and the places are still listed', async ({ page, isMobile }) => {
+  await page.route('**/data/overview.json*', route => route.abort());
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+  await expect(page.locator('#map-places button')).toHaveCount(9);
+  await expect(page.locator('#minimap')).toBeHidden();
+});
+
+test('map opens', async ({ page, isMobile }) => {
+  const problems = watch(page);
+  await boot(page);
+  if (!isMobile) await page.keyboard.press('KeyM'); // before the game has started, M does nothing
+  await page.evaluate(() => window.__sim.step(2));
+  await expect(page.locator('#map')).toBeHidden();
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+  expect(await page.evaluate(() => window.__locks.exit)).toBe(1);
+  await expect(page.locator('#credit')).toBeVisible();
+  const [map, credit] = await Promise.all([page.locator('#map').boundingBox(), page.locator('#credit').boundingBox()]);
+  expect(map.y + map.height).toBeLessThanOrEqual(credit.y + 0.5);
+  await expect(page.locator('#map-pins button')).toHaveCount(9);
+  // The player's arrow lies over the pins (arrivals are close to them), is drawn, and lets a click through.
+  const me = await page.evaluate(() => {
+    const c = document.getElementById('map-me'), r = c.getBoundingClientRect();
+    const painted = c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 0);
+    const pins = document.getElementById('map-pins');
+    return { painted, above: !!(pins.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING), events: getComputedStyle(c).pointerEvents, width: r.width };
+  });
+  expect(me).toEqual({ painted: true, above: true, events: 'none', width: 28 });
+  // Focus is in the dialog and Tab keeps it there.
+  await expect.poll(() => focusInMap(page)).toBe(true);
+  for (let i = 0; i < 14; i++) {
+    await page.keyboard.press(i % 3 === 2 ? 'Shift+Tab' : 'Tab');
+    expect(await focusInMap(page)).toBe(true);
+  }
+  expect(problems).toEqual([]);
+});
+
+test('list teleports', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  const item = page.locator('#map-places button', { hasText: 'Burruss Hall' });
+  if (isMobile) await item.tap();
+  else await item.click();
+  await expect(page.locator('#map')).toBeHidden();
+  await expect(page.locator('#loading')).toBeHidden();
+  const p = PLACES.find(q => q.id === 'burruss'), [x, z] = projector.toWorld(p.lat, p.lon);
+  await expect.poll(async () => { const s = await state(page); return Math.hypot(s.x - x, s.z - z); }).toBeLessThan(100);
+  const s = await state(page);
+  expect(await page.evaluate(([a, b]) => window.__sim.inside(a, b), [s.x, s.z])).toBe(false);
+  // The view faces the building.
+  const facing = Math.atan2(x - s.x, s.z - z);
+  expect(Math.abs(s.viewYaw - facing)).toBeLessThan(0.01);
+  expect(Math.abs(s.yaw - facing)).toBeLessThan(0.01);
+  // Back in the game; a mouse click tries to capture the pointer again, a tap does not.
+  expect(await page.evaluate(() => document.activeElement.id)).toBe('game');
+  expect(await page.evaluate(() => window.__locks.request)).toBe(isMobile ? 0 : 2); // the start click was the first
+});
+
+test('a pin can be chosen like its button', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map-pins')).toHaveAttribute('aria-hidden', 'true'); // the list is the accessible way
+  await choose(page.locator('#map-pins button[data-place="duck-pond"]'), isMobile);
+  await expect(page.locator('#map')).toBeHidden();
+  await expect.poll(() => fromPlace(page, 'duck-pond')).toBeLessThan(150);
+});
+
+test('a second choice while one is under way is ignored', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => Promise.all([window.__sim.teleport('duck-pond'), window.__sim.teleport('lane')]));
+  const p = PLACES.find(q => q.id === 'duck-pond'), [x, z] = projector.toWorld(p.lat, p.lon);
+  const s = await state(page);
+  expect(Math.hypot(s.x - x, s.z - z)).toBeLessThan(150);
+});
+
+test('every place works', async ({ page }) => {
+  const problems = watch(page);
+  await boot(page);
+  for (const { id } of PLACES) {
+    await page.evaluate(() => window.__sim.teleport(700, 700)); // far from every place, so a jump that did nothing shows
+    const r = await page.evaluate(async id => {
+      await window.__sim.teleport(id);
+      const s = window.__sim.state();
+      return { y: s.y, inside: window.__sim.inside(s.x, s.z), cover: window.__sim.coverAt(s.x, s.z) };
+    }, id);
+    expect(r.inside, id).toBe(false);
+    expect(r.cover, id).not.toBe('water');
+    expect(Number.isFinite(r.y), id).toBe(true);
+    expect(await fromPlace(page, id), id).toBeLessThan(150);
+  }
+  expect(problems).toEqual([]);
+});
+
+test('the player stands still while the map is open, and keys must be pressed again', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  const step = n => page.evaluate(k => { window.__sim.step(k); return window.__sim.state(); }, n);
+  if (isMobile) {
+    await page.evaluate(() => window.__sim.setIntent({ moveZ: 1 }));
+  } else {
+    await page.keyboard.down('KeyW');
+    const a = await state(page);
+    const b = await step(30);
+    expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeGreaterThan(0.5);
+  }
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+  const a = await step(60); // long enough to come to a stop
+  const b = await step(60);
+  expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeLessThan(0.01);
+  if (isMobile) return;
+  await page.keyboard.press('Escape');
+  await page.keyboard.down('KeyW'); // the auto-repeat of the key that is still held
+  const c = await step(60);
+  expect(Math.hypot(c.x - b.x, c.z - b.z)).toBeLessThan(0.01);
+  await page.keyboard.up('KeyW');
+  await page.keyboard.down('KeyW');
+  const d = await step(60);
+  expect(Math.hypot(d.x - c.x, d.z - c.z)).toBeGreaterThan(1);
+});
+
+test('opening the map stops the player at once', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await page.evaluate(() => window.__sim.setIntent({ moveZ: 1, run: true }));
+  // All in one go, so that no frame runs between the reading, the opening and the steps.
+  const [before, after] = await page.evaluate(() => {
+    window.__sim.step(60);
+    const before = window.__sim.state();
+    document.getElementById('btn-map').click();
+    window.__sim.step(60);
+    return [before, window.__sim.state()];
+  });
+  expect(Math.hypot(before.vx, before.vz)).toBeGreaterThan(3);
+  await expect(page.locator('#map')).toBeVisible();
+  expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeLessThan(0.001);
+  expect(Math.hypot(after.vx, after.vz)).toBe(0);
+});
+
+test('a stick held while the map opens and closes does nothing until it is pressed again', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch only');
+  await boot(page);
+  await start(page, true);
+  await page.evaluate(() => window.__sim.look(0, 0));
+  const { touch, tapBeside } = await fingers(page);
+  const moved = async () => {
+    const a = await state(page);
+    const b = await page.evaluate(() => { window.__sim.step(60); return window.__sim.state(); });
+    return Math.hypot(b.x - a.x, b.z - a.z);
+  };
+  const stick = { id: 1, x: 80, y: 600 }, pushed = { id: 1, x: 80, y: 544 };
+  await touch('touchStart', [stick]);
+  await touch('touchMove', [pushed]);
+  expect(await moved()).toBeGreaterThan(2);
+  await tapBeside(pushed, '#btn-map');
+  await expect(page.locator('#map')).toBeVisible();
+  await tapBeside(pushed, '#map-close');
+  await expect(page.locator('#map')).toBeHidden();
+  await touch('touchMove', [{ id: 1, x: 80, y: 540 }]);
+  expect(await moved()).toBeLessThan(0.001);
+  await touch('touchEnd', []);
+  await touch('touchStart', [stick]);
+  await touch('touchMove', [pushed]);
+  expect(await moved()).toBeGreaterThan(2);
+});
+
+test('the map does not open until the first loading is over', async ({ page, isMobile }) => {
+  await page.route('**/data/t/**', async route => { await new Promise(r => setTimeout(r, 800)); await route.continue(); });
+  await page.goto('./');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.keyboard.press('Enter'); // starts the game behind the loading screen
+  await expect(page.locator('#start')).toBeHidden();
+  await expect(page.locator('#loading')).toBeVisible();
+  await expect(page.locator('#btn-map')).toBeHidden();
+  await page.keyboard.press('KeyM');
+  await page.evaluate(() => window.__sim.step(2));
+  await expect(page.locator('#map')).toBeHidden();
+  await page.evaluate(() => window.__sim.ready);
+  await expect(page.locator('#btn-map')).toBeVisible();
+  await page.evaluate(() => document.exitPointerLock()); // Enter captured the pointer, which would take the tap
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+});
+
+test('during a jump the map stays shut and only the jump is announced', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await page.route('**/data/t/**', async route => { await new Promise(r => setTimeout(r, 1000)); await route.continue(); });
+  await openMap(page, isMobile);
+  await choose(page.locator('#map-places button', { hasText: 'Lane Stadium' }), isMobile);
+  await expect(page.locator('#loading')).toBeVisible();
+  await expect(page.locator('#status')).toHaveText('Going to Lane Stadium');
+  await expect(page.locator('#btn-map')).toBeHidden();
+  await page.keyboard.press('KeyM');
+  await page.evaluate(() => window.__sim.step(2));
+  await expect(page.locator('#map')).toBeHidden();
+  expect(await page.locator('#area-loading').isVisible()).toBe(false);
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 30_000 });
+  await expect(page.locator('#btn-map')).toBeVisible();
+  expect(await fromPlace(page, 'lane')).toBeLessThan(1);
+});
+
+test('a place whose tiles cannot be loaded is not gone to', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await page.route('**/data/t/**', route => route.abort());
+  const a = await state(page);
+  await openMap(page, isMobile);
+  await choose(page.locator('#map-places button', { hasText: 'Lane Stadium' }), isMobile);
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 30_000 });
+  await expect(page.locator('#toast')).toContainText('Lane Stadium');
+  const b = await state(page);
+  expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeLessThan(0.5);
+});
+
+test('once the error panel is up there is no map', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+  await page.evaluate(() => document.getElementById('game').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+  await expect(page.locator('#error')).toBeVisible();
+  await expect(page.locator('#map')).toBeHidden();
+  await expect(page.locator('#btn-map')).toBeHidden();
+  await page.keyboard.press('KeyM');
+  await page.waitForTimeout(200);
+  await expect(page.locator('#map')).toBeHidden();
+});
+
+test('the arrow covers no pin, standing right on a place', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile); // the spawn is the Drillfield pin
+  await expect(page.locator('#map')).toBeVisible();
+  const nearest = await page.evaluate(() => {
+    const centre = e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    const [x, y] = centre(document.getElementById('map-me'));
+    return Math.min(...[...document.querySelectorAll('#map-pins button')].map(p => { const [a, b] = centre(p); return Math.hypot(x - a, y - b); }));
+  });
+  expect(nearest).toBeGreaterThanOrEqual(17);
+  expect(nearest).toBeLessThan(30); // and still beside it
+});
+
+test('on a short screen the list scrolls and Close stays in view', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await page.setViewportSize({ width: 740, height: 360 });
+  await openMap(page, isMobile);
+  const last = page.locator('#map-places button').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#map-close')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#credit')).toBeInViewport();
+  // The list scrolls inside the panel, not the whole screen with it.
+  expect(await page.evaluate(() => { const m = document.getElementById('map'); return m.scrollHeight - m.clientHeight; })).toBeLessThanOrEqual(0);
+});
+
+test('closes', async ({ page, isMobile }) => {
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+  if (isMobile) await page.tap('#map-close');
+  else await page.keyboard.press('Escape');
+  await expect(page.locator('#map')).toBeHidden();
+  if (isMobile) return;
+  // M closes it too, and so does the close button; only the mouse click asks for the pointer again.
+  await page.keyboard.press('KeyM');
+  await expect(page.locator('#map')).toBeVisible();
+  await page.keyboard.press('KeyM');
+  await expect(page.locator('#map')).toBeHidden();
+  await page.keyboard.press('KeyM');
+  await expect(page.locator('#map')).toBeVisible();
+  expect(await page.evaluate(() => window.__locks.request)).toBe(1);
+  await page.click('#map-close');
+  await expect(page.locator('#map')).toBeHidden();
+  expect(await page.evaluate(() => window.__locks.request)).toBe(2);
+});
+
+test('the map screen takes a tap while another finger is down', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch only');
+  await boot(page);
+  await start(page, true);
+  const { touch, tapBeside } = await fingers(page);
+  const stick = { id: 1, x: 80, y: 600 };
+  await touch('touchStart', [stick]);
+  await tapBeside(stick, '#btn-map');
+  await expect(page.locator('#map')).toBeVisible();
+  await tapBeside(stick, '#map-close');
+  await expect(page.locator('#map')).toBeHidden();
+  await touch('touchEnd', []);
+});

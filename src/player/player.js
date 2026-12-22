@@ -22,8 +22,8 @@ export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
     setView,
     // Stand on the ground again, after the height under the player changed (a tile arrived).
     refit() { state = { ...state, y: env.heightAt(state.x, state.z) }; },
-    // Put the player at a point, on the ground there, with no speed.
-    place(x, z) { state = { ...state, x, z, y: env.heightAt(x, z), vx: 0, vz: 0 }; },
+    // Put the player at a point, on the ground there, with no speed. `yaw`, when given, turns the figure.
+    place(x, z, yaw = state.yaw) { state = { ...state, x, z, y: env.heightAt(x, z), yaw, vx: 0, vz: 0 }; },
     // If the player stands inside a building or water (a teleport, or walls that arrived around them), move them to the
     // nearest open point just outside a wall, clear of every wall: see recoverPoint.
     recover() {

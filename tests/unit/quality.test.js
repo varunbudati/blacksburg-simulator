@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { PROFILES, pickProfile, resolveProfile, pixelRatio, nextRenderScale, createScaler } from '../../src/quality.js';
 
 test('profiles', () => {
-  assert.deepEqual(PROFILES.smooth, { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, antialias: false });
-  assert.deepEqual(PROFILES.detailed, { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, antialias: true });
+  assert.deepEqual(PROFILES.smooth, { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, antialias: false });
+  assert.deepEqual(PROFILES.detailed, { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, antialias: true });
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 412 }), 'smooth');
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 1024 }), 'detailed');
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 900 }), 'detailed');

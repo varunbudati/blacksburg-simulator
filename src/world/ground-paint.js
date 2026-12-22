@@ -7,7 +7,7 @@
 import { AREA_ORDER } from './store.js';
 
 export const BLEED = 4;                                          // pixels beyond each tile edge
-const PATH_ORDER = ['stream', 'road', 'mall', 'walk', 'steps'];  // painted in this order, over the areas
+export const PATH_ORDER = ['stream', 'road', 'mall', 'walk', 'steps'];  // painted in this order, over the areas
 const TILE_DM = 2560;                                            // a tile in decimetres
 
 // Returns [{ kind, type: 'fill' | 'stroke', rings, points, width }] in canvas pixels. Fills carry `rings` (one path,
