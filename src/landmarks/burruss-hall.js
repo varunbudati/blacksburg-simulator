@@ -741,20 +741,26 @@ function grounds(M, C, heightAt) {
   const ground = (u, d) => heightAt(...toWorld(u, d)) - SILL;
   const UP = [0, 1, 0];
 
-  // the steps: flat treads that follow the ramp underfoot, never under the ground
+  // the steps: flat treads that follow the ramp underfoot. Each is laid in strips across, so that a bump in the lawn
+  // lifts only the strip over it: no grass shows through, and nowhere does the tread stand far from the feet.
+  const STRIPS = 6, wide = (2 * FLIGHT) / STRIPS;
   const flight = (d0, d1, count) => {
     for (let i = 0; i < count; i++) {
       const a = lerp(d0, d1, i / count), b = lerp(d0, d1, (i + 1) / count), mid = (a + b) / 2;
-      const h = Math.max(profileAt(profile, mid), ...[-FLIGHT, 0, FLIGHT].map(u => ground(u, mid) + 0.03));
       const tone = C.steps.clone().multiplyScalar(i % 2 ? 0.93 : 1.03);
-      M.poly([[-FLIGHT, h, a], [FLIGHT, h, a], [FLIGHT, h, b], [-FLIGHT, h, b]], UP, tone);
-      M.rect(front(b), -FLIGHT, FLIGHT, h - 0.45, h, 0, C.riser);
-      for (const s of [-1, 1]) M.rect(side(s * FLIGHT, s), b, a, h - 0.75, h, 0, C.riser);
+      for (let k = 0; k < STRIPS; k++) {
+        const u0 = -FLIGHT + k * wide, u1 = u0 + wide;
+        let h = profileAt(profile, mid);
+        for (const u of [u0, u0 + wide / 2, u1]) for (const d of [a, mid, b]) h = Math.max(h, ground(u, d) + 0.03);
+        M.poly([[u0, h, a], [u1, h, a], [u1, h, b], [u0, h, b]], UP, tone);
+        M.rect(front(b), u0, u1, h - 0.45, h, 0, C.riser);
+        for (const [u, way] of [[u0, -1], [u1, 1]]) M.rect(side(u, way), b, a, h - 0.75, h, 0, C.riser);
+      }
     }
   };
   flight(0, -2, 1);
-  flight(-2, -9, 4);
-  flight(-9, -21, 13);
+  flight(-2, -9, 7);
+  flight(-9, -21, 20);
 
   // the sloping stone walls beside the lower flight, with light caps
   for (const s of [-1, 1]) {

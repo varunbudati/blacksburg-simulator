@@ -7,7 +7,7 @@ import { readPack } from '../../src/shared/binpack.js';
 import { makeStore } from '../../src/world/store.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
 import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
-import { stepPlayer, MOVE } from '../../src/shared/move.js';
+import { stepPlayer, groundAt, MOVE } from '../../src/shared/move.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
 import { toWorld, toLocal, SILL } from '../../src/landmarks/burruss-hall.js';
@@ -126,6 +126,23 @@ test('the steps meet the ground all round: no edge of a ramp stands higher than 
       const [x, z] = [deck.ring[i], deck.ring[i + 1]];
       const lift = deck.plane[0] * x + deck.plane[1] * z + deck.plane[2] - store.heightAt(x, z);
       assert.ok(lift < MOVE.STEP_UP && lift > -0.3, `corner ${toLocal(x, z)} stands ${lift} m up`);
+    }
+  }
+});
+
+test('on the steps the feet are close to the tread drawn under them, and no lawn shows through', () => {
+  mesh.material.side = THREE.DoubleSide;
+  const down = new THREE.Vector3(0, -1, 0);
+  for (let u = -4.4; u <= 4.4; u += 0.4) {
+    for (let d = -20.7; d < -0.8; d += 0.21) {
+      const [x, z] = toWorld(u, d);
+      const hit = new THREE.Raycaster(new THREE.Vector3(x, SILL + 1.5, z), down, 0, 8).intersectObject(mesh)[0];
+      assert.ok(hit, `no tread at ${u}, ${d}`);
+      const ground = store.heightAt(x, z);
+      const feet = groundAt(x, z, Infinity, store.heightAt, store.surfacesNear(x, z));
+      assert.ok(hit.point.y > ground, `lawn above the tread at ${u}, ${d}`);
+      // flat treads over a slope: within one riser of the ramp walked on
+      assert.ok(Math.abs(hit.point.y - feet) < 0.25, `feet ${feet - hit.point.y} m off the tread at ${u}, ${d}`);
     }
   }
 });
