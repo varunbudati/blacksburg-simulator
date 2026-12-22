@@ -41,7 +41,7 @@ const END_FROM = 20;                         // the terrace is wider than the ro
 const FRONT_EDGE = 33;                       // the gravel apron runs out to here
 // The side stairs: the middle of each, as |b|, along a; their half width and the width of the kerb walls; their height.
 const STAIR_PATH = [[-5, 10.4], [15.3, 12.9], [20, 12.25], [21, 12.25]];
-const STAIR_HALF = 1.2, KERB = 0.25;
+const STAIR_HALF = 1.2, KERB = 0.25, KERB_HIGH = 0.14; // the kerb's face stands this far over the stair
 const STAIR_LEVELS = [[-5, FORECOURT], [-3.2, 4.75], [-1.4, 4.75], [0.4, 5.44], [2.6, 5.44], [6.2, 6.7], [8.4, 6.7], [11.9, 7.85], [15.3, 7.85], [20, COURT]];
 const DOOR = { half: 1.1, high: 3, surround: 2.05, spring: 3.2, apex: 3.5, deep: 0.35 };
 
@@ -189,7 +189,7 @@ function kerbs({ stairs }) {
       for (let i = 1; i < at.length; i++) {
         const p = at[i - 1], q = at[i];
         const edge = (a, more) => [a, s * (stairB(a) + way * (STAIR_HALF + more))];
-        out.push({ s, way, p, q, plan: [edge(p.a, 0), edge(q.a, 0), edge(q.a, KERB), edge(p.a, KERB)] });
+        out.push({ s, way, p, q, first: i === 1, last: i === at.length - 1, plan: [edge(p.a, 0), edge(q.a, 0), edge(q.a, KERB), edge(p.a, KERB)] });
       }
     }
   }
@@ -333,7 +333,7 @@ function colours(THREE, palette) {
     cenotaph: dim(mix(palette.roof, palette.trunk, 0.15), 0.42), vein: mix(palette.roof, palette.wallRose, 0.5),
     door: gold.clone().multiplyScalar(0.76), panel: gold.clone().multiplyScalar(0.95), doorShade: gold.clone().multiplyScalar(0.5),
     figure: lime.clone().multiplyScalar(1.13),
-    black: dim(palette.roof, 0.3), metal: dim(palette.roof, 0.55), hedge: dim(palette.needle, 0.62), soil: dim(palette.trunk, 0.6), plants: mix(palette.needle, palette.grass, 0.35),
+    black: dim(palette.roof, 0.3), metal: dim(palette.roof, 0.55), rail: dim(palette.roof, 0.85), hedge: dim(palette.needle, 0.62), soil: dim(palette.trunk, 0.6), plants: mix(palette.needle, palette.grass, 0.35),
   };
 }
 const shaded = (colour, spread, n) => colour.clone().multiplyScalar(1 - spread / 2 + spread * n);
@@ -461,7 +461,8 @@ function court(M, C, L) {
   // the four steps between the lower terrace and the court, either side of the cenotaph's platform
   for (let k = 0; k < 4; k++) {
     const a0 = 5.1 + 0.225 * k, a1 = a0 + 0.225, h = TERRACE + 0.15 * (k + 1), h0 = h - 0.15;
-    const half0 = blockHalf(a0), half1 = blockHalf(a1);
+    // a centimetre wider than the block, so their ends do not lie in the plane of its sides
+    const half0 = blockHalf(a0) + 0.012, half1 = blockHalf(a1) + 0.012;
     M.poly([at([a0, -half0], h), at([a0, half0], h), at([a1, half1], h), at([a1, -half1], h)], UP, shaded(C.granite, 0.08, k % 2));
     M.poly([at([a0, -half0], h0), at([a0, half0], h0), at([a0, half0], h), at([a0, -half0], h)], way(-1, 0), C.riser);
     // their ends stand over the coping of the parapet
@@ -719,19 +720,33 @@ function stairs(M, C, L) {
     // up to the court
     const last = points[points.length - 1];
     M.poly([at([last.a, inner(last.a)], level), at([last.a, outer(last.a)], level), at([last.a, outer(last.a)], COURT), at([last.a, inner(last.a)], COURT)], way(-1, 0), C.concreteDim);
-    M.poly([at([END_FROM, inner(END_FROM)], COURT), at([END_FROM, outer(END_FROM)], COURT), at([21, outer(21)], COURT), at([21, inner(21)], COURT)], UP, C.concrete);
   }
-  for (const { plan, p, q, s, way: sideWay } of kerbs(L)) {
-    const top = q.h + 0.3, h0 = L.sample(plan, Math.min) - 0.3;
-    solid(M, plan, h0, top, { tones: C.dark, course: 0.36, length: 0.7, spread: 0.14 });
-    block(M, plan, top, top + 0.08, C.coping);
-    // the handrail: a rail that follows the slope, on a post at its upper end
+  // The kerbs beside the treads: low, plain faces that follow the slope, much of them in the ground, and a thin
+  // handrail over each.
+  const RAIL = 0.0225;
+  for (const { plan, p, q, s, way: sideWay, first, last } of kerbs(L)) {
+    const h0 = L.sample(plan, Math.min) - 0.3, lo = p.h + KERB_HIGH, hi = q.h + KERB_HIGH, cap = 0.05;
+    const [i0, i1, o1, o0] = plan, out = way(0, s * sideWay), across = Math.hypot(q.a - p.a, hi - lo);
+    const up = [-(hi - lo) / across, (q.a - p.a) / across, 0];
+    const face = (u, v, hu, hv, n) => {
+      M.poly([at(u, h0), at(v, h0), at(v, hv), at(u, hu)], n, C.dark[0]);
+      M.poly([at(u, hu), at(v, hv), at(v, hv + cap), at(u, hu + cap)], n, C.coping);
+    };
+    face(i0, i1, lo, hi, out.map(v => -v));
+    face(o0, o1, lo, hi, out);
+    M.poly([at(i0, lo + cap), at(i1, hi + cap), at(o1, hi + cap), at(o0, lo + cap)], up, C.coping);
+    // the two ends of the whole run; between them one piece closes on the next
+    if (first) face(i0, o0, lo, lo, way(-1, 0));
+    if (last) face(i1, o1, hi, hi, way(1, 0));
+    // the handrail: a thin rail that follows the slope, on a post at the upper end of each piece
     const b = a => s * (stairB(a) + sideWay * (STAIR_HALF + KERB / 2));
     const rail = (a, h, db, dh) => at([a, b(a) + db], h + 0.9 + dh);
-    for (const [db, dh, out] of [[0, 0.04, UP], [0, -0.04, [0, -1, 0]]]) M.poly([rail(p.a, p.h, -0.035, dh), rail(p.a, p.h, 0.035, dh), rail(q.a, q.h, 0.035, dh), rail(q.a, q.h, -0.035, dh)], out, C.metal);
-    for (const db of [-0.035, 0.035]) M.poly([rail(p.a, p.h, db, -0.04), rail(q.a, q.h, db, -0.04), rail(q.a, q.h, db, 0.04), rail(p.a, p.h, db, 0.04)], way(0, Math.sign(db)), C.metal);
-    for (const [e, out] of [[p, way(-1, 0)], [q, way(1, 0)]]) M.poly([rail(e.a, e.h, -0.035, -0.04), rail(e.a, e.h, 0.035, -0.04), rail(e.a, e.h, 0.035, 0.04), rail(e.a, e.h, -0.035, 0.04)], out, C.metal);
-    block(M, rect(q.a - 0.06, q.a - 0.01, b(q.a) - 0.025, b(q.a) + 0.025), top + 0.08, q.h + 0.9, C.metal);
+    for (const [dh, n] of [[RAIL, UP], [-RAIL, [0, -1, 0]]]) M.poly([rail(p.a, p.h, -RAIL, dh), rail(p.a, p.h, RAIL, dh), rail(q.a, q.h, RAIL, dh), rail(q.a, q.h, -RAIL, dh)], n, C.rail);
+    for (const db of [-RAIL, RAIL]) M.poly([rail(p.a, p.h, db, -RAIL), rail(q.a, q.h, db, -RAIL), rail(q.a, q.h, db, RAIL), rail(p.a, p.h, db, RAIL)], way(0, Math.sign(db)), C.rail);
+    for (const [e, n, end] of [[p, way(-1, 0), first], [q, way(1, 0), last]]) {
+      if (end) M.poly([rail(e.a, e.h, -RAIL, -RAIL), rail(e.a, e.h, RAIL, -RAIL), rail(e.a, e.h, RAIL, RAIL), rail(e.a, e.h, -RAIL, RAIL)], n, C.rail);
+    }
+    block(M, rect(q.a - 0.05, q.a - 0.015, b(q.a) - 0.018, b(q.a) + 0.018), hi + cap, q.h + 0.9 - RAIL, C.rail);
   }
   // the low wall that closes the back of the steps at each end of the terrace
   for (const s of [-1, 1]) for (const { plan, top } of END_BACK(s)) wall(M, C, plan, L.sample(plan, Math.min) - 0.3, top, C.dark, 0);

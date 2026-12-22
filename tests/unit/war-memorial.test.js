@@ -12,6 +12,8 @@ import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer, LANDMARKS } from '../../src/landmarks/index.js';
 import { toWorld, toLocal, COURT, TERRACE, FORECOURT } from '../../src/landmarks/war-memorial.js';
 import { rayTree, rimEdges, seeded } from './rays.js';
+import { Mesh3 } from '../../src/landmarks/shared.js';
+import { relief } from '../../src/landmarks/war-memorial-relief.js';
 import { cameraPose, CAMERA } from '../../src/player/camera.js';
 import { pointInRing } from '../../src/shared/poly.js';
 
@@ -514,4 +516,95 @@ test('watertight: from outside, no ray gets to the back of a surface', () => {
   if (process.env.LEAKS) console.log(`${rays} rays, ${bad.length} leaks\n${places.join('\n')}`);
   assert.ok(rays > 100_000, `${rays} rays`);
   assert.deepEqual(places.slice(0, 8), [], `${bad.length} of ${rays} rays got through, at ${places.length} places`);
+});
+
+// Two faces of different colours in one plane, looking the same way, flicker.
+function overlaps() {
+  const P = mesh.geometry.attributes.position.array, C = mesh.geometry.attributes.color.array, ix = mesh.geometry.index.array;
+  const tris = [], cells = new Map();
+  for (let t = 0; t < ix.length; t += 3) {
+    const v = [0, 1, 2].map(k => [P[3 * ix[t + k]], P[3 * ix[t + k] + 1], P[3 * ix[t + k] + 2]]);
+    const u = v[1].map((x, k) => x - v[0][k]), w = v[2].map((x, k) => x - v[0][k]);
+    let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const l = Math.hypot(...n);
+    if (l < 1e-6) continue;
+    n = n.map(x => x / l);
+    const min = [0, 1, 2].map(k => Math.min(v[0][k], v[1][k], v[2][k])), max = [0, 1, 2].map(k => Math.max(v[0][k], v[1][k], v[2][k]));
+    const tri = { v, n, min, max, colour: [C[3 * ix[t]], C[3 * ix[t] + 1], C[3 * ix[t] + 2]] };
+    const id = tris.push(tri) - 1;
+    for (let x = Math.floor(min[0]); x <= Math.floor(max[0]); x++) {
+      for (let z = Math.floor(min[2]); z <= Math.floor(max[2]); z++) {
+        if (!cells.has(`${x},${z}`)) cells.set(`${x},${z}`, []);
+        cells.get(`${x},${z}`).push(id);
+      }
+    }
+  }
+  // the area two triangles share, seen along the normal of the first: one cut to the inside of the other
+  const shared = (p, q) => {
+    const drop = p.n.map(Math.abs).indexOf(Math.max(...p.n.map(Math.abs)));
+    const flat = v => v.filter((_, k) => k !== drop);
+    const turn = ([a, b, c]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const clip = q.v.map(flat);
+    if (turn(clip) < 0) clip.reverse();
+    let out = p.v.map(flat);
+    for (let e = 0; e < 3 && out.length; e++) {
+      const a = clip[e], b = clip[(e + 1) % 3];
+      const side = c => ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const next = [];
+      out.forEach((c, i) => {
+        const d = out[(i + 1) % out.length], sc = side(c), sd = side(d);
+        if (sc >= 0) next.push(c);
+        if ((sc >= 0) !== (sd >= 0)) next.push(c.map((x, k) => x + ((d[k] - x) * sc) / (sc - sd)));
+      });
+      out = next;
+    }
+    let area = 0;
+    for (let i = 1; i + 1 < out.length; i++) area += Math.abs(turn([out[0], out[i], out[i + 1]])) / 2;
+    return area / Math.abs(p.n[drop]);
+  };
+  const seen = new Set(), found = [];
+  for (const ids of cells.values()) {
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const p = tris[ids[i]], q = tris[ids[j]];
+        if (p.n[0] * q.n[0] + p.n[1] * q.n[1] + p.n[2] * q.n[2] < 0.9999) continue;
+        if ([0, 1, 2].some(k => p.min[k] > q.max[k] + 0.002 || q.min[k] > p.max[k] + 0.002)) continue;
+        if (p.colour.every((x, k) => Math.abs(x - q.colour[k]) < 0.004)) continue;
+        if (q.v.some(v => Math.abs(p.n[0] * (v[0] - p.v[0][0]) + p.n[1] * (v[1] - p.v[0][1]) + p.n[2] * (v[2] - p.v[0][2])) > 0.003)) continue;
+        const key = ids[i] * 100000 + ids[j];
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const area = shared(p, q);
+        if (area > 0.002) {
+          const c = [0, 1, 2].map(k => (p.min[k] + p.max[k]) / 2), [a, b] = toLocal(c[0], c[2]);
+          found.push({ a, b, h: c[1], up: p.n[1], area });
+        }
+      }
+    }
+  }
+  return found;
+}
+
+test('no two faces of different colour lie in one plane over each other', () => {
+  const found = overlaps();
+  const list = found.sort((p, q) => q.area - p.area).map(f => `a ${f.a.toFixed(2)} b ${f.b.toFixed(2)} h ${f.h.toFixed(2)}, ${f.up > 0.9 ? 'up' : 'side'}: ${f.area.toFixed(3)} m2`);
+  assert.deepEqual(list.slice(0, 8), [], `${found.length} pairs, ${found.reduce((s, f) => s + f.area, 0).toFixed(2)} m2`);
+});
+
+test('the side stairs are light: low kerbs beside the treads, and no more triangles than they need', () => {
+  const high = [];
+  for (const s of [1, -1]) {
+    for (let a = -3.9; a < 19.5; a += 0.23) {
+      const [x, z] = toWorld(a, s * (stairB(a) + 1.26));
+      const above = drawnUnder(x, 20, z) - walked(a, s * stairB(a), 20);
+      if (above > 0.32) high.push(`a ${a.toFixed(1)}, side ${s}: ${above.toFixed(2)}`);
+    }
+  }
+  assert.deepEqual(high.slice(0, 6), [], `${high.length} places`);
+  // the carvings counted by themselves
+  const carved = new Mesh3({ ox: 0, oz: 0, cos: 1, sin: 0, y0: 0 }), colour = new THREE.Color();
+  const C = new Proxy({}, { get: () => colour });
+  for (const s of [1, -1]) PYLONS.forEach((spec, i) => relief(carved, C, s, spec, i === 0, i + (s > 0 ? 1 : 5)));
+  const rest = mesh.geometry.index.count / 3 - carved.I.length / 3;
+  assert.ok(carved.I.length > 0 && rest <= 17_500, `${rest} triangles besides the carvings`);
 });
