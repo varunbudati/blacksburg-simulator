@@ -9,14 +9,16 @@
 // The court is a flat deck on a slope the ground cannot hold a wall in, so everything that stands at its edge runs down
 // below the ground, and every deck lies above the ground under it. What could not be seen is kept plain.
 
-import { lerp, low, hash, Mesh3, hokieStone, HOKIE_MIX } from './shared.js';
+import { lerp, low, hash, Mesh3, hokieStone, HOKIE_MIX, blockTone } from './shared.js';
+import { COURT, UP, at, way } from './war-memorial-frame.js';
+import { relief } from './war-memorial-relief.js';
 
 const OX = 141.15, OZ = -128.25, COS = 0.775, SIN = 0.632; // the axis runs 51 degrees off north
 export const toWorld = (a, b) => [OX + COS * a + SIN * b, OZ - SIN * a + COS * b];
 export const toLocal = (x, z) => [(COS * (x - OX) - SIN * (z - OZ)) / (COS * COS + SIN * SIN), (SIN * (x - OX) + COS * (z - OZ)) / (COS * COS + SIN * SIN)];
 
 // ---- Levels, in world metres ----------------------------------------------------------------------------------------
-export const COURT = 9.4;                    // the Memorial Court: three steps above the ground at the road end
+export { COURT };
 export const TERRACE = COURT - 0.6;          // the lower terrace on the chapel roof: four steps down
 export const FORECOURT = 4.06;               // the chapel floor and the paving in front of its door
 const PARAPET = COURT - 0.1;                 // the top of the coping round the lower terrace
@@ -198,8 +200,8 @@ function kerbs({ stairs }) {
 // toward the north-west corner, so the bed on that side comes further out than the other.
 const BED_FRONT = [-3.7, -4.8]; // south-east, north-west
 const bed = s => {
-  const front = BED_FRONT[s > 0 ? 0 : 1], out = a => stairB(Math.max(a, -5)) - STAIR_HALF - KERB - 0.02;
-  return [[front, s * 3.2], [front, s * out(front)], [-5 > front ? -5 : front, s * out(-5 > front ? -5 : front)], [0, s * out(0)], [0, s * 3.2]];
+  const front = BED_FRONT[s > 0 ? 0 : 1], out = a => stairB(a) - STAIR_HALF - KERB - 0.02;
+  return [[front, s * 3.2], [front, s * out(front)], [0, s * out(0)], [0, s * 3.2]];
 };
 const rect = (a0, a1, b0, b1) => [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
 const PLATFORM = rect(5.6, 9, -1.7, 1.7);
@@ -312,12 +314,7 @@ const spawn = ({ aspect = 16 / 9 } = {}) => {
 
 // ---- The mesh --------------------------------------------------------------------------------------------------------
 
-// The frame of shared.js has u along the front and d back into it: here u is a and d is -b.
 const FRAME = { ox: OX, oz: OZ, cos: COS, sin: SIN, y0: 0 };
-const at = ([a, b], h) => [a, h, -b];
-const UP = [0, 1, 0];
-// A direction [a, b] in the plan, and up, as the mesh wants it.
-const way = (a, b, up = 0) => { const l = Math.hypot(a, b, up) || 1; return [a / l, up / l, -b / l]; };
 const middle = plan => plan.reduce(([a, b], p) => [a + p[0] / plan.length, b + p[1] / plan.length], [0, 0]);
 
 function colours(THREE, palette) {
@@ -351,9 +348,7 @@ function courses(M, point, out, h0, h1, { width, course, length, tones, key, spr
     let t = 0;
     for (let i = 0; i < count; i++) {
       const next = i === count - 1 ? 1 : (i + 0.7 + 0.6 * hash(i, j, key)) / count;
-      let pick = hash(j, i, key + 11), which = 0;
-      while (which < tones.length - 1 && pick >= mix[which]) pick -= mix[which++];
-      const tone = shaded(tones[which], spread, hash(i + 3, j, key));
+      const tone = shaded(tones[blockTone(i, j, key, mix, tones.length)], spread, hash(i + 3, j, key));
       M.poly([point(t, lo), point(next, lo), point(next, last ? top(next) : hi), point(t, last ? top(t) : hi)], out, tone);
       t = next;
     }
@@ -413,41 +408,6 @@ function pylon(M, C, s, spec, foot, number) {
   M.poly([at([drill, s * inner], top), at([a + 0.25, s * inner], top), at([outFace(top - TOP_FALL), s * outTop], top - TOP_FALL), at([drill, s * outTop], top - TOP_FALL)], way(0, s * TOP_FALL, outTop - inner), shaded(C.lime, 0, 0));
 }
 
-// The carving on a pylon's road face: a shallow ledge, and on it one calm standing form, or two side by side. Each is
-// one continuous shape with chamfered edges that narrows upward, in the pylon's own stone and only a little lighter.
-// [height above the court, half width, depth] from the feet to the crown.
-const FORM = [[1.07, 0.29, 0.17], [1.5, 0.27, 0.18], [2.05, 0.26, 0.17], [2.42, 0.31, 0.19], [2.62, 0.25, 0.16], [2.74, 0.12, 0.13], [2.9, 0.15, 0.16], [3.06, 0.11, 0.13], [3.12, 0.05, 0.08]];
-function relief(M, C, s, spec, pair) {
-  const [a, inner, outer] = spec, length = Math.hypot(0.25, outer - inner);
-  const face = { // as in shared.js: s along it, h up, p out of it
-    at: (t, h, p = 0) => {
-      const u = a + 0.25 + (0.25 * t + (outer - inner) * p) / length;
-      const b = s * (inner + ((outer - inner) * t - 0.25 * p) / length);
-      return at([u, b], h);
-    },
-    out: way(outer - inner, -0.25 * s), along: way(0.25, (outer - inner) * s),
-  };
-  const wide = pair ? 1.12 : 0.6, from = 0.24, mid = from + wide / 2;
-  M.block(face, from - 0.06, from + wide + 0.06, COURT + 0.95, COURT + 1.07, 0, 0.28, C.figure);
-  M.block(face, from - 0.03, from + wide + 0.03, COURT + 0.9, COURT + 0.95, 0, 0.2, C.lime.clone().multiplyScalar(0.72)); // the shadow under it
-  const towards = (x, y) => face.along.map((v, i) => v * x + face.out[i] * y);
-  const figure = (c, scale) => {
-    // the section at one height, round the front from one side to the other: [across, out]
-    const ring = ([h, half, deep]) => [[-half, 0], [-half, deep * 0.5], [-half * 0.5, deep], [half * 0.5, deep], [half, deep * 0.5], [half, 0]]
-      .map(([x, p]) => face.at(c + x * scale, COURT + h, p));
-    const sides = [towards(-1, 0), towards(-0.6, 0.8), face.out, towards(0.6, 0.8), towards(1, 0)];
-    const tones = [0.8, 0.9, 1, 0.9, 0.8];
-    for (let i = 1; i < FORM.length; i++) {
-      const lower = ring(FORM[i - 1]), upper = ring(FORM[i]);
-      sides.forEach((out, k) => M.poly([lower[k], lower[k + 1], upper[k + 1], upper[k]], out, C.figure.clone().multiplyScalar(tones[k])));
-    }
-    M.poly(ring(FORM[0]), [0, -1, 0], C.figure);
-    M.poly(ring(FORM[FORM.length - 1]), [0, 1, 0], C.figure);
-  };
-  if (pair) { figure(mid - 0.29, 0.92); figure(mid + 0.29, 0.92); }
-  else figure(mid, 1);
-}
-
 // The two small square openings high on the Drillfield face of the three pylons nearest the road.
 function openings(M, C, s, [a, inner]) {
   const b = inner + 1.15, drill = a - 0.5 - 0.02;
@@ -462,7 +422,7 @@ function pylons(M, C, L) {
     PYLONS.forEach((spec, i) => {
       const foot = L.sample(pylonPlan(s, spec), Math.min) - 0.3;
       pylon(M, C, s, spec, foot, i + (s > 0 ? 1 : 5));
-      relief(M, C, s, spec, i === 0); // the two figures are on the pylon at the road end of each row
+      relief(M, C, s, spec, i === 0, i + (s > 0 ? 1 : 5)); // the two figures are on the pylon at the road end of each row
       if (i < 3) openings(M, C, s, spec);
     });
   }
@@ -657,8 +617,7 @@ function forecourt(M, C, L) {
   // the beds against the chapel: earth held by a low edge, and clipped dark hedges against the block
   for (const s of [-1, 1]) {
     const plan = bed(s), front = plan[0][0];
-    const quad = [plan[0], plan[1], plan[3], plan[4]];
-    const h0 = L.sample(quad, Math.min) - 0.2, soil = Math.max(F, L.sample(quad, Math.max)) + 0.12;
+    const h0 = L.sample(plan, Math.min) - 0.2, soil = Math.max(F, L.sample(plan, Math.max)) + 0.12;
     // clipped low: its sides are dark hedge, not a wall
     solid(M, plan, h0, soil, { tones: [C.hedge], course: 0.4, length: 0.8, spread: 0.22, cap: C.soil });
     block(M, rect(-1.5, -0.1, s * 3.35, s * 8.9), soil, soil + 0.75, C.hedge);

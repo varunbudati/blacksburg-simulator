@@ -103,6 +103,13 @@ export function hokieStone(THREE, palette) {
   return [grey, grey.clone().lerp(c(palette.roof), 0.16), c(palette.wallAlt).lerp(grey, 0.6), c(palette.wallRose).lerp(grey, 0.65)];
 }
 
+// Which of `count` tones block i of course j takes, by the shares in `mix`; the last takes what is left.
+export function blockTone(i, j, key, mix, count) {
+  let t = hash(j, i, key + 11), k = 0;
+  while (k < count - 1 && t >= mix[k]) t -= mix[k++];
+  return k;
+}
+
 // Squared blocks in courses over a face from s0 to s1 and h0 to h1. `course` is the height of a course, `length` the
 // usual length of a block, `tone(k, shade)` the colour of a block: k is picked by the shares in `mix`, and `shade`
 // (0..1) says how light this block is.
@@ -116,9 +123,7 @@ export function coursed(M, f, s0, s1, h0, h1, { course, length, mix = [1], tone 
     while (s < s1 - 0.01) {
       let next = s + length * (0.6 + 0.8 * hash(i, j, key));
       if (s1 - next < 0.5) next = s1;
-      let t = hash(j, i, key + 11), k = 0;
-      while (k < mix.length - 1 && t >= mix[k]) t -= mix[k++];
-      M.rect(f, s, next, a, b, 0, tone(k, hash(i + 3, j, key)));
+      M.rect(f, s, next, a, b, 0, tone(blockTone(i, j, key, mix, mix.length), hash(i + 3, j, key)));
       s = next; i++;
     }
   }
