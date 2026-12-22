@@ -11,6 +11,7 @@ import { stepPlayer, groundAt, MOVE } from '../../src/shared/move.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
 import { toWorld, toLocal, SILL } from '../../src/landmarks/burruss-hall.js';
+import { rayTree, rimEdges, seeded } from './rays.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
@@ -280,4 +281,92 @@ test('the low walls in front stop the player but do not pull the camera in', () 
     assert.notEqual(segmentHit(ax, az, bx, bz, store.wallsNear(ax, az)), null, `a wall from ${from}`);
     assert.equal(segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az)), null, `the camera sees over it from ${from}`);
   }
+});
+
+// Outside places to look from: at eye height off every side of the outline, 5 to 120 m away, and from a ring 40 m up.
+function viewpoints() {
+  const eyes = [], ring = store.record('r1074686').rings[0];
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const dx = ring[i] - ring[j], dz = ring[i + 1] - ring[j + 1], length = Math.hypot(dx, dz);
+    let nx = dz / length, nz = -dx / length;
+    if (store.inOutline(ring[j] + dx / 2 + nx * 0.5, ring[j + 1] + dz / 2 + nz * 0.5)) { nx = -nx; nz = -nz; }
+    for (let t = 2; t < length; t += 7) {
+      for (const far of [5, 12, 25, 50, 120]) {
+        const x = ring[j] + (dx * t) / length + nx * far, z = ring[j + 1] + (dz * t) / length + nz * far;
+        if (!store.inside(x, z)) eyes.push([x, store.heightAt(x, z) + MOVE.EYE, z]);
+      }
+    }
+  }
+  for (let a = 0; a < 48; a++) {
+    for (const [ru, rd] of [[50, 66], [80, 100]]) {
+      const [x, z] = toWorld(ru * Math.cos((a * Math.PI) / 24), 50 + rd * Math.sin((a * Math.PI) / 24));
+      eyes.push([x, SILL + 40, z]);
+    }
+  }
+  return eyes;
+}
+
+// What may be met from behind, each with the reason.
+const OPEN = [
+  {
+    // Window frames, glass and mullions, the lancets, slits, carved panels and frieze, the door's lights and bars, the
+    // lamps' glass: flat pieces a few centimetres proud of a wall, with no sides. Seen edge-on from beyond the wall's
+    // corner they are simply not there. Recognised by the wall right behind, facing the same way.
+    name: 'flat dressings on a wall',
+    holds: (cast, point, normal) => cast(point.map((v, k) => v - normal[k] * 1e-4), normal.map(v => -v), 0.2).front < 0.2,
+  },
+];
+
+// The ground is met before the model when the ray dips under it on the way.
+const underground = (eye, d, far) => {
+  for (let t = 0.5; t < far + 0.5; t += 0.5) {
+    const s = Math.min(t, far);
+    if (eye[1] + d[1] * s < store.heightAt(eye[0] + d[0] * s, eye[2] + d[2] * s) - 0.02) return true;
+  }
+  return false;
+};
+
+test('watertight: from outside, no ray gets to the back of a surface', () => {
+  const geometry = mesh.geometry, cast = rayTree(geometry), eyes = viewpoints(), random = seeded(1074686);
+  const bad = [];
+  let rays = 0;
+  const look = (eye, at) => {
+    const d = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]], far = Math.hypot(...d);
+    for (let k = 0; k < 3; k++) d[k] /= far;
+    const hit = cast(eye, d);
+    rays++;
+    if (!(hit.back < hit.front - 0.002)) return;
+    const far2 = hit.back, tri = hit.backTri;
+    if (underground(eye, d, far2)) return;
+    const point = eye.map((v, k) => v + d[k] * far2);
+    const ix = geometry.index.array, pos = geometry.attributes.position.array;
+    // the way the triangle faces, from its corners (the normals stored for light can differ)
+    const [a, b, c] = [0, 1, 2].map(v => [0, 1, 2].map(k => pos[3 * ix[3 * tri + v] + k]));
+    const e1 = b.map((v, k) => v - a[k]), e2 = c.map((v, k) => v - a[k]);
+    const cross = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const size = Math.hypot(...cross), normal = cross.map(v => v / size);
+    if (OPEN.some(o => o.holds(cast, point, normal))) return;
+    const [u, dd] = toLocal(point[0], point[2]);
+    bad.push([u, dd, point[1] - SILL, toLocal(eye[0], eye[2])]);
+  };
+  // beside every edge where a surface stops, closely where the roofs, gables, parapets and turrets are
+  for (const [a, b] of rimEdges(geometry, cast)) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const high = Math.max(a[1], b[1]) - SILL > 10;
+    for (let t = random() * (high ? 0.3 : 1.5); t < length; t += high ? 0.3 : 1.5) {
+      const at = a.map((v, k) => v + ((b[k] - v) * t) / length + (random() - 0.5) * 0.05);
+      for (let n = 0; n < (high ? 6 : 3); n++) look(eyes[Math.floor(random() * eyes.length)], at);
+    }
+  }
+  // and all over
+  for (let i = 0; i < 20000; i++) {
+    const [x, z] = toWorld(-36 + 72 * random(), -1 + 103 * random());
+    const at = [x, SILL - 1 + 32 * random() * random(), z];
+    for (let n = 0; n < 4; n++) look(eyes[Math.floor(random() * eyes.length)], at);
+  }
+  // one line per half metre of the building where something got through
+  const places = [...new Map(bad.map(([u, d, h, eye]) => [`${Math.round(u)},${Math.round(d)},${Math.round(h)}`, `u ${u.toFixed(2)} d ${d.toFixed(2)} h ${h.toFixed(2)} from ${eye.map(Math.round)}`])).values()];
+  if (process.env.LEAKS) console.log(`${rays} rays, ${bad.length} leaks\n${places.join('\n')}`);
+  assert.ok(rays > 100_000, `${rays} rays`);
+  assert.deepEqual(places.slice(0, 6), [], `${bad.length} of ${rays} rays got through, at ${places.length} places`);
 });

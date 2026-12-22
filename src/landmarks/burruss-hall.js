@@ -196,9 +196,20 @@ class Mesh3 {
   rect(f, s0, s1, h0, h1, p, col) {
     if (s1 - s0 > 0.01 && h1 - h0 > 0.01) this.on(f, [[s0, h0], [s1, h0], [s1, h1], [s0, h1]], p, col);
   }
-  // Something standing out of a face from p0 to p1: its front, sides, top and bottom.
+  // The back of a wall that stands above the roof behind it: the parapet as seen from the roof side. Just inside the
+  // wall's face, under its coping.
+  parapet(f, s0, s1, h0, h1, col) {
+    const P = -0.02;
+    this.poly([f.at(s0, h0, P), f.at(s1, h0, P), f.at(s1, h1, P), f.at(s0, h1, P)], f.out.map(v => -v), col);
+    this.poly([f.at(s0, h1, P), f.at(s1, h1, P), f.at(s1, h1), f.at(s0, h1)], [0, 1, 0], col);
+    this.poly([f.at(s0, h0, P), f.at(s0, h0), f.at(s0, h1), f.at(s0, h1, P)], f.along.map(v => -v), col);
+    this.poly([f.at(s1, h0, P), f.at(s1, h0), f.at(s1, h1), f.at(s1, h1, P)], f.along, col);
+  }
+  // Something standing out of a face from p0 to p1, closed on all six sides: much of what is built this way (merlons,
+  // copings, ledges) stands free and is seen from behind too.
   block(f, s0, s1, h0, h1, p0, p1, col) {
     this.rect(f, s0, s1, h0, h1, p1, col);
+    this.poly([f.at(s0, h0, p0), f.at(s1, h0, p0), f.at(s1, h1, p0), f.at(s0, h1, p0)], f.out.map(v => -v), col);
     const back = f.along.map(v => -v);
     this.poly([f.at(s0, h0, p0), f.at(s0, h0, p1), f.at(s0, h1, p1), f.at(s0, h1, p0)], back, col);
     this.poly([f.at(s1, h0, p0), f.at(s1, h0, p1), f.at(s1, h1, p1), f.at(s1, h1, p0)], f.along, col);
@@ -329,6 +340,7 @@ function tower(M, C) {
       const f = front(step), a = su * 3.85 - 1.15, b = su * 3.85 + 1.15;
       stone(M, C, front(step - proud), a, b, h0, h1);
       for (const [x, way] of [[a, -1], [b, 1]]) stone(M, C, side(x, way), step - proud, step, h0, h1);
+      M.poly([[a, h0, step - proud], [b, h0, step - proud], [b, h0, step], [a, h0, step]], [0, -1, 0], C.stone);
       M.block(f, a - 0.08, b + 0.08, h1 - 0.14, h1 + 0.12, 0, proud + 0.08, C.trim);
     }
     const f = front(STAGES[2][3] - 0.45);
@@ -498,6 +510,13 @@ function links(M, C) {
     M.poly([[a, 15.4, 7.7], [b, 15.4, 7.7], [b, 15.4, 17], [a, 15.4, 17]], [0, 1, 0], C.flat);
     M.block(f, a, b, 15.55, 15.75, -0.3, 0.1, C.trim);
     M.block(out, 7.7, 17, 15.55, 15.75, -0.3, 0.1, C.trim);
+    M.parapet(f, a, b, 15.4, 15.75, C.shade);
+    M.parapet(out, 7.7, 17, 15.4, 15.75, C.shade);
+    M.parapet(rear(17), a, b, 15.4, 15.7, C.shade);
+    // its side toward the tower: the turrets step in as they rise, so they do not close it
+    const inner = side(s * 6.3, -s);
+    stone(M, C, inner, 7.7, 17, 11, 15.7, { big: true });
+    M.parapet(inner, 7.7, 17, 15.4, 15.7, C.shade);
     merlons(M, C.stone, f, a, b, 15.75, 16.2, 0.55);
     merlons(M, C.stone, out, 7.7, 17, 15.75, 16.2, 0.6);
     merlons(M, C.stone, rear(17), a, b, 15.75, 16.2, 0.55);
@@ -528,6 +547,7 @@ function wings(M, C) {
       const [u0, u1] = span(s, at, WING_BUTTRESS.half), out = WING_BUTTRESS.proud;
       M.block(f, u0, u1, FOOT, 7.4, 0, out, C.stone);
       M.poly([f.at(u0, 7.4, out), f.at(u1, 7.4, out), f.at(u1, 7.95, 0), f.at(u0, 7.95, 0)], [0, 0.5, -0.87], C.shade);
+      for (const [u, way] of [[u0, -1], [u1, 1]]) M.poly([f.at(u, 7.4, 0), f.at(u, 7.4, out), f.at(u, 7.95, 0)], [way, 0, 0], C.stone);
     }
     // behind the parapet: its back face, the gutter and the slate roof with its ridge along the front
     M.rect(rear(9.15), a, b, 11.9, PARAPET, 0, C.shade);
@@ -552,24 +572,28 @@ function pavilions(M, C) {
     const [a, b] = s < 0 ? [uSW(7.7), -27.4] : [27.4, uNE(7.7)];
     stone(M, C, f, a, b, FOOT, SPRING);
     plinth(M, C, f, a, b);
-    stone(M, C, side(s * 27.4, -s), 7.7, 8.7, FOOT, SPRING);
-    stone(M, C, side(s * 27.4, -s), 8.7, 21, 11.5, SPRING, { big: true });
+    stone(M, C, side(s * 27.4, -s), 7.7, 8.7, FOOT, EAVE);
+    stone(M, C, side(s * 27.4, -s), 8.7, 21, 11.5, EAVE, { big: true });
     // the gable, its light coping and finial
     const mid = s * GABLE_AT, outer = s < 0 ? a : b, inner = s * 27.4;
-    M.on(f, [[inner, SPRING], [outer, SPRING], [mid, APEX]], 0, C.stone);
+    M.on(f, [[inner, SPRING], [outer, SPRING], [outer, SPRING + 0.32], [mid, APEX + 0.32], [inner, SPRING + 0.32]], 0, C.stone);
     for (const end of [inner, outer]) {
       M.on(f, [[end, SPRING - 0.1], [end, SPRING + 0.32], [mid, APEX + 0.32], [mid, APEX - 0.1]], 0.12, C.trim);
       M.poly([f.at(end, SPRING + 0.32, 0.12), f.at(mid, APEX + 0.32, 0.12), f.at(mid, APEX + 0.32, -0.3), f.at(end, SPRING + 0.32, -0.3)], [0, 1, 0], C.trim);
+      M.poly([f.at(end, SPRING - 0.1, 0.12), f.at(mid, APEX - 0.1, 0.12), f.at(mid, APEX - 0.1, 0), f.at(end, SPRING - 0.1, 0)], [0, -1, 0], C.trim);
+      M.poly([f.at(end, SPRING - 0.1, 0.12), f.at(end, SPRING + 0.32, 0.12), f.at(end, SPRING + 0.32, 0), f.at(end, SPRING - 0.1, 0)], [Math.sign(end - mid), 0, 0], C.trim);
     }
     // the back of the gable where it stands up past its roof, so the coping never hangs in the air
+    const edge = s < 0 ? uSW : uNE; // the end wall, which the outline draws at a slant
     M.on(rear(8), [[inner, EAVE], [outer, EAVE], [outer, SPRING + 0.32], [mid, APEX + 0.32], [inner, SPRING + 0.32]], 0, C.stone);
+    for (const [u, way] of [[inner, -s], [outer, s]]) M.poly([[u, EAVE, 7.7], [u, EAVE, 8], [u, SPRING + 0.32, 8], [u, SPRING + 0.32, 7.7]], [way, 0, 0], C.stone);
     M.block(f, mid - 0.14, mid + 0.14, APEX + 0.2, APEX + 0.9, -0.14, 0.14, C.trim);
-    // the roof behind it, ridge running back
-    for (const end of [inner, outer]) {
-      M.poly([[end, EAVE, 8], [end, EAVE, 21], [mid, APEX - 0.35, 21], [mid, APEX - 0.35, 8]], [Math.sign(end - mid) * 0.65, 0.76, 0], C.roof);
+    // the roof behind it, ridge running back; its outer eave follows the end wall
+    for (const [near, far] of [[inner, inner], [edge(8), edge(21)]]) {
+      M.poly([[near, EAVE, 8], [far, EAVE, 21], [mid, APEX - 0.35, 21], [mid, APEX - 0.35, 8]], [Math.sign(near - mid) * 0.65, 0.76, 0], C.roof);
     }
     // the back of the pavilion, all of it: the gable, and the wall from the flat roof up to it
-    const end = (s < 0 ? uSW : uNE)(21);
+    const end = edge(21);
     M.poly([[inner, EAVE, 21], [end, EAVE, 21], [mid, APEX - 0.35, 21]], [0, 0, 1], C.stone);
     stone(M, C, rear(21), Math.min(inner, end), Math.max(inner, end), 12.4, EAVE, { mix: BACK_MIX, big: true });
 
@@ -583,8 +607,9 @@ function pavilions(M, C) {
     M.block(f, mid - 1.52, mid + 1.52, 8.05, 8.3, 0, 0.72, C.shade);
     merlons(M, C.trim, front(6.98), mid - 1.5, mid + 1.5, 8.3, 8.6, 0.4, 0.2);
     M.poly([f.at(mid - 1.4, 4.45, 0.6), f.at(mid + 1.4, 4.45, 0.6), f.at(mid + 0.8, 3.8, 0), f.at(mid - 0.8, 3.8, 0)], [0, -0.7, -0.7], C.shade);
+    for (const k of [-1, 1]) M.poly([f.at(mid + k * 1.4, 4.45, 0), f.at(mid + k * 1.4, 4.45, 0.6), f.at(mid + k * 0.8, 3.8, 0)], [k * 0.7, -0.7, 0], C.shade);
     window_(M, C, front(7.1), mid, 2.3, 5.0, 7.45, { lights: 4, frame: C.shade });
-    for (const k of [-1, 1]) window_(M, C, side(mid + k * 1.4, k), 7.4, 0.3, 5.0, 7.45, { lights: 1, tiers: 2, frame: C.shade });
+    for (const k of [-1, 1]) window_(M, C, side(mid + k * 1.4, k), 7.4, 0.24, 5.0, 7.45, { lights: 1, tiers: 2, frame: C.shade });
   }
 }
 
@@ -608,13 +633,14 @@ function ends(M, C, line, ceil) {
     const at = d => (way < 0 ? d - 7.7 : far - d) * (f.length / (far - 7.7));
     const run = (d0, d1, h0, h1) => stone(M, C, f, Math.min(at(d0), at(d1)), Math.max(at(d0), at(d1)), h0, h1, opts);
     const lo = meets(line, end, -1)[1], hi = meets(line, end, 1)[1];
-    run(7.7, 21, FOOT, SPRING);
+    run(7.7, 21, FOOT, EAVE);
     run(21, lo, FOOT, 12.9);
     run(hi, far, FOOT, 12.9);
     run(lo, hi, ceil, 12.9);
-    for (const [d0, d1, top] of [[7.7, 21, SPRING], [21, far, 12.9]]) {
+    for (const [d0, d1, top] of [[7.7, 21, EAVE], [21, far, 12.9]]) {
       M.block(f, Math.min(at(d0), at(d1)), Math.max(at(d0), at(d1)), top - 0.2, top, -0.3, 0.1, C.trim);
     }
+    M.parapet(f, Math.min(at(21), at(far)), Math.max(at(21), at(far)), 12.4, 12.9, C.shade);
     grid(M, C, f, 0, f.length, { gap: at(TUNNEL.d), clear: 3.6 });
   }
 }
@@ -628,6 +654,7 @@ function back(M, C) {
     const top = centre ? 13.9 : pier ? 13.4 : 12.9;
     stone(M, C, f, 0, f.length, -0.6, top, opts);
     M.block(f, 0, f.length, top - 0.2, top, -0.3, 0.1, C.trim);
+    M.parapet(f, 0, f.length, 12.4, top, C.shade);
     if (!centre) {
       grid(M, C, f, 0, f.length, { rise: bd > 95 && ad > 95 ? 0.6 : 0 });
       continue;
@@ -724,6 +751,15 @@ function tunnel(M, C, line, ceil, heightAt) {
     }
   }
 
+  // the floor's edge at each mouth, so that nothing is seen in under it
+  for (const [i, way] of [[0, -1], [cuts.length - 1, 1]]) {
+    for (const [v0, v1] of [[-half, 0], [0, half]]) {
+      const top = v => [uAt(i, v), floor(uAt(i, v), line(uAt(i, v)) + v) + 0.04, line(uAt(i, v)) + v];
+      const under = v => [uAt(i, v), FOOT, line(uAt(i, v)) + v];
+      M.poly([under(v0), under(v1), top(v1), top(v0)], [way, 0, 0], C.paving);
+    }
+  }
+
   // the inner stone arches where lobby meets run: thin jambs, and a band hanging from the vault that dies into it
   const jamb = half - 0.04, under = v => vault(v) - 0.2 * (1 - (v / half) ** 2);
   for (const i of [1, cuts.length - 2]) {
@@ -752,17 +788,23 @@ function tunnel(M, C, line, ceil, heightAt) {
     for (let k = 0; k + 1 < VS.length; k++) {
       const [v0, v1] = [VS[k], VS[k + 1]];
       M.poly([p(v0, vault(v0), 0), p(v1, vault(v1), 0), p(v1, ceil, 0), p(v0, ceil, 0)], out, C.shade);
-      M.poly([p(v0, vault(v0), 0), p(v1, vault(v1), 0), p(v1, vault(v1), 0.1), p(v0, vault(v0), 0.1)], DOWN, C.shade);
     }
     // two mouldings, each a band [from, to] out from the opening, its outer edge lifted `lift` above the crown
     for (const [a, b, lift, proud, col] of [[half, half + 0.4, 0.35, 0.1, C.shade], [half + 0.4, half + 0.85, 0.8, 0.18, C.trim]]) {
       const inmost = a === half;
       const top = (x, w, up) => arch(x * w, w + 0.001, spring - 0.2 + up, ceil + up, 3);
       const under = x => (inmost ? vault(x * a) : top(x, a, 0.35));
-      for (const s of [-1, 1]) M.poly([p(s * a, FOOT, proud), p(s * b, FOOT, proud), p(s * b, spring - 0.2 + lift, proud), p(s * a, under(s), proud)], out, col);
+      for (const s of [-1, 1]) {
+        const head = top(s, b, lift); // exactly where the arch band starts, or a wedge stays open between them
+        M.poly([p(s * a, FOOT, proud), p(s * b, FOOT, proud), p(s * b, head, proud), p(s * a, under(s), proud)], out, col);
+        M.poly([p(s * a, FOOT, 0), p(s * a, FOOT, proud), p(s * a, under(s), proud), p(s * a, under(s), 0)], [0, 0, -s], col);
+        M.poly([p(s * b, FOOT, 0), p(s * b, FOOT, proud), p(s * b, head, proud), p(s * b, head, 0)], [0, 0, s], col);
+      }
       for (let k = 0; k < 12; k++) {
         const x0 = -1 + k / 6, x1 = -1 + (k + 1) / 6;
         M.poly([p(x0 * a, under(x0), proud), p(x1 * a, under(x1), proud), p(x1 * b, top(x1, b, lift), proud), p(x0 * b, top(x0, b, lift), proud)], out, col);
+        M.poly([p(x0 * a, under(x0), 0), p(x1 * a, under(x1), 0), p(x1 * a, under(x1), proud), p(x0 * a, under(x0), proud)], DOWN, col);
+        M.poly([p(x0 * b, top(x0, b, lift), 0), p(x1 * b, top(x1, b, lift), 0), p(x1 * b, top(x1, b, lift), proud), p(x0 * b, top(x0, b, lift), proud)], [0, 1, 0], col);
       }
     }
   }
