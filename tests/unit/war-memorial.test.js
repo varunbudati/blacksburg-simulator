@@ -138,7 +138,7 @@ test('the reliefs are on the road faces, wider on the pylon at the road end of e
 test('the court, the lower terrace and the forecourt are level and clear of the ground under them', () => {
   assert.ok(Math.abs(COURT - 9.4) < 1e-9 && Math.abs(COURT - TERRACE - 0.6) < 1e-9, `${COURT} ${TERRACE}`);
   assert.ok(FORECOURT >= 4 && FORECOURT < 4.2, `${FORECOURT}`);
-  const flat = [[6.2, 24, -6.8, 6.8, COURT], [21.2, 23, -13, 13, COURT], [0.8, 4.8, -5.8, 5.8, TERRACE], [-11, -7, -8.5, 8.5, FORECOURT], [-6.5, -0.3, -3, 3, FORECOURT], [-6.9, -5, -11.8, -9, FORECOURT], [-6.9, -5, 9, 11.8, FORECOURT], [-6.5, -5, -8.4, -3.3, FORECOURT]];
+  const flat = [[6.2, 24, -6.8, 6.8, COURT], [21.2, 23, -13, 13, COURT], [0.8, 4.8, -5.8, 5.8, TERRACE], [-11, -7, -8.1, 8.1, FORECOURT], [-6.5, -0.3, -3, 3, FORECOURT], [-6.9, -5, -11.8, -9, FORECOURT], [-6.9, -5, 9, 11.8, FORECOURT], [-6.5, -5, -8.4, -3.3, FORECOURT]];
   for (const [a0, a1, b0, b1, level] of flat) {
     for (let a = a0; a <= a1; a += 0.37) {
       for (let b = b0; b <= b1; b += 0.41) {
@@ -185,7 +185,7 @@ test('no lawn comes through any paving, step or apron', () => {
   const regions = [
     [b => Math.sqrt(35 ** 2 - b * b) - 9, () => 32.6, -15.5, 15.5],
     [() => 23.8, () => 32.6, -16.8, -15.5], [() => 23.8, () => 32.6, 15.5, 16.8],
-    [() => -10, () => -7.1, -11.7, -9.1], [() => -10, () => -7.1, 9.1, 11.7], [() => -11.8, () => -7.1, -8.4, 8.4],
+    [() => -10, () => -7.1, -11.7, -9.1], [() => -10, () => -7.1, 9.1, 11.7], [() => -11.8, () => -7.1, -8.1, 8.1],
     [() => -6.9, () => -5.1, -11.7, -9], [() => -6.9, () => -5.1, 9, 11.7], [() => -6.5, () => -0.3, -3, 3], [() => -6.5, () => -5, -8.4, -3.3],
     [() => 6.2, () => 20, -6.8, 6.8], [() => 0.5, () => 5, -5.8, 5.8],
   ];

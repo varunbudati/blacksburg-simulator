@@ -42,7 +42,8 @@ const FRONT_EDGE = 33;                       // the gravel apron runs out to her
 // The side stairs: the middle of each, as |b|, along a; their half width and the width of the kerb walls; their height.
 const STAIR_PATH = [[-5, 10.4], [15.3, 12.9], [20, 12.25], [21, 12.25]];
 const STAIR_HALF = 1.2, KERB = 0.25, KERB_HIGH = 0.14; // the kerb's face stands this far over the stair
-const STAIR_LEVELS = [[-5, FORECOURT], [-3.2, 4.75], [-1.4, 4.75], [0.4, 5.44], [2.6, 5.44], [6.2, 6.7], [8.4, 6.7], [11.9, 7.85], [15.3, 7.85], [20, COURT]];
+const STAIR_FOOT = -4; // the walk that crosses at their feet passes before them
+const STAIR_LEVELS = [[STAIR_FOOT, FORECOURT], [-2.3, 4.75], [-1.4, 4.75], [0.4, 5.44], [2.6, 5.44], [6.2, 6.7], [8.4, 6.7], [11.9, 7.85], [15.3, 7.85], [20, COURT]];
 const DOOR = { half: 1.1, high: 3, surround: 2.05, spring: 3.2, apex: 3.5, deep: 0.35 };
 
 const between = (table, a) => {
@@ -166,12 +167,15 @@ function layout(heightAt) {
   const ramps = [1, -1].map(s => {
     const [a0, a1] = [LANDING.ramp, LANDING.from];
     const g = b => Math.min(FORECOURT, G(a0, s * b) + 0.02);
-    return { s, pts: [[a1, s * LANDING.in], [a1, s * LANDING.out], [a0, s * LANDING.out], [a0, s * LANDING.in]], level: [FORECOURT, FORECOURT, g(LANDING.out), g(LANDING.in)] };
+    const out = landingOut(s);
+    return { s, out, pts: [[a1, s * LANDING.in], [a1, s * out], [a0, s * out], [a0, s * LANDING.in]], level: [FORECOURT, FORECOURT, g(out), g(LANDING.in)] };
   });
 
   // The low walls out toward the road corners, on the lawn, each a run of pieces with a top over its own ground.
   const corners = [1, -1].flatMap(s => {
-    const inner = [[26.5, 17.4], [29.2, 18], [31.4, 19.2]], outer = [[26.35, 17.85], [29, 18.45], [31.1, 19.6]];
+    // further out on the north-west, where the mapped walk from the road corner runs
+    const wide = s > 0 ? 0 : 1.75;
+    const inner = [[26.5, 17.4], [29.2, 18], [31.25, 19.15]].map(([a, b]) => [a, b + wide]), outer = [[26.35, 17.85], [29, 18.45], [31.1, 19.6]].map(([a, b]) => [a, b + wide]);
     return [0, 1].map(i => {
       const plan = [inner[i], inner[i + 1], outer[i + 1], outer[i]].map(([a, b]) => [a, s * b]);
       return { plan, top: sample(plan, Math.max) + 0.9 };
@@ -198,7 +202,7 @@ function kerbs({ stairs }) {
 
 // The beds against the chapel on both sides of the way to its door, out to the stair. The ground rises above the paving
 // toward the north-west corner, so the bed on that side comes further out than the other.
-const BED_FRONT = [-3.7, -4.8]; // south-east, north-west
+const BED_FRONT = [-3.7, -3.95]; // south-east, north-west
 const bed = s => {
   const front = BED_FRONT[s > 0 ? 0 : 1], out = a => stairB(a) - STAIR_HALF - KERB - 0.02;
   return [[front, s * 3.2], [front, s * out(front)], [0, s * out(0)], [0, s * 3.2]];
@@ -206,12 +210,18 @@ const bed = s => {
 const rect = (a0, a1, b0, b1) => [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
 const PLATFORM = rect(5.6, 9, -1.7, 1.7);
 // The landings at the feet of the stairs: from and to along a, where their ramps reach the walk, and across |b|.
-const LANDING = { ramp: -10.2, from: -7, to: -5, in: 9, out: 11.85 };
-const LANDING_KERB = s => rect(-9.4, -5, s * LANDING.out, s * (LANDING.out + 0.2));
-const BENCHES = [1, -1].map(s => rect(-5.2, -3.5, s * 2.55, s * 3.05));
+// The south-east one is wider: the mapped walk comes in along its outer side.
+const LANDING = { ramp: -10.2, from: -7, to: STAIR_FOOT, in: 9 };
+const landingOut = s => (s > 0 ? 12.85 : 11.85);
+const LANDING_KERB = s => rect(-9.4, STAIR_FOOT, s * landingOut(s), s * (landingOut(s) + 0.2));
+const BENCHES = [1, -1].map(s => rect(-3.95, -2.25, s * 2.55, s * 3.05));
 // The returns of the front wall run back as far as the landings, between the paving and the ramps.
-const WALL_HIGH = 0.45;
-const FRONT_WALL = [rect(-12.4, -11.95, -9, 9), rect(-11.95, LANDING.from, 8.6, 9), rect(-11.95, LANDING.from, -9, -8.6)];
+// The paving before the door narrows toward the front, so that the walks come in past its corners.
+const WALL_HIGH = 0.45, COURTYARD = { front: -11.95, narrow: 8.15, half: 9 };
+const FRONT_WALL = [rect(-12.4, COURTYARD.front, -COURTYARD.narrow, COURTYARD.narrow),
+  ...[1, -1].map(s => [[COURTYARD.front, s * (COURTYARD.narrow - 0.4)], [LANDING.from, s * (COURTYARD.half - 0.4)], [LANDING.from, s * COURTYARD.half], [COURTYARD.front, s * COURTYARD.narrow]])];
+const courtyardHalf = a => between([[COURTYARD.front, COURTYARD.narrow], [LANDING.from, COURTYARD.half]], a);
+const courtyard = [[COURTYARD.front, -COURTYARD.narrow], [LANDING.from, -COURTYARD.half], [0, -COURTYARD.half], [0, COURTYARD.half], [LANDING.from, COURTYARD.half], [COURTYARD.front, COURTYARD.narrow]];
 // The wall that closes the back of the steps at the end of the terrace, in three pieces that step down with them.
 const END_BACK = s => {
   const from = stairB(END_FROM - 0.35) + STAIR_HALF + KERB, to = FRONT.half + FRONT.end * END_STEPS;
@@ -297,8 +307,8 @@ function surfaces({ heightAt }) {
       out.push(...sheet([edge(p, -1), edge(q, -1), edge(q, 1), edge(p, 1)]));
     }
   }
-  out.push(flat(rect(-11.95, 0, -9, 9), FORECOURT));
-  for (const s of [1, -1]) out.push(flat(rect(LANDING.from, LANDING.to, s * LANDING.in, s * LANDING.out), FORECOURT));
+  out.push(flat(courtyard, FORECOURT));
+  for (const s of [1, -1]) out.push(flat(rect(LANDING.from, LANDING.to, s * LANDING.in, s * landingOut(s)), FORECOURT));
   for (const { pts, level } of L.ramps) out.push(...sheet(pts.map((p, i) => [...p, level[i]])));
   return out;
 }
@@ -369,10 +379,20 @@ function solid(M, plan, h0, h1, { tones, course = 0.5, length = 1, spread, cap, 
   if (cap) M.poly(plan.map(p => at(p, h1)), UP, cap);
 }
 const block = (M, plan, h0, h1, colour) => solid(M, plan, h0, h1, { tones: [colour], course: h1 - h0, length: 99, spread: 0, cap: colour });
-// A plan pushed out by `by` all round, for a coping that overhangs.
+// A convex plan pushed out by `by` all round, for a coping that overhangs: each corner moves to where its two edges,
+// each moved out, meet.
 const grown = (plan, by) => {
-  const [ca, cb] = middle(plan);
-  return plan.map(([a, b]) => [a + Math.sign(a - ca) * by, b + Math.sign(b - cb) * by]);
+  const [ca, cb] = middle(plan), n = plan.length;
+  const outward = plan.map((p, i) => {
+    const q = plan[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const na = (q[1] - p[1]) / l, nb = (p[0] - q[0]) / l;
+    return na * (p[0] - ca) + nb * (p[1] - cb) < 0 ? [-na, -nb] : [na, nb];
+  });
+  return plan.map(([a, b], i) => {
+    const [ua, ub] = outward[(i + n - 1) % n], [va, vb] = outward[i];
+    const k = by / Math.max(0.2, 1 + ua * va + ub * vb);
+    return [a + (ua + va) * k, b + (ub + vb) * k];
+  });
 };
 // A low wall from under the ground up to `top`, the coping included.
 function wall(M, C, plan, h0, top, tones, over = 0.06) {
@@ -596,20 +616,27 @@ function chapel(M, C, L) {
 // The paving before the door, the beds beside it, the two benches and the low wall toward the Drillfield.
 function forecourt(M, C, L) {
   const F = FORECOURT, SIZE = 1.5;
-  for (let a = -11.95, row = 0; a < -0.01; a += SIZE, row++) {
-    for (let b = -9, k = 0; b < 8.99; b += SIZE, k++) {
-      const plan = rect(a, Math.min(0, a + SIZE), b, Math.min(9, b + SIZE));
-      M.poly(plan.map(p => at(p, F)), UP, shaded(C.concrete, 0.08, hash(row, k, 21)));
+  for (let a = COURTYARD.front, row = 0; a < -0.01; a += SIZE, row++) {
+    // cut where the sides turn
+    const ends = [a, ...(a < LANDING.from && LANDING.from < a + SIZE ? [LANDING.from] : []), Math.min(0, a + SIZE)];
+    for (let i = 1; i < ends.length; i++) {
+      const [a0, a1] = [ends[i - 1], ends[i]], h0 = courtyardHalf(a0), h1 = courtyardHalf(a1), widest = Math.max(h0, h1);
+      for (let b = -COURTYARD.half, k = 0; b < COURTYARD.half - 0.01; b += SIZE, k++) {
+        const b0 = b, b1 = Math.min(COURTYARD.half, b + SIZE);
+        if (b0 >= widest || b1 <= -widest) continue;
+        const clip = (v, half) => Math.max(-half, Math.min(half, v));
+        M.poly([[a0, clip(b0, h0)], [a0, clip(b1, h0)], [a1, clip(b1, h1)], [a1, clip(b0, h1)]].map(p => at(p, F)), UP, shaded(C.concrete, 0.08, hash(row, k, 21)));
+      }
     }
   }
   // the landings at the feet of the stairs, their ramps down to the walk, the sides of both, and a low kerb outside
-  for (const { s, pts, level } of L.ramps) {
-    M.poly(rect(LANDING.from, LANDING.to, s * LANDING.in, s * LANDING.out).map(p => at(p, F)), UP, C.concrete);
+  for (const { s, out, pts, level } of L.ramps) {
+    M.poly(rect(LANDING.from, LANDING.to, s * LANDING.in, s * out).map(p => at(p, F)), UP, C.concrete);
     M.poly(pts.map((p, i) => at(p, level[i])), UP, shaded(C.concrete, 0.06, 0.8));
-    for (const b of [LANDING.in, LANDING.out]) {
+    for (const b of [LANDING.in, out]) {
       const low_ = Math.min(L.G(LANDING.ramp, s * b), L.G(LANDING.from, s * b), L.G(LANDING.to, s * b)) - 0.3;
       const top = b === LANDING.in ? level[3] : level[2];
-      M.poly([at([LANDING.ramp, s * b], low_), at([LANDING.to, s * b], low_), at([LANDING.to, s * b], F), at([LANDING.from, s * b], F), at([LANDING.ramp, s * b], top)], way(0, s * (b === LANDING.out ? 1 : -1)), C.concreteDim);
+      M.poly([at([LANDING.ramp, s * b], low_), at([LANDING.to, s * b], low_), at([LANDING.to, s * b], F), at([LANDING.from, s * b], F), at([LANDING.ramp, s * b], top)], way(0, s * (b === out ? 1 : -1)), C.concreteDim);
     }
     M.poly([at(pts[2], level[2] - 0.3), at(pts[3], level[3] - 0.3), at(pts[3], level[3]), at(pts[2], level[2])], way(-1, 0), C.concreteDim);
     const kerb = LANDING_KERB(s);

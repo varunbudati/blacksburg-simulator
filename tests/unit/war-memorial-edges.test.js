@@ -51,7 +51,7 @@ test('from anywhere on the decks, walking any way, the player never drops over a
   for (const a of [7, 10, 13, 18, 21.5, 24.5]) for (const b of [-5, -2.5, 0, 2.5, 5]) if (!(a < 9.5 && Math.abs(b) < 2.6)) starts.push([a, b]);
   for (const s of [1, -1]) {
     starts.push([21.8, s * 12.5], [20.4, s * 12.2], [15.3, s * 12.9], [5, s * 11.7], [-1, s * 11], [8, s * 6.4], [13.4, s * 7.5]);
-    starts.push([1.5, s * 5.2], [4.5, s * 3], [-10.8, s * 8.3], [-8, s * 7], [-8, s * 2], [-6, s * 10.5], [-8.5, s * 10.5], [27, s * 3], [22, s * 15]);
+    starts.push([1.5, s * 5.2], [4.5, s * 3], [-10.8, s * 7.5], [-8, s * 7], [-8, s * 2], [-6, s * 10.5], [-8.5, s * 10.5], [27, s * 3], [22, s * 15]);
   }
   const bad = [];
   let walks = 0;
