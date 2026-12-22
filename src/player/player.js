@@ -1,5 +1,5 @@
 // player.js: the player's state and the view direction. Movement itself is the pure stepPlayer() in shared/move.js.
-import { stepPlayer, MOVE } from '../shared/move.js';
+import { stepPlayer, MOVE, REST_PHASE } from '../shared/move.js';
 import { recoverPoint } from '../shared/collide.js';
 
 const PITCH_MIN = -1.2, PITCH_MAX = 0.9;
@@ -7,7 +7,7 @@ const TAU = 2 * Math.PI;
 
 // env is { heightAt, resolve, inside, wallsNear, footprintAt, worldBounds }; `inside(x, z)` is true where the player may not stand. `faceYaw` is the first view direction.
 export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
-  let state = { x, y: env.heightAt(x, z), z, yaw: faceYaw, vx: 0, vz: 0, phase: 0 };
+  let state = { x, y: env.heightAt(x, z), z, yaw: faceYaw, vx: 0, vz: 0, phase: REST_PHASE, step: 0, settle: null, settleT: 0, from: null, held: 0 };
   const view = { yaw: faceYaw, pitch: 0 };
 
   const wrap = a => { a %= TAU; return a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a; };

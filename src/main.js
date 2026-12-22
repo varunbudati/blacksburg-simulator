@@ -2,12 +2,12 @@
 import * as THREE from 'three';
 import { STYLES, getStyle } from './styles/index.js';
 import { readChoice } from './settings.js';
-import { applyStyle } from './world/look.js';
+import { applyStyle, palette } from './world/look.js';
 import { buildSky } from './world/sky.js';
 import { createPlayer, mergeIntent } from './player/player.js';
-import { createCamera, resizeCamera, updateCamera } from './player/camera.js';
+import { createCamera, createRig, resizeCamera, updateCamera } from './player/camera.js';
 import { createInput } from './player/input.js';
-import { createAvatar } from './player/avatar.js';
+import { buildAvatar } from './player/avatar.js';
 import { pixelRatio, profileFor, quality } from './quality.js';
 import { loadWorld } from './world/store.js';
 import { resolveCircle, segmentHit } from './shared/collide.js';
@@ -16,7 +16,7 @@ import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.
 import { buildingsLayer } from './world/buildings.js';
 import { treesLayer } from './world/trees.js';
 import { installDebug } from './debug.js';
-import { setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, setAreaLoading } from './ui/hud.js';
+import { setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
 
 const BURRUSS = { x: -138.9, z: -157.3 };   // the player starts at the origin facing this
 const FIXED_DT = 1 / 60;
@@ -50,10 +50,11 @@ async function main() {
   const scene = new THREE.Scene();
   const camera = createCamera();
   const sky = buildSky();
-  const avatar = createAvatar();
+  const avatar = buildAvatar(palette);
+  const rig = createRig();
   setProgress(0.3, 'Loading the map');
   const store = await loadWorld(import.meta.env.BASE_URL);
-  scene.add(sky.mesh, buildFloorDisc(store), avatar.group);
+  scene.add(sky.mesh, buildFloorDisc(store), avatar.object);
 
   const wb = store.worldBounds;
   const env = {
@@ -78,6 +79,8 @@ async function main() {
     },
   });
   const input = createInput(canvas, { onNotice: toast });
+  wireCameraButton(() => input.requestToggleCamera());
+  setCameraButton(rig.mode);
   let override = null; // held by __sim.setIntent
   let started = false;
 
@@ -95,17 +98,29 @@ async function main() {
     heightAt: store.heightAt,
     hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.wallsNear(ax, az)),
     ceilingAt: store.ceilingAt,
+    clear: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
+  };
+  const switchView = () => { setCameraButton(rig.mode); avatar.object.visible = rig.mode === 'third'; };
+  // Every press of V or the button flips the view (even two on consecutive frames); a held debug flag flips it once.
+  const switchViews = (presses, held) => {
+    let flipped = false;
+    for (let i = 0; i < presses; i++) { rig.press(); flipped = true; }
+    if (rig.step(held)) flipped = true;
+    if (flipped) switchView();
   };
   const render = () => {
+    avatar.object.visible = rig.mode === 'third'; // in first person the camera is inside the head
     avatar.update(player.state);
-    updateCamera(camera, player.state, player.view, camDeps);
+    updateCamera(camera, player.state, player.view, camDeps, rig.mode);
     sky.update(camera.position);
     renderer.render(scene, camera);
   };
   const update = dt => {
     const s = player.state;
     streamer.update(s.x, s.z);
-    const intent = mergeIntent(input.read(), override);
+    const base = input.read();
+    const intent = mergeIntent(base, override);
+    switchViews(base.toggleCount, override && override.toggleCamera);
     const wants = intent.moveX !== 0 || intent.moveZ !== 0;
     // The ground under the player is still arriving: say so, and hold movement.
     const loading = streamer.tileState(s.x, s.z) === 'loading';
@@ -124,7 +139,10 @@ async function main() {
     last = t;
     if (paused) return;
     if (started) update(dt);
-    else streamer.update(player.state.x, player.state.z);
+    else {
+      streamer.update(player.state.x, player.state.z);
+      switchViews(input.read().toggleCount); // V and the button work behind the start panel too
+    }
     render();
   });
 
@@ -150,7 +168,7 @@ async function main() {
       player.place(x, z);
       player.recover();
     },
-    state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov }),
+    state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible }),
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },
     look: (yaw, pitch) => player.setView(yaw, pitch),
     choice: () => ({ style: choice.style, quality: choice.quality, profile: profileFor(choice.quality) }),

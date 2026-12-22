@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stepPlayer, MOVE } from '../../src/shared/move.js';
+import { stepPlayer, MOVE, REST_PHASE, strideAt } from '../../src/shared/move.js';
 
 const WIDE = { minX: -1e6, maxX: 1e6, minZ: -1e6, maxZ: 1e6 };
 const flat = (worldBounds = WIDE) => ({ heightAt: () => 0, resolve: (x, z) => [x, z], worldBounds });
@@ -61,13 +61,35 @@ test('forward follows the view', () => {
   assert.ok(east.x > 1 && Math.abs(east.z) < 1e-9, `east ${east.x}, ${east.z}`);
 });
 
-test('phase counts strides', () => {
-  let s = rest();
-  const it = intent({ moveZ: 1 });
-  while (-s.z < 6) s = stepPlayer(s, it, 0, 1 / 60, flat());
-  const walked = -s.z;
-  assert.ok(Math.abs(s.phase - walked / (2 * MOVE.STRIDE)) < 1e-9);
-  assert.ok(Math.abs(s.phase - 2) < 0.05, `phase ${s.phase}`);
+test('phase counts strides: one cycle is two steps of the length for the speed', () => {
+  for (const [run, step] of [[false, MOVE.STRIDE_WALK], [true, MOVE.STRIDE_RUN]]) {
+    let s = rest();
+    const it = intent({ moveZ: 1, run });
+    for (let i = 0; i < 240; i++) s = stepPlayer(s, it, 0, 1 / 60, flat()); // up to speed
+    const p0 = s.phase, z0 = s.z;
+    for (let i = 0; i < 60; i++) s = stepPlayer(s, it, 0, 1 / 60, flat());
+    const walked = z0 - s.z;
+    assert.ok(Math.abs(walked - (run ? MOVE.RUN : MOVE.WALK)) < 0.05, `walked ${walked}`);
+    assert.ok(Math.abs(s.step - step) < 1e-3, `step ${s.step}`);
+    assert.ok(Math.abs((s.phase - p0) - walked / (2 * s.step)) < 1e-6, `phase ${s.phase - p0}`);
+  }
+});
+
+test('standing still, the phase rests at mid-stance and does not move', () => {
+  let s = { ...rest(), phase: 3.1, step: 0.8 };
+  for (let i = 0; i < 40; i++) s = stepPlayer(s, intent({}), 0, 1 / 60, flat()); // the step closes up, then rests
+  assert.ok(Math.abs((s.phase - REST_PHASE) * 2 - Math.round((s.phase - REST_PHASE) * 2)) < 1e-9, `phase ${s.phase}`);
+  assert.equal(s.step, 0);
+  const p = s.phase;
+  s = stepPlayer(s, intent({}), 0, 1 / 60, flat());
+  assert.equal(s.phase, p);
+});
+
+test('strideAt is zero at rest and grows with speed', () => {
+  assert.equal(strideAt(0), 0);
+  assert.ok(strideAt(1) < strideAt(2) && strideAt(2) < strideAt(MOVE.WALK) && strideAt(MOVE.WALK) < strideAt(MOVE.RUN));
+  assert.equal(strideAt(MOVE.WALK), MOVE.STRIDE_WALK);
+  assert.equal(strideAt(MOVE.RUN), MOVE.STRIDE_RUN);
 });
 
 test('resolve is asked for the player radius, once per piece', () => {
@@ -90,4 +112,55 @@ test('never steps inside', () => {
   // A player already inside can still move.
   s = stepPlayer({ ...rest(), x: 5 }, intent({ moveZ: 1 }), Math.PI / 2, 1 / 60, env);
   assert.ok(s.x > 5);
+});
+
+test('movement ignores the animation: a stop ends at the same point at any frame rate, and nothing brakes harder than the natural decay', () => {
+  const E = Math.PI / 2;
+  const env = flat();
+  const from = run => ({ x: 0, y: 0, z: 0, yaw: E, vx: 0, vz: 0, phase: 0.25, step: 0 });
+  const drive = (run, frames, extra = {}) => {
+    let s = { ...from(run), ...extra }, worstBrake = 1;
+    const go = intent({ moveZ: 1, run }), stop = intent({});
+    const sched = frames; // [[dt, intent], ...]
+    for (const [dt, it] of sched) {
+      const before = Math.hypot(s.vx, s.vz);
+      s = stepPlayer(s, it === 'go' ? go : stop, E, dt, env);
+      const after = Math.hypot(s.vx, s.vz);
+      if (it === 'stop' && before > 1e-6) worstBrake = Math.min(worstBrake, after / (before * Math.exp(-MOVE.ACCEL * Math.min(dt, MOVE.DT_MAX))));
+    }
+    return { x: s.x, worstBrake };
+  };
+  const plan = (dt, hitch) => {
+    const out = [];
+    for (let i = 0; i < Math.round(3 / dt); i++) out.push([dt, 'go']);
+    if (hitch) out.push([0.05, 'go']);
+    for (let i = 0; i < Math.round(2 / dt); i++) out.push([dt, 'stop']);
+    if (hitch) out.push([0.05, 'stop']);
+    return out;
+  };
+  for (const run of [false, true]) {
+    const ref = drive(run, plan(1 / 60, false));
+    for (const dt of [1 / 30, 1 / 144]) {
+      const r = drive(run, plan(dt, false));
+      assert.ok(Math.abs(r.x - ref.x) < 1e-3, `dt ${dt}: ${r.x} against ${ref.x}`);
+      assert.ok(r.worstBrake > 1 - 1e-9, `braked ${r.worstBrake} times the natural decay`);
+    }
+    const hitch = drive(run, plan(1 / 60, true)), hitchRef = drive(run, [...plan(1 / 60, false).slice(0, 180), [0.05, 'go'], ...plan(1 / 60, false).slice(180), [0.05, 'stop']]);
+    assert.ok(Math.abs(hitch.x - hitchRef.x) < 1e-3);
+    // the animation state does not change where the body goes
+    const odd = drive(run, plan(1 / 60, false), { phase: 3.7, step: 1.2, settle: null });
+    assert.ok(Math.abs(odd.x - ref.x) < 1e-9, 'phase and step do not matter');
+    // the stop is the plain exponential: the distance after release is v / ACCEL
+    const v = run ? MOVE.RUN : MOVE.WALK;
+    assert.ok(Math.abs((ref.x - drive(run, plan(1 / 60, false).slice(0, 180)).x) - v / MOVE.ACCEL) < 1e-3, 'stops in v / ACCEL');
+  }
+});
+
+test('a zero-length frame leaves the walk alone (the browser can repeat a frame)', () => {
+  let s = { ...rest(), yaw: 0, step: 0 };
+  for (let i = 0; i < 60; i++) s = stepPlayer(s, intent({ moveZ: 1 }), 0, 1 / 60, flat());
+  const after = stepPlayer(s, intent({ moveZ: 1 }), 0, 0, flat());
+  assert.equal(after.settle, null);
+  assert.equal(after.step, s.step);
+  assert.equal(after.phase, s.phase);
 });

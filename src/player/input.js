@@ -1,5 +1,5 @@
 // input.js: keyboard and mouse to an Intent { moveX, moveZ, run, lookYaw, lookPitch, toggleCamera, openMap }.
-// WASD and the arrow keys walk, Shift runs. Mouse movement looks around at 0.0025 radians per pixel while the pointer
+// WASD and the arrow keys walk, Shift runs, V switches between first and third person. Mouse movement looks around at 0.0025 radians per pixel while the pointer
 // is captured. While the pointer is not captured, dragging looks instead, and each click tries to capture it again.
 
 const LOOK_SPEED = 0.0025;
@@ -9,11 +9,12 @@ const MOVEMENT_KEYS = new Set([...FORWARD, ...BACK, ...LEFT, ...RIGHT]);
 export function createInput(canvas, { onNotice = () => {} } = {}) {
   const down = new Set();
   let lookYaw = 0, lookPitch = 0;
-  let enabled = false, dragging = false, noticed = false;
+  let enabled = false, dragging = false, noticed = false, toggles = 0;
   const locked = () => document.pointerLockElement === canvas;
 
   addEventListener('keydown', e => {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') down.add('Shift');
+    if (e.code === 'KeyV' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggles++; // V: switch view
     if (!MOVEMENT_KEYS.has(e.code)) return;
     down.add(e.code);
     if (enabled) e.preventDefault();
@@ -63,15 +64,17 @@ export function createInput(canvas, { onNotice = () => {} } = {}) {
   const axis = (plus, minus) => (plus.some(k => down.has(k)) ? 1 : 0) - (minus.some(k => down.has(k)) ? 1 : 0);
 
   return {
+    // Ask for the view to switch on the next frame, as the V key does (the on-screen button calls this).
+    requestToggleCamera() { toggles++; },
     // Turn input on (after the start overlay) and try to capture the pointer.
     enable() { enabled = true; requestLock(); },
     // The intent for this frame. The look amounts are consumed.
     read() {
       const intent = {
         moveX: axis(RIGHT, LEFT), moveZ: axis(FORWARD, BACK), run: down.has('Shift'),
-        lookYaw, lookPitch, toggleCamera: false, openMap: false,
+        lookYaw, lookPitch, toggleCamera: toggles > 0, toggleCount: toggles, openMap: false,
       };
-      lookYaw = 0; lookPitch = 0;
+      lookYaw = 0; lookPitch = 0; toggles = 0;
       return intent;
     },
   };

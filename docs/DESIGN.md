@@ -58,6 +58,9 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `sun` | `#fff1cf` | Sun disc and halo |
 | `accent` | `#861F41` | Maroon: character and interface |
 | `accent2` | `#E5751F` | Orange: character and interface |
+| `skin` | `#b39791` | The figure's skin |
+| `cloth` | `#5f666e` | The figure's trousers |
+| `shoe` | `#6e5a46` | The figure's shoes |
 
 ### Light and fog
 
