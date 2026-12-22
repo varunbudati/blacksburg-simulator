@@ -19,8 +19,8 @@ const FOOT = -1.4;                                // walls start here, under the
 // The tunnel: where it runs, half its width, and how its arches are shaped. Their crown is at `clear` above the ground.
 const TUNNEL = { d: 24.4, half: 1.9, clear: 4.5, rise: 0.6 };
 // The front steps: half their width, the thickness of the walls beside them, and where along d the level landing ends,
-// the lower flight begins and ends, and the last step reaches the ground.
-const STEPS = { half: 4.5, cheek: 0.6, landing: -2, head: -9, foot: -21, toe: -22 };
+// the lower flight begins and ends, and the last steps reach the ground.
+const STEPS = { half: 4.5, cheek: 0.6, landing: -2, head: -9, foot: -21, toe: -23 };
 const TERRACE = { from: 5.1, to: 13, d0: -2.7, d1: -2.2, high: 0.95 };    // the low walls out from the head of the steps
 const BASTION = { half: 4.4, d0: -31.6, d1: -30.8, high: 1.2 };
 // What stands out from the walls at the height of the figure: drawn and solid from the same numbers.
@@ -53,18 +53,14 @@ function meets(line, end, side) {
 
 // ---- The steps, terrace walls and bastion in front. Heights come from the ground, so they meet it. ------------------
 
-// The walkable profile of the front steps as [d, h] points: level at the door, then down a metre at a time, never under
-// the ground anywhere across the width, so the steps need only be level from side to side. The last metre comes down to
-// the lowest ground there, which leaves one step's height at most at the foot.
+// The walkable profile of the front steps as [d, h] points: level at the door, then down a metre at a time, just clear
+// of the highest ground across the width, so the steps can be level from side to side. Past the foot it comes down to
+// the lowest ground there, so no ledge is left.
 function stepProfile(heightAt) {
   const { half, landing, foot, toe } = STEPS;
   const across = d => [...Array(37)].map((_, i) => heightAt(...toWorld(lerp(-half, half, i / 36), d)) - SILL);
   const points = [[0, 0], [landing, 0]];
-  for (let d = landing - 1; d >= foot; d--) {
-    let top = -Infinity;
-    for (let e = d - 1; e <= d + 1; e += 0.25) if (e >= foot) top = Math.max(top, ...across(e));
-    points.push([d, Math.min(0, top + 0.02)]);
-  }
+  for (let d = landing - 1; d >= foot; d--) points.push([d, Math.min(0, Math.max(...across(d)) + 0.02)]);
   // no point lower than one further out
   for (let i = points.length - 2; i > 1; i--) points[i][1] = Math.min(0, Math.max(points[i][1], points[i + 1][1]));
   points.push([toe, Math.min(...across(toe))]);
@@ -793,7 +789,7 @@ function grounds(M, C, heightAt) {
   flight(0, landing, 1);
   flight(landing, head, 7);
   flight(head, foot, 20);
-  flight(foot, toe, 1);
+  flight(foot, toe, 3);
 
   // the sloping stone walls beside the lower flight, in two courses, with caps
   const length = 2; // of one piece along d

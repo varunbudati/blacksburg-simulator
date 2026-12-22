@@ -134,7 +134,7 @@ test('on the steps the feet are close to the tread drawn under them, and no lawn
   mesh.material.side = THREE.DoubleSide;
   const down = new THREE.Vector3(0, -1, 0);
   for (let u = -4.4; u <= 4.4; u += 0.4) {
-    for (let d = -20.7; d < -0.8; d += 0.21) {
+    for (let d = -22.9; d < -0.8; d += 0.21) {
       const [x, z] = toWorld(u, d);
       const hit = new THREE.Raycaster(new THREE.Vector3(x, SILL + 1.5, z), down, 0, 8).intersectObject(mesh)[0];
       assert.ok(hit, `no tread at ${u}, ${d}`);
@@ -145,6 +145,10 @@ test('on the steps the feet are close to the tread drawn under them, and no lawn
       assert.ok(Math.abs(hit.point.y - feet) < 0.25, `feet ${feet - hit.point.y} m off the tread at ${u}, ${d}`);
     }
   }
+});
+
+test('no part of the steps is steep: every ramp falls at most 0.3 m in a metre', () => {
+  for (const deck of store.surfacesNear(...toWorld(0, -10))) assert.ok(Math.hypot(deck.plane[0], deck.plane[1]) <= 0.3, `slope ${Math.hypot(deck.plane[0], deck.plane[1])}`);
 });
 
 test('the walls hold: the wings, the tower, the low walls in front and the bastion', () => {
@@ -262,7 +266,7 @@ test('out on the lawn in front nothing is drawn but the one bastion', () => {
 test('each tread of the front steps is one height from side to side', () => {
   mesh.material.side = THREE.DoubleSide;
   const down = new THREE.Vector3(0, -1, 0);
-  for (let d = -20.9; d < -0.8; d += 0.33) {
+  for (let d = -22.9; d < -0.8; d += 0.33) {
     const heights = [];
     for (let u = -4.4; u <= 4.4; u += 0.55) heights.push(caster(point(u, d, 1.5), down, 8).intersectObject(mesh)[0].point.y);
     assert.ok(Math.max(...heights) - Math.min(...heights) < 0.002, `at d ${d.toFixed(2)}: ${Math.min(...heights)} to ${Math.max(...heights)}`);
