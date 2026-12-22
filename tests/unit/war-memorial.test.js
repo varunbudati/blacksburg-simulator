@@ -135,7 +135,7 @@ test('the reliefs are on the road faces, wider on the pylon at the road end of e
 test('the court, the lower terrace and the forecourt are level and clear of the ground under them', () => {
   assert.ok(COURT >= 9.1 && COURT < 9.2 && Math.abs(COURT - TERRACE - 0.6) < 1e-9, `${COURT} ${TERRACE}`);
   assert.ok(FORECOURT >= 4 && FORECOURT < 4.2, `${FORECOURT}`);
-  const flat = [[6.2, 24, -6.8, 6.8, COURT], [21.2, 23, -13, 13, COURT], [0.8, 4.8, -5.8, 5.8, TERRACE], [-11, -5.5, -8.5, 8.5, FORECOURT]];
+  const flat = [[6.2, 24, -6.8, 6.8, COURT], [21.2, 23, -13, 13, COURT], [0.8, 4.8, -5.8, 5.8, TERRACE], [-11, -7, -8.5, 8.5, FORECOURT], [-6.5, -0.3, -3, 3, FORECOURT], [-6.4, -3.9, 3.3, 8.4, FORECOURT]];
   for (const [a0, a1, b0, b1, level] of flat) {
     for (let a = a0; a <= a1; a += 0.37) {
       for (let b = b0; b <= b1; b += 0.41) {
@@ -166,6 +166,32 @@ test('on every deck and stair the feet are close to what is drawn under them, an
   // the side stairs, along their middles
   for (const s of [1, -1]) for (let a = -4.9; a < 20.9; a += 0.19) for (const off of [-0.8, 0, 0.8]) check(a, s * (stairB(a) + off));
   assert.deepEqual(bad.slice(0, 6), [], `${bad.length} places`);
+});
+
+test('no lawn comes through any paving, step or apron', () => {
+  mesh.material.side = THREE.DoubleSide;
+  const down = new THREE.Vector3(0, -1, 0), bad = [];
+  let looked = 0;
+  // the apron and steps at the front, the paving before the door, and the open decks
+  const regions = [
+    [b => Math.sqrt(35 ** 2 - b * b) - 9, () => 32.6, -15.5, 15.5],
+    [() => -11.8, () => -6.8, -8.4, 8.4], [() => -6.5, () => -0.3, -3, 3], [() => -6.4, () => -3.9, 3.3, 8.4],
+    [() => 6.2, () => 20, -6.8, 6.8], [() => 0.5, () => 5, -5.8, 5.8],
+  ];
+  for (const [from, to, b0, b1] of regions) {
+    for (let b = b0; b <= b1; b += 0.23) {
+      for (let a = from(b) + 0.05; a < to(b); a += 0.17) {
+        if (a > 5.5 && a < 9.2 && Math.abs(b) < 1.8) continue; // the cenotaph's platform
+        const [x, z] = toWorld(a, b);
+        const h = new THREE.Raycaster(new THREE.Vector3(x, 20, z), down, 0, 20).intersectObject(mesh)[0];
+        looked++;
+        const ground = store.heightAt(x, z);
+        if (!h || h.point.y < ground) bad.push(`${a.toFixed(2)}, ${b.toFixed(2)}: ground ${ground.toFixed(3)}, drawn ${h?.point.y.toFixed(3)}`);
+      }
+    }
+  }
+  assert.ok(looked > 5000, `${looked}`);
+  assert.deepEqual(bad.slice(0, 8), [], `${bad.length} of ${looked} places`);
 });
 
 // The middle of a side stair, as |b| at a.
@@ -228,7 +254,7 @@ test('from anywhere on the decks, walking any way, the player never drops over a
   for (const a of [7, 10, 13, 18, 21.5, 24.5]) for (const b of [-5, -2.5, 0, 2.5, 5]) if (!(a < 9.5 && Math.abs(b) < 2.6)) starts.push([a, b]);
   for (const s of [1, -1]) {
     starts.push([21.8, s * 12.5], [20.4, s * 12.2], [15.3, s * 12.9], [5, s * 11.7], [-1, s * 11], [8, s * 6.4], [13.4, s * 7.5]);
-    starts.push([1.5, s * 5.2], [4.5, s * 3], [-10.8, s * 8.3], [-6, s * 8.5], [-8, s * 2]);
+    starts.push([1.5, s * 5.2], [4.5, s * 3], [-10.8, s * 8.3], [-8, s * 8.5], [-8, s * 2]);
   }
   const bad = [];
   let walks = 0;

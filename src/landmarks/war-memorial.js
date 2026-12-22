@@ -96,7 +96,7 @@ function layout(heightAt) {
         // the inner edge is the outer edge of the step before
         const from = k > 1 ? [before[1], before[0]] : before;
         // the last step comes down to the ground itself
-        const h = [pts[2], pts[3]].map((p, i) => Math.min(from[1 - i], Math.max(k === FRONT.steps ? -Infinity : level, G(...p) + 0.02)));
+        const h = [pts[2], pts[3]].map(p => Math.min(COURT, Math.max(k === FRONT.steps ? -Infinity : level, G(...p) + 0.06)));
         const ground = sample(pts, Math.max);
         // drawn as a level tread where that clears the ground, and as the walked slope where it does not
         const tread = Math.min(...h) > ground + 0.005 && Math.abs(h[0] - h[1]) < 1e-6;
@@ -177,10 +177,12 @@ function kerbs({ stairs }) {
   return out;
 }
 
-// The beds against the chapel on both sides of the way to its door, out to the stair.
+// The beds against the chapel on both sides of the way to its door, out to the stair. The ground rises above the paving
+// toward the north-west corner, so the bed on that side comes further out than the other.
+const BED_FRONT = [-3.7, -6.6]; // south-east, north-west
 const bed = s => {
-  const out = a => stairB(a) - STAIR_HALF - KERB - 0.02;
-  return [[-3.2, s * 3.2], [-3.2, s * out(-3.2)], [0, s * out(0)], [0, s * 3.2]];
+  const front = BED_FRONT[s > 0 ? 0 : 1], out = a => stairB(Math.max(a, -5)) - STAIR_HALF - KERB - 0.02;
+  return [[front, s * 3.2], [front, s * out(front)], [-5 > front ? -5 : front, s * out(-5 > front ? -5 : front)], [0, s * out(0)], [0, s * 3.2]];
 };
 const rect = (a0, a1, b0, b1) => [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
 const PLATFORM = rect(5.6, 9, -1.7, 1.7);
@@ -288,13 +290,14 @@ function colours(THREE, palette) {
   const dim = (v, k) => c(v).multiplyScalar(k);
   const lime = mix(palette.trim, palette.wallAlt, 0.42);    // warm, pale limestone
   const rock = mix(palette.wall, palette.base, 0.25);       // rock-faced grey
-  const dark = mix(palette.base, palette.roof, 0.35);       // darker blue-grey stone
+  const dark = mix(palette.base, palette.roof, 0.16).lerp(c(palette.wall), 0.3); // darker blue-grey stone
   return {
     lime, rock: [rock, c(palette.wall), mix(palette.wallAlt, palette.wall, 0.35), mix(palette.wallRose, palette.wall, 0.35)],
-    dark: [dark, mix(palette.base, palette.wall, 0.3), mix(palette.base, palette.roof, 0.6)],
+    dark: [dark, mix(palette.wall, palette.base, 0.35), mix(palette.base, palette.roof, 0.35)],
     coping: mix(palette.trim, palette.wall, 0.18), granite: mix(palette.trim, palette.base, 0.28), riser: mix(palette.trim, palette.base, 0.55),
-    flags: [mix(palette.base, palette.roof, 0.22).lerp(c(palette.skyMid), 0.14), mix(palette.base, palette.needle, 0.16), mix(palette.base, palette.wall, 0.5), mix(palette.base, palette.wallAlt, 0.6)],
-    apron: mix(palette.steps, palette.trunk, 0.55), concrete: mix(palette.paving, palette.base, 0.32), concreteDim: mix(palette.paving, palette.base, 0.55),
+    flags: [mix(palette.base, palette.roof, 0.2).lerp(c(palette.skyMid), 0.14), mix(palette.base, palette.needle, 0.1).lerp(c(palette.skyMid), 0.08), mix(palette.base, palette.wall, 0.5), mix(palette.base, palette.wallAlt, 0.45)],
+    figure: dim(mix(palette.trim, palette.wallAlt, 0.12), 1.1),
+    apron: mix(palette.steps, palette.trunk, 0.55), concrete: mix(palette.paving, palette.base, 0.32), concreteDim: mix(palette.paving, palette.base, 0.55), stairRiser: mix(palette.base, palette.roof, 0.2),
     cenotaph: dim(mix(palette.roof, palette.trunk, 0.2), 0.42), vein: mix(palette.roof, palette.wallRose, 0.6),
     door: mix(palette.accent2, palette.wallAlt, 0.38), panel: mix(palette.accent2, palette.sun, 0.28), doorShade: dim(mix(palette.accent2, palette.trunk, 0.5), 0.75),
     black: dim(palette.roof, 0.3), metal: dim(palette.roof, 0.55), hedge: dim(palette.needle, 0.62), soil: dim(palette.trunk, 0.6), plants: mix(palette.needle, palette.grass, 0.35),
@@ -386,7 +389,8 @@ function relief(M, C, s, spec, pair) {
     out: way(outer - inner, -0.25 * s), along: way(0.25, (outer - inner) * s),
   };
   const wide = pair ? 1.15 : 0.66, from = 0.22, mid = from + wide / 2;
-  const tone = shaded(C.lime, 0.12, 0.85), shade = shaded(C.lime, 0.12, 0.3);
+  // paler than the slab they stand on, so that they read on the shaded face too
+  const tone = C.figure, shade = shaded(C.figure, 0.18, 0.15);
   M.block(face, from - 0.06, from + wide + 0.06, COURT + 0.95, COURT + 1.1, 0, 0.45, tone);
   const figure = (c, w) => {
     M.block(face, c - w / 2, c + w / 2, COURT + 1.1, COURT + 2.05, 0, 0.3, shade);
@@ -401,9 +405,10 @@ function relief(M, C, s, spec, pair) {
 // The two small square openings high on the Drillfield face of the three pylons nearest the road.
 function openings(M, C, s, [a, inner]) {
   const b = inner + 1.15, drill = a - 0.5 - 0.02;
-  for (const [h, colour] of [[7.6, C.granite], [4.6, C.black]]) {
-    M.poly([at([drill, s * (b - 0.13)], COURT + h - 0.13), at([drill, s * (b + 0.13)], COURT + h - 0.13), at([drill, s * (b + 0.13)], COURT + h + 0.13), at([drill, s * (b - 0.13)], COURT + h + 0.13)], way(-1, 0), colour);
-  }
+  const square = (h, half, proud, colour) => M.poly([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => at([drill - proud, s * (b + i * half)], COURT + h + j * half)), way(-1, 0), colour);
+  square(7.6, 0.15, 0, C.metal);
+  square(7.6, 0.1, 0.01, C.granite);
+  square(4.6, 0.13, 0, C.black);
 }
 
 function pylons(M, C, L) {
@@ -422,18 +427,20 @@ function paving(M, C, from, to, halfAt, endAt, h, cuts = []) {
   const SIZE = 0.7, breaks = [...cuts];
   for (let b = -19.5 * SIZE; b < 15; b += SIZE) breaks.push(b);
   breaks.sort((p, q) => p - q);
+  // lines closer together than a centimetre are one, or a sliver is left open between them
+  for (let i = breaks.length - 1; i > 0; i--) if (breaks[i] - breaks[i - 1] < 0.01) breaks.splice(i, 1);
   for (let a0 = from, row = 0; a0 < to - 1e-6; row++) {
     let a1 = Math.min(to, a0 + SIZE);
     if (a0 < END_FROM && a1 > END_FROM) a1 = END_FROM; // the step out in the court's side
     const h0 = halfAt(a0 + 1e-6), h1 = halfAt(a1 - 1e-6), widest = Math.max(h0, h1);
     for (let i = 1; i < breaks.length; i++) {
       const b0 = Math.max(breaks[i - 1], -widest), b1 = Math.min(breaks[i], widest);
-      if (b1 - b0 < 0.01) continue;
+      if (b1 - b0 < 1e-6) continue;
       const clip = (b, half) => Math.max(-half, Math.min(half, b));
       const far = b => Math.min(a1, endAt(b)), near = b => Math.min(a0, endAt(b));
       const pts = [[near(clip(b0, h0)), clip(b0, h0)], [near(clip(b1, h0)), clip(b1, h0)], [far(clip(b1, h1)), clip(b1, h1)], [far(clip(b0, h1)), clip(b0, h1)]];
       const k = Math.round((b0 + 30) / SIZE), t = hash(row, k, 5);
-      M.poly(pts.map(p => at(p, h)), UP, shaded(C.flags[t < 0.45 ? 0 : t < 0.75 ? 1 : t < 0.92 ? 2 : 3], 0.1, hash(k, row, 9)));
+      M.poly(pts.map(p => at(p, h)), UP, shaded(C.flags[t < 0.55 ? 0 : t < 0.83 ? 1 : t < 0.94 ? 2 : 3], 0.08, hash(k, row, 9)));
     }
     a0 = a1;
   }
@@ -451,6 +458,8 @@ function court(M, C, L) {
     const half0 = blockHalf(a0), half1 = blockHalf(a1);
     M.poly([at([a0, -half0], h), at([a0, half0], h), at([a1, half1], h), at([a1, -half1], h)], UP, shaded(C.granite, 0.08, k % 2));
     M.poly([at([a0, -half0], h0), at([a0, half0], h0), at([a0, half0], h), at([a0, -half0], h)], way(-1, 0), C.riser);
+    // their ends stand over the coping of the parapet
+    for (const s of [-1, 1]) M.poly([at([a0, s * half0], TERRACE - 0.1), at([a1, s * half1], TERRACE - 0.1), at([a1, s * half1], h), at([a0, s * half0], h)], way(-0.7 / 6, s), C.riser);
   }
   // the low walls between the pylons
   for (const s of [1, -1]) {
@@ -458,7 +467,7 @@ function court(M, C, L) {
       const plan = courtWall(s, i);
       // no overhang along the run: the ends meet the pylons
       const h0 = L.sample(plan, Math.min) - 0.3, top = COURT + 0.8;
-      solid(M, plan, h0, top - 0.12, { tones: C.dark, course: 0.42, length: 0.75, spread: 0.18 });
+      solid(M, plan, h0, top - 0.12, { tones: C.dark, course: 0.3, length: 0.55, spread: 0.2 });
       const cap = [[plan[0][0], plan[0][1] + s * -0.05], [plan[1][0], plan[1][1] + s * -0.05], [plan[2][0], plan[2][1] + s * 0.05], [plan[3][0], plan[3][1] + s * 0.05]];
       block(M, cap, top - 0.12, top, C.coping);
       M.poly(cap.map(p => at(p, top - 0.12)), [0, -1, 0], C.coping);
@@ -474,21 +483,25 @@ function cenotaph(M, C) {
     [(t, v) => [a0, lerp(-half, half, t), v], way(-1, 0)], [(t, v) => [a1, lerp(-half, half, t), v], way(1, 0)],
     [(t, v) => [lerp(a0, a1, t), -half, v], way(0, -1)], [(t, v) => [lerp(a0, a1, t), half, v], way(0, 1)],
   ];
-  const veined = (i, j, k) => (hash(i + k, j * 3, 41) > 0.78 ? shaded(C.vein, 0.25, hash(j, i, k)) : shaded(C.cenotaph, 0.3, hash(i, j, k)));
+  // thin streaks that slant and wander across each face
+  const veined = (i, j, k) => {
+    const n = hash(i + 17 * k, j, 41), streak = Math.sin(0.62 * i + 1.45 * j + 1.6 * Math.sin(0.4 * i + k) + 1.4 * n);
+    return streak > 0.82 ? shaded(C.cenotaph.clone().lerp(C.vein, 0.45 + 0.4 * n), 0.2, hash(j, i, k)) : shaded(C.cenotaph, 0.22, n);
+  };
   faces.forEach(([p, out], k) => {
-    for (let i = 0; i < 6; i++) {
-      for (let j = 0; j < 4; j++) {
+    for (let i = 0; i < 13; i++) {
+      for (let j = 0; j < 9; j++) {
         const q = (t, v) => { const [a, b, h] = p(t, v); return at([a, b], h); };
         // the joints lean, so the veining runs across the face
-        const lean = (t, jj) => lerp(h0, h1, jj === 0 || jj === 4 ? jj / 4 : jj / 4 + 0.09 * Math.sin(5 * t + jj + k));
-        const t0 = i / 6, t1 = (i + 1) / 6;
+        const lean = (t, jj) => lerp(h0, h1, jj === 0 || jj === 9 ? jj / 9 : jj / 9 + 0.06 * Math.sin(5 * t + jj + k));
+        const t0 = i / 13, t1 = (i + 1) / 13;
         M.poly([q(t0, lean(t0, j)), q(t1, lean(t1, j)), q(t1, lean(t1, j + 1)), q(t0, lean(t0, j + 1))], out, veined(i, j, k));
       }
     }
   });
-  for (let i = 0; i < 4; i++) {
-    for (let j = 0; j < 4; j++) {
-      const a = t => lerp(a0, a1, t / 4), b = t => lerp(-half, half, t / 4);
+  for (let i = 0; i < 8; i++) {
+    for (let j = 0; j < 8; j++) {
+      const a = t => lerp(a0, a1, t / 8), b = t => lerp(-half, half, t / 8);
       M.poly([at([a(i), b(j)], h1), at([a(i + 1), b(j)], h1), at([a(i + 1), b(j + 1)], h1), at([a(i), b(j + 1)], h1)], UP, veined(i, j, 9));
     }
   }
@@ -603,10 +616,13 @@ function forecourt(M, C, L) {
   }
   // the beds against the chapel: earth held by a low edge, and clipped dark hedges against the block
   for (const s of [-1, 1]) {
-    const plan = bed(s), h0 = L.sample(plan, Math.min) - 0.2, soil = Math.max(F, L.sample(plan, Math.max)) + 0.12;
-    solid(M, plan, h0, soil, { tones: C.rock, course: 0.3, length: 0.8, cap: C.soil });
+    const plan = bed(s), front = plan[0][0];
+    const quad = [plan[0], plan[1], plan[3], plan[4]];
+    const h0 = L.sample(quad, Math.min) - 0.2, soil = Math.max(F, L.sample(quad, Math.max)) + 0.12;
+    // clipped low: its sides are dark hedge, not a wall
+    solid(M, plan, h0, soil, { tones: [C.hedge], course: 0.4, length: 0.8, spread: 0.22, cap: C.soil });
     block(M, rect(-1.5, -0.1, s * 3.35, s * 8.9), soil, soil + 0.75, C.hedge);
-    block(M, rect(-3, -1.7, s * 4.4, s * 8.6), soil, soil + 0.25, C.plants);
+    block(M, rect(front + 0.25, -1.7, s * 3.45, s * 8.5), soil, soil + 0.2, C.hedge);
   }
   for (const plan of BENCHES) {
     const [a, b] = middle(plan);
@@ -627,41 +643,63 @@ function forecourt(M, C, L) {
 // The steps at the front and the ends of the terrace: level treads, each with its riser, and where they run into the
 // ground the gravel of the apron.
 function steps(M, C, L) {
+  // Every edge of every cell, by its two ends: where two cells meet at different heights (a riser, or a level tread
+  // beside one lying on the ground) a face closes the gap, and an edge with no neighbour closes down into the ground.
+  const edges = new Map();
+  const name = p => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+  const face = (p, q, hp, hq, lp, lq, toward, colour) => {
+    const na = q[1] - p[1], nb = p[0] - q[0];
+    const sign = na * (toward[0] - (p[0] + q[0]) / 2) + nb * (toward[1] - (p[1] + q[1]) / 2) < 0 ? -1 : 1;
+    M.poly([at(p, lp), at(q, lq), at(q, hq), at(p, hp)], way(sign * na, sign * nb), colour);
+  };
+  const edge = (p, q, hp, hq, centre, colour) => {
+    const flip = name(p) > name(q), key = flip ? `${name(q)} ${name(p)}` : `${name(p)} ${name(q)}`;
+    const [a, b, ha, hb] = flip ? [q, p, hq, hp] : [p, q, hp, hq];
+    const other = edges.get(key);
+    if (!other) { edges.set(key, { a, b, ha, hb, centre, colour }); return; }
+    edges.delete(key);
+    if (Math.abs(ha - other.ha) < 1e-4 && Math.abs(hb - other.hb) < 1e-4) return;
+    // it looks over the lower of the two
+    const lower = ha + hb < other.ha + other.hb ? centre : other.centre;
+    face(a, b, Math.max(ha, other.ha), Math.max(hb, other.hb), Math.min(ha, other.ha), Math.min(hb, other.hb), lower, colour);
+  };
   for (const rows of [L.frontSteps, ...L.endSteps]) {
     rows.forEach((row, k) => {
       row.forEach(({ pts, from, h, stone, tread }, j) => {
         const colour = stone ? shaded(C.granite, 0.1, hash(j, k, 3)) : shaded(C.apron, 0.14, hash(j, k, 4));
-        const heights = [from[0], from[1], h[0], h[1]];
-        // the tread, level at its outer edge's height, and the riser up to the step before; or the slope on the ground
-        const level = tread ? [h[1], h[0], h[0], h[1]] : heights;
+        const side = stone ? C.riser : C.apron;
+        // the tread, level at its outer edge's height; or the slope on the ground
+        const level = tread ? [h[1], h[0], h[0], h[1]] : [from[0], from[1], h[0], h[1]];
         M.poly(pts.map((p, i) => at(p, level[i])), UP, colour);
-        const [ca, cb] = middle(pts);
-        const outward = i => {
-          const p = pts[i], q = pts[(i + 1) % 4];
-          const na = q[1] - p[1], nb = p[0] - q[0];
-          return na * ((p[0] + q[0]) / 2 - ca) + nb * ((p[1] + q[1]) / 2 - cb) < 0 ? way(-na, -nb) : way(na, nb);
-        };
-        M.poly([at(pts[0], level[0]), at(pts[1], level[1]), at(pts[1], heights[1]), at(pts[0], heights[0])], way(...[1, 0].map((_, i) => (i ? cb - (pts[0][1] + pts[1][1]) / 2 : ca - (pts[0][0] + pts[1][0]) / 2))), C.riser);
-        // the sides of the run, and the last riser, close down into the ground
-        const open = [k === rows.length - 1 && 2, j === row.length - 1 && 1, j === 0 && 3].filter(i => i !== false);
-        for (const i of open) {
-          const n = (i + 1) % 4, p = pts[i], q = pts[n];
-          const bottom = Math.min(level[i], level[n], L.G(...p), L.G(...q)) - 0.25;
-          M.poly([at(p, bottom), at(q, bottom), at(q, level[n]), at(p, level[i])], outward(i), stone ? C.riser : C.apron);
+        const centre = middle(pts);
+        // the court behind the first step
+        if (k === 0) edge(pts[0], pts[1], COURT, COURT, [2 * pts[0][0] - pts[3][0], 2 * pts[0][1] - pts[3][1]], side);
+        for (let i = 0; i < 4; i++) {
+          const n = (i + 1) % 4;
+          edge(pts[i], pts[n], level[i], level[n], centre, side);
         }
       });
     });
   }
-  // the apron beyond the steps, lying on the ground
+  for (const { a, b, ha, hb, centre, colour } of edges.values()) {
+    const beyond = [a[0] + b[0] - centre[0], a[1] + b[1] - centre[1]];
+    face(a, b, ha, hb, Math.min(ha, L.G(...a)) - 0.25, Math.min(hb, L.G(...b)) - 0.25, beyond, colour);
+  }
+  // the apron beyond the steps, lying just over the ground, its edges closed down to it
   const outer = L.frontSteps[FRONT.steps - 1];
-  const G = (a, b) => L.G(a, b) + 0.03;
+  const G = (a, b) => L.G(a, b) + 0.05;
+  const out = p => [FRONT_EDGE, Math.max(-APRON_HALF, Math.min(APRON_HALF, p[1] * 1.04))];
+  const lay = (p, f) => [lerp(p[0], out(p)[0], f), lerp(p[1], out(p)[1], f)];
+  const skirt = (p, q, toward) => face(p, q, G(...p), G(...q), G(...p) - 0.3, G(...q) - 0.3, toward, C.apron);
   for (let j = 0; j < outer.length; j++) {
     const [, , r, t] = outer[j].pts;
-    const out = p => [FRONT_EDGE, Math.max(-APRON_HALF, Math.min(APRON_HALF, p[1] * 1.04))];
-    for (let i = 0; i < 2; i++) {
-      const lay = (p, f) => [lerp(p[0], out(p)[0], f), lerp(p[1], out(p)[1], f)];
-      const quad = [lay(t, i / 2), lay(r, i / 2), lay(r, (i + 1) / 2), lay(t, (i + 1) / 2)];
-      M.poly(quad.map(p => at(p, G(...p))), UP, shaded(C.apron, 0.14, hash(j, i, 8)));
+    for (let i = 0; i < 4; i++) {
+      const quad = [lay(t, i / 4), lay(r, i / 4), lay(r, (i + 1) / 4), lay(t, (i + 1) / 4)];
+      M.poly(quad.map(p => at(p, G(...p))), UP, shaded(C.apron, 0.1, hash(j, i >> 1, 8)));
+      const [ca, cb] = middle(quad), away = (p, q) => [p[0] + q[0] - ca, p[1] + q[1] - cb];
+      if (j === 0) skirt(quad[0], quad[3], away(quad[0], quad[3]));
+      if (j === outer.length - 1) skirt(quad[1], quad[2], away(quad[1], quad[2]));
+      if (i === 3) skirt(quad[3], quad[2], away(quad[3], quad[2]));
     }
   }
 }
@@ -682,7 +720,7 @@ function stairs(M, C, L) {
         h = Math.min(COURT, h);
         M.poly([at([a0, inner(a0)], h), at([a0, outer(a0)], h), at([a1, outer(a1)], h), at([a1, inner(a1)], h)], UP, shaded(C.concrete, 0.1, (k % 2) * 0.7 + 0.15));
         const under = Math.min(level, h) - (i === 1 && k === 0 ? 0.3 : 0.05);
-        M.poly([at([a0, inner(a0)], under), at([a0, outer(a0)], under), at([a0, outer(a0)], h), at([a0, inner(a0)], h)], way(-1, 0), C.concreteDim);
+        M.poly([at([a0, inner(a0)], under), at([a0, outer(a0)], under), at([a0, outer(a0)], h), at([a0, inner(a0)], h)], way(-1, 0), C.stairRiser);
         if (level > h) M.poly([at([a0, inner(a0)], h - 0.05), at([a0, outer(a0)], h - 0.05), at([a0, outer(a0)], level), at([a0, inner(a0)], level)], way(1, 0), C.concreteDim);
         level = h;
       }
