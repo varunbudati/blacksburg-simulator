@@ -451,7 +451,7 @@ function entrance(M, C) {
 
 // ---- The front range ------------------------------------------------------------------------------------------------
 
-const PARAPET = 12.5, CORNICE = 11.35, RIDGE = 16.4;
+const PARAPET = 12.5, CORNICE = 11.35, RIDGE = 16.0;
 const BAYS = [14.1, 17.8, 21.5, 25.2];
 const ROWS = [[1.05, 3.3], [4.85, 7.2], [9.0, 11.05]];
 
