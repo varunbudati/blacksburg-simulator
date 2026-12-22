@@ -15,6 +15,7 @@ A landmark is a building made by hand. It takes the place of the generated block
      collision(ctx) { return rings; },   // optional
      surfaces(ctx) { return decks; },    // optional
      spawn(ctx) { return { x, z, yaw }; }, // optional
+     passageClear: 4.5,                  // optional
    };
    ```
 
@@ -22,11 +23,19 @@ A landmark is a building made by hand. It takes the place of the generated block
 
 `ctx` holds `THREE`, `records` (the map records of `osmIds` in the tile: footprint rings, passages, pad height),
 `heightAt(x, z)`, `palette`, `paint(geometry, colour)`, `mergeGeometries` and `material`, the shared vertex-colour
-material. `collision`, `surfaces` and `spawn` should not depend on `records` being complete: `spawn` gets none.
+material. `spawn` gets no records.
+
+The records of a landmark must lie in one tile, so that it is built once and as a whole. A unit test checks this against
+the baked data. `heightAt` is fine-grained (4 m) only for loaded tiles and coarse (16 m) elsewhere, and nothing is
+rebuilt when a neighbouring tile arrives, so keep a landmark's ground work within its own tile.
 
 - `collision` returns rings (`[x, z, x, z, ...]`, world metres) that replace the footprint, for walls and for "is this
   point inside a building". Without it the footprint and its passages are used. Rings must not overlap each other. If the
-  building has a passage, leave it out of the rings.
+  building has a passage, leave it out of the rings. A wall from these rings is full height: it stops the player and
+  also pulls the third-person camera in. Mark a waist-high wall `low: true` (a property of the ring's array) and it
+  stops the player only.
+- `passageClear` (metres) raises the clear height of the record's passages above the ground. The camera's ceiling
+  follows.
 - `surfaces` returns decks and ramps the player can walk on: `{ ring, plane: [a, b, c] }`, with the height
   `a * x + b * z + c`. The player steps onto a surface no more than 0.45 m above their feet (`MOVE.STEP_UP`).
 - `spawn` is where a teleport to a place with `landmark: '<id>'` (see `src/ui/places.js`) puts the player.

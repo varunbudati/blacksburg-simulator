@@ -12,7 +12,7 @@
 // (sin viewYaw, -cos viewYaw) and right is (cos viewYaw, sin viewYaw).
 
 import { GAIT, REST_PHASE, beginSettle, beginWalk, walkEased } from './gait.js';
-import { pointInRings } from './poly.js';
+import { pointInRing } from './poly.js';
 
 export const MOVE = {
   WALK: 3.6, RUN: 7.2, RADIUS: 0.35, EYE: 1.65, ACCEL: 12, SUBSTEP: 0.3, DT_MAX: 0.05, STRIDE_WALK: GAIT.STRIDE_WALK, STRIDE_RUN: GAIT.STRIDE_RUN, STEP_UP: 0.45,
@@ -53,7 +53,7 @@ export function groundAt(x, z, currentY, heightAt, surfaces) {
   for (let i = 0; i < surfaces.length; i++) {
     const { ring, plane } = surfaces[i];
     const h = plane[0] * x + plane[1] * z + plane[2];
-    if (h > y && h <= currentY + MOVE.STEP_UP && pointInRings([ring], x, z)) y = h;
+    if (h > y && h <= currentY + MOVE.STEP_UP && pointInRing(ring, x, z)) y = h;
   }
   return y;
 }

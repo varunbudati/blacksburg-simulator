@@ -212,9 +212,9 @@ async function main() {
   const camDeps = {
     // The camera stays above a deck or ramp too, one that is within reach of the player's head.
     heightAt: (x, z) => groundAt(x, z, player.state.y + MOVE.EYE, store.heightAt, store.surfacesNear(x, z)),
-    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.wallsNear(ax, az)),
+    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az)), // low walls are looked over
     ceilingAt: store.ceilingAt,
-    clear: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
+    clear: (x, z, r) => resolveCircle(x, z, r, store.boomWallsNear(x, z)),
   };
   const switchView = () => { setCameraButton(rig.mode); avatar.object.visible = rig.mode === 'third'; };
   // Every press of V or the button flips the view (even two on consecutive frames); a held debug flag flips it once.
@@ -298,7 +298,7 @@ async function main() {
       player.place(x, z);
       player.recover();
     },
-    state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible }),
+    state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible, camera: camera.position.toArray() }),
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },
     look: (yaw, pitch) => player.setView(yaw, pitch),
     choice: () => ({ style: choice.style, quality: choice.quality, profile: profileName }),

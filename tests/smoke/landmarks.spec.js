@@ -79,8 +79,28 @@ test('the front steps lift the player to the sill, and the door stops them', asy
   expect(Math.abs(u)).toBeLessThan(0.2);
   expect(d).toBeGreaterThan(-0.8);
   expect(d).toBeLessThan(-0.5);
-  // the camera stays above the steps behind the player
-  expect(await page.evaluate(([x, z]) => window.__sim.inside(x, z), [end.x, end.z])).toBe(false);
+});
+
+test('the camera stays on top of the steps, not on the ground under them', async ({ page }) => {
+  await boot(page);
+  await toBurruss(page);
+  // Part way down the steps, back to the door and looking well up: the camera would drop under the floor behind.
+  const cases = [];
+  for (const [u, d] of [[0, -10], [-3, -9], [3, -12], [-3, -14], [3, -17], [0, -19]]) {
+    await page.evaluate(([x, z]) => window.__sim.teleport(x, z), W(u, d));
+    await page.evaluate(() => window.__sim.settled());
+    const [ax, az] = W(u, d - 5);
+    cases.push(await page.evaluate(([ax, az]) => {
+      const sim = window.__sim, s = sim.state();
+      sim.look(Math.atan2(ax - s.x, -(az - s.z)), 0.8);
+      sim.step(1);
+      const { camera } = sim.state();
+      return { above: camera[1] - sim.heightAt(camera[0], camera[2]) };
+    }, [ax, az]));
+  }
+  // It keeps 0.3 m above what it stands over. Where a step stands higher than the lawn under it, that shows.
+  for (const c of cases) expect(c.above).toBeGreaterThan(0.3 - 0.001);
+  expect(Math.max(...cases.map(c => c.above))).toBeGreaterThan(0.4);
 });
 
 test('a jump elsewhere and back builds it again, with nothing left behind', async ({ page }) => {

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { readdirSync, readFileSync } from 'node:fs';
+import { createPlayer } from '../../src/player/player.js';
 import { LANDMARKS, landmarkSkipIds, landmarksLayer } from '../../src/landmarks/index.js';
 import { isSkipped, decodeBuildings } from '../../src/shared/tiledata.js';
 import { buildTileWalls } from '../../src/shared/collide.js';
@@ -139,4 +141,92 @@ test('spawn comes from the module', () => {
 test('the layer object is a Group that can join a scene', () => {
   const { store, data } = world();
   assert.ok(landmarksLayer({ heightAt: store.heightAt, modules: [] }).build(data) instanceof THREE.Group);
+});
+
+// The same building with a passage 4 m wide through it from west to east, 3 m clear.
+function passageWorld() {
+  const w = world();
+  w.data.json.b[0].g = [{ a: [100, 200], b: [300, 200], w: 4, c: 3 }];
+  w.data.records = decodeBuildings(w.data.json, 0, 0, w.store.heightAt);
+  w.data.walls = buildTileWalls(w.data.records, w.data.json, 0, 0);
+  return w;
+}
+const plain = { collision: undefined, surfaces: undefined };
+
+test('a module can raise the clear height of its passages, and the camera ceiling follows', () => {
+  const { store, data } = passageWorld();
+  assert.equal(store.ceilingAt(20, 20), 3);
+  const layer = landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ ...plain, passageClear: 4.5 })] });
+  layer.prepare(data);
+  assert.equal(store.ceilingAt(20, 20), 4.5);
+  layer.prepare(data);
+  assert.equal(store.ceilingAt(20, 20), 4.5, 'preparing again changes nothing');
+});
+
+test('a module that fails gives the passage its map height back', () => {
+  const { store, data } = passageWorld();
+  const layer = landmarksLayer({
+    heightAt: store.heightAt, onError: () => {},
+    modules: [boxModule({ ...plain, passageClear: 4.5, build: () => { throw new Error('boom'); } })],
+  });
+  layer.prepare(data);
+  layer.build(data);
+  assert.equal(store.ceilingAt(20, 20), 3);
+});
+
+test('a low ring stops the player but not the camera', () => {
+  const { store, data } = world();
+  const low = Object.assign([10, 40, 30, 40, 30, 41, 10, 41], { low: true });
+  landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ collision: () => [[10, 10, 30, 10, 30, 30, 10, 30], low] })] }).prepare(data);
+  const count = sets => sets.reduce((n, w) => n + w.length / 4, 0);
+  assert.equal(count(store.wallsNear(20, 40)), 8, 'both rings stop the player');
+  assert.equal(count(store.boomWallsNear(20, 40)), 4, 'the camera sees only the tall one');
+  assert.equal(store.inside(20, 40.5), true);
+});
+
+test('without a low ring the camera meets the same walls as the player', () => {
+  const { store, data } = world();
+  assert.deepEqual(store.boomWallsNear(20, 20), store.wallsNear(20, 20));
+});
+
+test('footprintAt gives the one ring of a landmark that holds the point', () => {
+  const { store, data } = world();
+  const a = [10, 10, 14, 10, 14, 14, 10, 14], b = [20, 20, 30, 20, 30, 30, 20, 30];
+  landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ collision: () => [a, b] })] }).prepare(data);
+  assert.deepEqual(store.footprintAt(12, 12), a);
+  assert.deepEqual(store.footprintAt(25, 25), b);
+});
+
+test('place lands on the highest surface and refit keeps the player at the height they are at', () => {
+  const deck = [{ ring: [0, 0, 10, 0, 10, 10, 0, 10], plane: [0, 0, 3] }];
+  const player = createPlayer({ env: { heightAt: () => 0, surfaces: () => deck }, x: 20, z: 5 });
+  player.place(5, 5);
+  assert.equal(player.state.y, 3, 'on top of the deck');
+  player.refit();
+  assert.equal(player.state.y, 3, 'still on it');
+  player.place(20, 5);
+  player.state.x = 5; // walked in underneath
+  player.refit();
+  assert.equal(player.state.y, 0, 'under it');
+});
+
+test('a spawn that throws is reported and there is no spawn', () => {
+  const { store } = world();
+  const seen = [];
+  const layer = landmarksLayer({
+    heightAt: store.heightAt, onError: (m, e) => seen.push(e.message),
+    modules: [boxModule({ spawn: () => { throw new Error('nowhere'); } })],
+  });
+  assert.equal(layer.spawn('test-hall'), null);
+  assert.deepEqual(seen, ['nowhere']);
+});
+
+test('the records of each landmark lie in one tile of the baked data', () => {
+  const dir = new URL('../../public/data/t/', import.meta.url);
+  const tiles = readdirSync(dir).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(new URL(f, dir), 'utf8')).b || []);
+  for (const module of LANDMARKS) {
+    const ids = new Set(module.osmIds);
+    const holding = tiles.filter(b => b.some(r => isSkipped(r.id, ids)));
+    assert.equal(holding.length, 1, `${module.id} is in ${holding.length} tiles`);
+  }
 });

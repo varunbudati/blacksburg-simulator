@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { palette, paint, solidMaterial } from '../world/look.js';
 import { buildTileBuildings } from '../world/buildings.js';
-import { isSkipped } from '../shared/tiledata.js';
+import { isSkipped, passageCeiling } from '../shared/tiledata.js';
 import { buildTileWalls } from '../shared/collide.js';
 import burrussHall from './burruss-hall.js';
 
@@ -18,8 +18,9 @@ export const LANDMARKS = [burrussHall]; // add new modules here
 // The record ids the generated buildings leave out (an id with a suffix _k is left out with its relation).
 export const landmarkSkipIds = (modules = LANDMARKS) => new Set(modules.flatMap(m => m.osmIds));
 
-// The streamer layer. `prepare` runs when a tile's data arrives and sets the landmark walls and surfaces; `build` makes
-// the meshes; `spawn(id)` is where a jump to that landmark puts the player, or null; `list()` is for __sim.
+// The streamer layer. `prepare` runs when a tile's data arrives and sets the landmark walls, surfaces and passage
+// heights; `build` makes the meshes; `spawn(id)` is where a jump to that landmark puts the player, or null; `list()` is
+// for __sim. A landmark's records lie in one tile (a unit test holds the data to that).
 export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e) => console.error(`landmark ${m.id} failed`, e) }) {
   const broken = new Set();             // modules that threw: the generated building stands in from then on
   const shown = new Map();              // module -> the object it built that is still alive
@@ -32,10 +33,14 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
   };
   const fail = (module, e) => { broken.add(module); onError(module, e); };
 
-  // Set the walls and surfaces of every working module whose records are in the tile.
+  // Set the walls, surfaces and passage heights of every working module whose records are in the tile.
   function prepare(tileData) {
     const surfaces = [];
-    for (const rec of tileData.records || []) delete rec.solid;
+    let low = false;
+    for (const rec of tileData.records || []) { // back to what the map says first
+      delete rec.solid;
+      for (const g of rec.gaps) if (g.mapCeil !== undefined) { g.ceil = g.mapCeil; delete g.mapCeil; }
+    }
     for (const module of modules) {
       const records = recordsOf(tileData, module);
       if (!records.length || broken.has(module)) continue;
@@ -48,10 +53,20 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
           for (const rec of records.slice(1)) rec.solid = { rings: [], gaps: [] };
         }
         if (decks) surfaces.push(...decks);
+        if (rings?.some(r => r.low)) low = true;
+        if (module.passageClear) {
+          for (const rec of records) {
+            for (const g of rec.gaps) {
+              g.mapCeil = g.ceil;
+              g.ceil = passageCeiling(rec.rings, { ...g, c: Math.max(g.c, module.passageClear) }, heightAt, rec.top);
+            }
+          }
+        }
       } catch (e) { fail(module, e); }
     }
     tileData.surfaces = surfaces;
     tileData.walls = buildTileWalls(tileData.records, tileData.json, tileData.tx, tileData.tz);
+    tileData.boomWalls = low ? buildTileWalls(tileData.records, tileData.json, tileData.tx, tileData.tz, { boom: true }) : null;
   }
 
   return {
@@ -76,7 +91,6 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
         }
         if (!object) {
           object = buildTileBuildings({ records, json: tileData.json }, new Set());
-          object.userData.generated = true;
         }
         group.add(object);
       }
@@ -91,7 +105,12 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
     spawn(id) {
       const module = modules.find(m => m.id === id);
       if (!module?.spawn || broken.has(module)) return null;
-      return module.spawn(ctx([]));
+      try {
+        return module.spawn(ctx([]));
+      } catch (e) {
+        onError(module, e); // the building itself is unharmed: only the arrival falls back to the map's
+        return null;
+      }
     },
     list: () => modules.map(module => {
       let triangles = 0, drawCalls = 0;

@@ -16,8 +16,18 @@ export const toLocal = (x, z) => [COS * (x - OX) - SIN * (z - OZ), -SIN * (x - O
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const FOOT = -1.4;                                // walls start here, under the lowest ground in front
-const HALF_TUNNEL = 1.9;                          // half the passage's width
-
+// The tunnel: where it runs, half its width, and how its arches are shaped. Their crown is at `clear` above the ground.
+const TUNNEL = { d: 24.4, half: 1.9, clear: 4.5, rise: 0.6 };
+// The front steps: half their width, the thickness of the walls beside them, and where along d the level landing ends,
+// the lower flight begins and ends, and the last step reaches the ground.
+const STEPS = { half: 4.5, cheek: 0.6, landing: -2, head: -9, foot: -21, toe: -22 };
+const TERRACE = { from: 5.1, to: 13, d0: -2.7, d1: -2.2, high: 0.95 };    // the low walls out from the head of the steps
+const BASTION = { half: 4.4, d0: -31.6, d1: -30.8, high: 1.2 };
+// What stands out from the walls at the height of the figure: drawn and solid from the same numbers.
+const WING_D = 8.7, PAVILION_D = 7.7, FRONT_D = -0.3;                      // the wing, pavilion and link, entrance faces
+const WING_BUTTRESS = { at: [15.95, 19.65, 23.35, 27.1], half: 0.28, proud: 0.3 };
+const LINK_BUTTRESS = { at: 11, half: 0.35, proud: 0.26 };
+const SHAFTS = { at: [[3.15, 0.55], [5.25, 0.6]], proud: 0.26 };           // [|u|, width]
 // The two end walls of the map outline: u at depth d.
 const uSW = d => lerp(-35.2, -35.4, (d - 7.7) / 38.3);
 const uNE = d => lerp(35.4, 34.7, (d - 7.6) / 33.8);
@@ -36,24 +46,29 @@ function tunnelLine(record) {
 }
 // Where the passage's side (side -1 toward the front, 1 toward the back) meets an end wall: [u, d].
 function meets(line, end, side) {
-  let d = 24.4;
-  for (let i = 0; i < 3; i++) d = line(end(d)) + side * HALF_TUNNEL;
+  let d = TUNNEL.d;
+  for (let i = 0; i < 3; i++) d = line(end(d)) + side * TUNNEL.half;
   return [end(d), d];
 }
 
 // ---- The steps, terrace walls and bastion in front. Heights come from the ground, so they meet it. ------------------
 
-const FLIGHT = 4.5;                               // half the width of the front steps
-const CHEEK = 0.6;                                // thickness of the walls beside them
-const TERRACE = [5.1, 13, -2.7, -2.2];            // |u| from and to, d from and to
-const BASTION = [4.4, -31.6, -30.8];              // half width, d from and to
-
-// The walkable profile of the front steps as [d, h] points: level at the door, then two falls to the ground.
+// The walkable profile of the front steps as [d, h] points: level at the door, then down a metre at a time, never under
+// the ground anywhere across the width, so the steps need only be level from side to side. The last metre comes down to
+// the lowest ground there, which leaves one step's height at most at the foot.
 function stepProfile(heightAt) {
-  const across = d => [-FLIGHT, 0, FLIGHT].map(u => heightAt(...toWorld(u, d)) - SILL);
-  // Clear of the ground at the head of the lower flight; at its foot down to the lowest ground, so there is no ledge
-  // (where the ground is higher than the ramp, the ground is what is walked on).
-  return [[0, 0], [-2, 0], [-9, Math.min(0, Math.max(...across(-9)) + 0.08)], [-21, Math.min(...across(-21))]];
+  const { half, landing, foot, toe } = STEPS;
+  const across = d => [...Array(37)].map((_, i) => heightAt(...toWorld(lerp(-half, half, i / 36), d)) - SILL);
+  const points = [[0, 0], [landing, 0]];
+  for (let d = landing - 1; d >= foot; d--) {
+    let top = -Infinity;
+    for (let e = d - 1; e <= d + 1; e += 0.25) if (e >= foot) top = Math.max(top, ...across(e));
+    points.push([d, Math.min(0, top + 0.02)]);
+  }
+  // no point lower than one further out
+  for (let i = points.length - 2; i > 1; i--) points[i][1] = Math.min(0, Math.max(points[i][1], points[i + 1][1]));
+  points.push([toe, Math.min(...across(toe))]);
+  return points;
 }
 function profileAt(profile, d) {
   for (let i = 1; i < profile.length; i++) {
@@ -64,22 +79,32 @@ function profileAt(profile, d) {
 }
 
 const rect = (u0, u1, d0, d1) => [[u0, d0], [u1, d0], [u1, d1], [u0, d1]].flatMap(([u, d]) => toWorld(u, d));
+const low = ring => Object.assign(ring, { low: true }); // waist high: the camera looks over it
+
+// A wall face at depth d as [u, d] points, stepping out to `out` for each [u0, u1] in `bumps`.
+const bumpy = (d, out, bumps) => bumps.sort((a, b) => a[0] - b[0]).flatMap(([u0, u1]) => [[u0, d], [u0, out], [u1, out], [u1, d]]);
+// Spans about |u| = at, on one side (s = -1 or 1).
+const span = (s, at, half) => [s * at - half, s * at + half];
 
 // Walls and "inside": the model's own outline, split where the tunnel runs through, and the low walls in front.
 function collision({ records }) {
   const line = tunnelLine(records[0]);
+  const wing = s => bumpy(WING_D, WING_D - WING_BUTTRESS.proud, WING_BUTTRESS.at.map(at => span(s, at, WING_BUTTRESS.half)));
+  const link = s => bumpy(PAVILION_D, PAVILION_D - LINK_BUTTRESS.proud, [span(s, LINK_BUTTRESS.at, LINK_BUTTRESS.half)]);
+  const shafts = bumpy(FRONT_D, FRONT_D - SHAFTS.proud, [-1, 1].flatMap(s => SHAFTS.at.map(([at, width]) => span(s, at, width / 2))));
   const front = [
-    meets(line, uSW, -1), [uSW(7.7), 7.7], [-27.4, 7.7], [-27.4, 8.7], [-11.4, 8.7], [-11.4, 7.7], [-6.35, 7.7],
-    [-6.35, 0], [-5.6, 0], [-5.6, -0.3], [5.6, -0.3], [5.6, 0], [6.35, 0], [6.35, 7.7], [11.4, 7.7], [11.4, 8.7],
-    [27.4, 8.7], [27.4, 7.7], [uNE(7.7), 7.7], meets(line, uNE, -1),
+    meets(line, uSW, -1), [uSW(PAVILION_D), PAVILION_D], [-27.4, PAVILION_D], [-27.4, WING_D], ...wing(-1), [-11.4, WING_D],
+    [-11.4, PAVILION_D], ...link(-1), [-6.35, PAVILION_D], [-6.35, 0], [-5.6, 0], [-5.6, FRONT_D], ...shafts,
+    [5.6, FRONT_D], [5.6, 0], [6.35, 0], [6.35, PAVILION_D], ...link(1), [11.4, PAVILION_D], [11.4, WING_D], ...wing(1),
+    [27.4, WING_D], [27.4, PAVILION_D], [uNE(PAVILION_D), PAVILION_D], meets(line, uNE, -1),
   ];
   const back = [meets(line, uSW, 1), ...REAR, meets(line, uNE, 1)];
   const rings = [front, back].map(r => r.flatMap(([u, d]) => toWorld(u, d)));
   for (const s of [-1, 1]) {
-    rings.push(rect(s * FLIGHT, s * (FLIGHT + CHEEK), -21, -9));
-    rings.push(rect(s * TERRACE[0], s * TERRACE[1], TERRACE[2], TERRACE[3]));
+    rings.push(low(rect(s * STEPS.half, s * (STEPS.half + STEPS.cheek), STEPS.foot, STEPS.head)));
+    rings.push(low(rect(s * TERRACE.from, s * TERRACE.to, TERRACE.d0, TERRACE.d1)));
   }
-  rings.push(rect(-BASTION[0], BASTION[0], BASTION[1], BASTION[2]));
+  rings.push(low(rect(-BASTION.half, BASTION.half, BASTION.d0, BASTION.d1)));
   return rings;
 }
 
@@ -89,7 +114,7 @@ function surfaces({ heightAt }) {
   for (let i = 1; i < p.length; i++) {
     const [d0, h0] = p[i - 1], [d1, h1] = p[i];
     const k = (h1 - h0) / (d1 - d0); // metres up per metre of d
-    decks.push({ ring: rect(-FLIGHT, FLIGHT, d1, d0), plane: [-SIN * k, -COS * k, SILL + h0 - k * d0 + k * (SIN * OX + COS * OZ)] });
+    decks.push({ ring: rect(-STEPS.half, STEPS.half, d1, d0), plane: [-SIN * k, -COS * k, SILL + h0 - k * d0 + k * (SIN * OX + COS * OZ)] });
   }
   return decks;
 }
@@ -130,9 +155,11 @@ function colours(THREE, palette) {
   const c = v => new THREE.Color(v);
   const mix = (a, b, t) => c(a).lerp(c(b), t);
   const dim = (v, k) => c(v).multiplyScalar(k);
-  const stone = mix(palette.wall, palette.trim, 0.46).multiplyScalar(1.08); // pale, as rock-faced stone reads in the sun
+  // pale cool grey: the wall tone lightened with limestone and cooled with sky
+  const stone = mix(palette.wall, palette.skyMid, 0.22).lerp(c(palette.trim), 0.36).multiplyScalar(1.05);
   return {
-    stone, blue: stone.clone().lerp(c(palette.roof), 0.22), tan: c(palette.wallAlt).lerp(stone, 0.35), rose: c(palette.wallRose).lerp(stone, 0.4),
+    stone, blue: stone.clone().lerp(c(palette.roof), 0.16), tan: c(palette.wallAlt).lerp(stone, 0.6), rose: c(palette.wallRose).lerp(stone, 0.65),
+    cap: stone.clone().lerp(c(palette.trim), 0.35),
     trim: c(palette.trim), shade: mix(palette.trim, palette.base, 0.45), carve: mix(palette.trim, palette.base, 0.75),
     carved: mix(palette.trim, palette.wallAlt, 0.55), base: c(palette.base), roof: c(palette.roof), flat: mix(palette.roof, palette.trim, 0.25),
     glass: dim(palette.glass, 0.45), lead: mix(palette.trim, palette.base, 0.3), dark: dim(palette.roof, 0.35),
@@ -196,9 +223,10 @@ class Mesh3 {
 // ---- Stonework, windows ---------------------------------------------------------------------------------------------
 
 // Rock-faced squared blocks in courses, each with its own tone. `big` blocks are for what is seen less closely.
-function stone(M, C, f, s0, s1, h0, h1, { mix = FRONT_MIX, big = false } = {}) {
+function stone(M, C, f, s0, s1, h0, h1, { mix = FRONT_MIX, big = false, small = false } = {}) {
   if (s1 - s0 < 0.02 || h1 - h0 < 0.02) return;
-  const course = big ? 1.3 : 0.8, length = big ? 2.6 : 1.35;
+  const course = small ? 0.36 : big ? 1.3 : 0.72, length = small ? 0.7 : big ? 2.6 : 1.2;
+  const vary = small ? 0.22 : 0.1; // how much the blocks differ in lightness
   const key = Math.round((f.at(0, 0)[0] + 2 * f.at(0, 0)[2] + 3 * f.out[0] + 5 * f.out[2]) * 7);
   const n = Math.max(1, Math.round((h1 - h0) / course));
   for (let j = 0; j < n; j++) {
@@ -209,7 +237,7 @@ function stone(M, C, f, s0, s1, h0, h1, { mix = FRONT_MIX, big = false } = {}) {
       if (s1 - next < 0.5) next = s1;
       let t = hash(j, i, key + 11), k = 0;
       while (k < 3 && t >= mix[k]) t -= mix[k++];
-      const col = [C.stone, C.blue, C.tan, C.rose][k].clone().multiplyScalar(0.94 + 0.12 * hash(i + 3, j, key));
+      const col = [C.stone, C.blue, C.tan, C.rose][k].clone().multiplyScalar(1 - vary / 2 + vary * hash(i + 3, j, key));
       M.rect(f, s, next, a, b, 0, col);
       s = next; i++;
     }
@@ -259,7 +287,10 @@ function tower(M, C) {
   stone(M, C, coreB, -INNER, INNER, 11, 26.6, { mix: BACK_MIX, big: true });
   for (const s of [-1, 1]) {
     const f = side(s * 5.55, s);
-    stone(M, C, f, TURRET_DEEP, DEPTH - TURRET_DEEP, FOOT, 26.6);
+    // flush with the turrets up to the first setback, recessed above: a slot at the ground would be too tight to enter
+    stone(M, C, side(s * 6.35, s), TURRET_DEEP, DEPTH - TURRET_DEEP, FOOT, STAGES[0][1]);
+    M.poly([[s * 5.55, STAGES[0][1], TURRET_DEEP], [s * 6.35, STAGES[0][1], TURRET_DEEP], [s * 6.35, STAGES[0][1], DEPTH - TURRET_DEEP], [s * 5.55, STAGES[0][1], DEPTH - TURRET_DEEP]], [0, 1, 0], C.trim);
+    stone(M, C, f, TURRET_DEEP, DEPTH - TURRET_DEEP, STAGES[0][1], 26.6);
     // the carved panel and coping of the side screens
     panel(M, C, f, DEPTH / 2, 1.4);
     M.block(f, TURRET_DEEP, DEPTH - TURRET_DEEP, 26.5, 26.85, -0.3, 0.1, C.trim);
@@ -371,7 +402,7 @@ function archBand(M, f, p, col, [a, springA, apexA], [b, springB, apexB], n = 16
 }
 
 function entrance(M, C) {
-  const f = front(-0.3);
+  const f = front(FRONT_D);
   // the face, around the doorway
   for (const s of [-1, 1]) {
     ashlar(M, C, f, s < 0 ? -5.6 : DOOR_HALF, s < 0 ? -DOOR_HALF : 5.6, -0.3, 11.8);
@@ -418,8 +449,8 @@ function entrance(M, C) {
 
   for (const s of [-1, 1]) {
     // four slim buttress shafts, a niche with a canopy and a lantern each side
-    for (const [x, w] of [[3.15, 0.55], [5.25, 0.6]]) {
-      M.block(f, s * x - w / 2, s * x + w / 2, -0.3, 6.6, 0, 0.26, C.trim);
+    for (const [x, w] of SHAFTS.at) {
+      M.block(f, s * x - w / 2, s * x + w / 2, -0.3, 6.6, 0, SHAFTS.proud, C.trim);
       M.block(f, s * x - w / 2 + 0.06, s * x + w / 2 - 0.06, 6.6, 11.8, 0, 0.18, C.trim);
       M.block(f, s * x - w / 2 + 0.14, s * x + w / 2 - 0.14, 11.8, 12.35, -0.25, 0.14, C.trim);
       M.block(f, s * x - w / 2 - 0.06, s * x + w / 2 + 0.06, 6.45, 6.7, 0, 0.3, C.shade);
@@ -459,7 +490,7 @@ const ROWS = [[1.05, 3.3], [4.85, 7.2], [9.0, 11.05]];
 const plinth = (M, C, f, s0, s1) => M.block(f, s0, s1, FOOT, 0.75, 0, 0.1, C.base);
 
 function links(M, C) {
-  const f = front(7.7);
+  const f = front(PAVILION_D);
   for (const s of [-1, 1]) {
     const [a, b] = s < 0 ? [-11.4, -6.3] : [6.3, 11.4];
     stone(M, C, f, a, b, FOOT, 15.7);
@@ -475,8 +506,8 @@ function links(M, C) {
     merlons(M, C.stone, out, 7.7, 17, 15.75, 16.2, 0.6);
     merlons(M, C.stone, rear(17), a, b, 15.75, 16.2, 0.55);
     // a shallow buttress at the outer corner
-    M.block(f, s * 11.0 - 0.35, s * 11.0 + 0.35, FOOT, 12.2, 0, 0.26, C.stone);
-    M.block(f, s * 11.0 - 0.38, s * 11.0 + 0.38, 12.2, 12.4, 0, 0.3, C.trim);
+    M.block(f, ...span(s, LINK_BUTTRESS.at, LINK_BUTTRESS.half), FOOT, 12.2, 0, LINK_BUTTRESS.proud, C.stone);
+    M.block(f, ...span(s, LINK_BUTTRESS.at, LINK_BUTTRESS.half + 0.03), 12.2, 12.4, 0, LINK_BUTTRESS.proud + 0.04, C.trim);
     window_(M, C, f, s * 8.7, 0.65, 11.65, 13.6, { lights: 2, tiers: 2 });
     window_(M, C, f, s * 8.7, 1.2, 7.75, 9.7);
     window_(M, C, f, s * 8.7, 1.2, 2.45, 4.65);
@@ -484,7 +515,7 @@ function links(M, C) {
 }
 
 function wings(M, C) {
-  const f = front(8.7);
+  const f = front(WING_D);
   for (const s of [-1, 1]) {
     const [a, b] = s < 0 ? [-27.4, -11.4] : [11.4, 27.4];
     stone(M, C, f, a, b, FOOT, PARAPET);
@@ -497,9 +528,10 @@ function wings(M, C) {
       window_(M, C, f, s * x, 1.95, ROWS[1][0], ROWS[1][1], { lights: 4 });
       window_(M, C, f, s * x, 1.95, ROWS[0][0], ROWS[0][1] + 0.1, { lights: 3, rise: 0.4 });
     }
-    for (const x of [15.95, 19.65, 23.35, 27.1]) {
-      M.block(f, s * x - 0.28, s * x + 0.28, FOOT, 7.4, 0, 0.3, C.stone);
-      M.poly([f.at(s * x - 0.28, 7.4, 0.3), f.at(s * x + 0.28, 7.4, 0.3), f.at(s * x + 0.28, 7.95, 0), f.at(s * x - 0.28, 7.95, 0)], [0, 0.5, -0.87], C.trim);
+    for (const at of WING_BUTTRESS.at) {
+      const [u0, u1] = span(s, at, WING_BUTTRESS.half), out = WING_BUTTRESS.proud;
+      M.block(f, u0, u1, FOOT, 7.4, 0, out, C.stone);
+      M.poly([f.at(u0, 7.4, out), f.at(u1, 7.4, out), f.at(u1, 7.95, 0), f.at(u0, 7.95, 0)], [0, 0.5, -0.87], C.shade);
     }
     // behind the parapet: its back face, the gutter and the slate roof with its ridge along the front
     M.rect(rear(9.15), a, b, 11.9, PARAPET, 0, C.shade);
@@ -516,6 +548,7 @@ function wings(M, C) {
 }
 
 const GABLE_AT = 31.35, GABLE_HALF = 3.95, SPRING = 14.1, APEX = 17.5;
+const EAVE = SPRING - 0.35; // the pavilion roofs start low enough to stay under the coping of the end walls
 
 function pavilions(M, C) {
   const f = front(7.7);
@@ -533,13 +566,16 @@ function pavilions(M, C) {
       M.poly([f.at(end, SPRING + 0.32, 0.12), f.at(mid, APEX + 0.32, 0.12), f.at(mid, APEX + 0.32, -0.3), f.at(end, SPRING + 0.32, -0.3)], [0, 1, 0], C.trim);
     }
     // the back of the gable where it stands up past its roof, so the coping never hangs in the air
-    M.on(rear(8), [[inner, SPRING - 0.2], [outer, SPRING - 0.2], [outer, SPRING + 0.32], [mid, APEX + 0.32], [inner, SPRING + 0.32]], 0, C.stone);
+    M.on(rear(8), [[inner, EAVE], [outer, EAVE], [outer, SPRING + 0.32], [mid, APEX + 0.32], [inner, SPRING + 0.32]], 0, C.stone);
     M.block(f, mid - 0.14, mid + 0.14, APEX + 0.2, APEX + 0.9, -0.14, 0.14, C.trim);
     // the roof behind it, ridge running back
     for (const end of [inner, outer]) {
-      M.poly([[end, SPRING - 0.2, 8], [end, SPRING - 0.2, 21], [mid, APEX - 0.35, 21], [mid, APEX - 0.35, 8]], [Math.sign(end - mid) * 0.65, 0.76, 0], C.roof);
+      M.poly([[end, EAVE, 8], [end, EAVE, 21], [mid, APEX - 0.35, 21], [mid, APEX - 0.35, 8]], [Math.sign(end - mid) * 0.65, 0.76, 0], C.roof);
     }
-    M.poly([[inner, SPRING - 0.2, 21], [outer, SPRING - 0.2, 21], [mid, APEX - 0.35, 21]], [0, 0, 1], C.stone);
+    // the back of the pavilion, all of it: the gable, and the wall from the flat roof up to it
+    const end = (s < 0 ? uSW : uNE)(21);
+    M.poly([[inner, EAVE, 21], [end, EAVE, 21], [mid, APEX - 0.35, 21]], [0, 0, 1], C.stone);
+    stone(M, C, rear(21), Math.min(inner, end), Math.max(inner, end), 12.4, EAVE, { mix: BACK_MIX, big: true });
 
     window_(M, C, f, mid, 1.9, ROWS[2][0], ROWS[2][1], { lights: 3 });
     window_(M, C, f, mid, 2.3, 0.9, 3.5, { lights: 3, rise: 0.4 });
@@ -583,8 +619,7 @@ function ends(M, C, line, ceil) {
     for (const [d0, d1, top] of [[7.7, 21, SPRING], [21, far, 12.9]]) {
       M.block(f, Math.min(at(d0), at(d1)), Math.max(at(d0), at(d1)), top - 0.2, top, -0.3, 0.1, C.trim);
     }
-    M.poly([[end(21), 12.9, 21], [end(21) - way * 0.6, 12.9, 21], [end(21) - way * 0.6, SPRING, 21], [end(21), SPRING, 21]], [0, 0, 1], C.stone);
-    grid(M, C, f, 0, f.length, { gap: at(24.4), clear: 3.6 });
+    grid(M, C, f, 0, f.length, { gap: at(TUNNEL.d), clear: 3.6 });
   }
 }
 
@@ -642,16 +677,17 @@ function roofs(M, C, THREE) {
 // ---- The tunnel -----------------------------------------------------------------------------------------------------
 
 // A public walk through the building: flattened arches at both ends with stepped limestone mouldings, a pale lobby
-// inside each, then a darker stone run with a low vault and warm lamps. No doors. Its sides are where collision has
-// them, and its crown is at the record's passage ceiling.
+// inside each, then a darker stone run with a low vault and warm lamps. No doors. Its walls are where collision has
+// them, the inner arches' jambs a few centimetres proud of them, and its crown is at the record's passage ceiling.
 function tunnel(M, C, line, ceil, heightAt) {
-  const spring = ceil - 0.45, DOWN = [0, -1, 0], UP = [0, 1, 0];
-  const vault = v => ceil - (ceil - spring) * Math.pow(Math.abs(v) / HALF_TUNNEL, 3);
+  const half = TUNNEL.half, spring = ceil - TUNNEL.rise, DOWN = [0, -1, 0], UP = [0, 1, 0];
+  // flat enough toward the sides that the camera, 0.3 m under the crown and 0.3 m off the walls, stays under it
+  const vault = v => ceil - TUNNEL.rise * Math.pow(Math.abs(v) / half, 4);
   const floor = (u, d) => heightAt(...toWorld(u, d)) - SILL;
-  const end = (u0, v) => { let u = u0(24.4); for (let i = 0; i < 2; i++) u = u0(line(u) + v); return u; };
+  const end = (u0, v) => { let u = u0(TUNNEL.d); for (let i = 0; i < 2; i++) u = u0(line(u) + v); return u; };
   const at = (u, v, h) => [u, h, line(u) + v];
   const LOBBY = 4.5;
-  const VS = [-1.9, -1.55, -1.05, -0.5, 0, 0.5, 1.05, 1.55, 1.9];
+  const VS = [-1, -0.82, -0.55, -0.26, 0, 0.26, 0.55, 0.82, 1].map(k => k * half);
 
   // the stretches along it: pale lobby, dark run, pale lobby
   const cuts = [0, LOBBY];
@@ -668,7 +704,7 @@ function tunnel(M, C, line, ceil, heightAt) {
       M.poly([at(uAt(i, v0), v0, vault(v0)), at(uAt(i + 1, v0), v0, vault(v0)), at(uAt(i + 1, v1), v1, vault(v1)), at(uAt(i, v1), v1, vault(v1))], DOWN, tone);
     }
     for (const s of [-1, 1]) {
-      const v = s * HALF_TUNNEL, u0 = uAt(i, v), u1 = uAt(i + 1, v);
+      const v = s * half, u0 = uAt(i, v), u1 = uAt(i + 1, v);
       M.poly([at(u0, v, FOOT), at(u1, v, FOOT), at(u1, v, spring), at(u0, v, spring)], [0, 0, -s], tone, DOWN);
       M.poly([at(u0, v * 0.995, floor(u0, line(u0) + v) + 0.05), at(u1, v * 0.995, floor(u1, line(u1) + v) + 0.05),
         at(u1, v * 0.995, floor(u1, line(u1) + v) + 0.45), at(u0, v * 0.995, floor(u0, line(u0) + v) + 0.45)], [0, 0, -s], C.base, DOWN);
@@ -678,57 +714,59 @@ function tunnel(M, C, line, ceil, heightAt) {
     for (let k = 0; k < steps; k++) {
       const pt = (t, v) => { const u = lerp(uAt(i, v), uAt(i + 1, v), t); return [u, floor(u, line(u) + v) + 0.04, line(u) + v]; };
       const [t0, t1] = [k / steps, (k + 1) / steps];
-      M.poly([pt(t0, -1.9), pt(t1, -1.9), pt(t1, 0), pt(t0, 0)], UP, C.paving);
-      M.poly([pt(t0, 0), pt(t1, 0), pt(t1, 1.9), pt(t0, 1.9)], UP, C.paving);
+      M.poly([pt(t0, -half), pt(t1, -half), pt(t1, 0), pt(t0, 0)], UP, C.paving);
+      M.poly([pt(t0, 0), pt(t1, 0), pt(t1, half), pt(t0, half)], UP, C.paving);
     }
     // warm lamps along the dark run
     if (!pale) {
       const u = (uAt(i, 0) + uAt(i + 1, 0)) / 2;
       for (const s of [-1, 1]) {
-        const f = face(0, line(u) + s * HALF_TUNNEL, 1, 0, 0, -s);
+        const f = face(0, line(u) + s * half, 1, 0, 0, -s);
         M.block(f, u - 0.2, u + 0.2, spring - 0.75, spring - 0.3, 0, 0.14, C.dark);
         M.poly([f.at(u - 0.14, spring - 0.7, 0.15), f.at(u + 0.14, spring - 0.7, 0.15), f.at(u + 0.14, spring - 0.36, 0.15), f.at(u - 0.14, spring - 0.36, 0.15)], f.out, C.lamp, UP);
       }
     }
   }
 
-  // the inner stone arches where lobby meets run
+  // the inner stone arches where lobby meets run: thin jambs, and a band hanging from the vault that dies into it
+  const jamb = half - 0.04, under = v => vault(v) - 0.2 * (1 - (v / half) ** 2);
   for (const i of [1, cuts.length - 2]) {
     const u = uAt(i, 0);
     for (const s of [-1, 1]) {
       for (const way of [-1, 1]) {
         const x = u + way * 0.2;
-        M.poly([at(x, s * 1.9, FOOT), at(x, s * 1.66, FOOT), at(x, s * 1.66, spring - 0.25), at(x, s * 1.9, spring)], [way, 0, 0], C.stone, DOWN);
+        M.poly([at(x, s * half, FOOT), at(x, s * jamb, FOOT), at(x, s * jamb, spring), at(x, s * half, spring)], [way, 0, 0], C.stone, DOWN);
         for (let k = 0; k + 1 < VS.length; k++) {
           const [v0, v1] = [VS[k], VS[k + 1]];
-          M.poly([at(x, v0, vault(v0)), at(x, v1, vault(v1)), at(x, v1, vault(v1) - 0.25), at(x, v0, vault(v0) - 0.25)], [way, 0, 0], C.stone, DOWN);
+          M.poly([at(x, v0, vault(v0)), at(x, v1, vault(v1)), at(x, v1, under(v1)), at(x, v0, under(v0))], [way, 0, 0], C.stone, DOWN);
         }
       }
-      M.poly([at(u - 0.2, s * 1.66, FOOT), at(u + 0.2, s * 1.66, FOOT), at(u + 0.2, s * 1.66, spring - 0.25), at(u - 0.2, s * 1.66, spring - 0.25)], [0, 0, -s], C.stone, DOWN);
+      M.poly([at(u - 0.2, s * jamb, FOOT), at(u + 0.2, s * jamb, FOOT), at(u + 0.2, s * jamb, spring), at(u - 0.2, s * jamb, spring)], [0, 0, -s], C.stone, DOWN);
     }
     for (let k = 0; k + 1 < VS.length; k++) {
       const [v0, v1] = [VS[k], VS[k + 1]];
-      M.poly([at(u - 0.2, v0, vault(v0) - 0.25), at(u + 0.2, v0, vault(v0) - 0.25), at(u + 0.2, v1, vault(v1) - 0.25), at(u - 0.2, v1, vault(v1) - 0.25)], DOWN, C.stone);
+      M.poly([at(u - 0.2, v0, under(v0)), at(u + 0.2, v0, under(v0)), at(u + 0.2, v1, under(v1)), at(u - 0.2, v1, under(v1))], DOWN, C.stone);
     }
   }
 
   // the mouths: limestone jambs and arch in two steps, standing out from the end walls
   for (const [wall, way] of [[uSW, -1], [uNE, 1]]) {
     const out = [way, 0, 0];
-    const p = (v, h, proud) => { const d = line(wall(24.4)) + v; return [wall(d) + way * proud, h, d]; };
+    const p = (v, h, proud) => { const d = line(wall(TUNNEL.d)) + v; return [wall(d) + way * proud, h, d]; };
     for (let k = 0; k + 1 < VS.length; k++) {
       const [v0, v1] = [VS[k], VS[k + 1]];
       M.poly([p(v0, vault(v0), 0), p(v1, vault(v1), 0), p(v1, ceil, 0), p(v0, ceil, 0)], out, C.shade);
       M.poly([p(v0, vault(v0), 0), p(v1, vault(v1), 0), p(v1, vault(v1), 0.1), p(v0, vault(v0), 0.1)], DOWN, C.shade);
     }
-    for (const [a, b, proud, col] of [[1.9, 2.3, 0.1, C.shade], [2.3, 2.75, 0.18, C.trim]]) {
-      const rise = a === 1.9 ? [0, 0.35] : [0.35, 0.8];
-      for (const s of [-1, 1]) M.poly([p(s * a, FOOT, proud), p(s * b, FOOT, proud), p(s * b, spring + rise[1] - 0.2, proud), p(s * a, spring + rise[0] - 0.2, proud)], out, col);
+    // two mouldings, each a band [from, to] out from the opening, its outer edge lifted `lift` above the crown
+    for (const [a, b, lift, proud, col] of [[half, half + 0.4, 0.35, 0.1, C.shade], [half + 0.4, half + 0.85, 0.8, 0.18, C.trim]]) {
+      const inmost = a === half;
+      const top = (x, w, up) => arch(x * w, w + 0.001, spring - 0.2 + up, ceil + up, 3);
+      const under = x => (inmost ? vault(x * a) : top(x, a, 0.35));
+      for (const s of [-1, 1]) M.poly([p(s * a, FOOT, proud), p(s * b, FOOT, proud), p(s * b, spring - 0.2 + lift, proud), p(s * a, under(s), proud)], out, col);
       for (let k = 0; k < 12; k++) {
         const x0 = -1 + k / 6, x1 = -1 + (k + 1) / 6;
-        const top = (x, half, lift) => arch(x * half, half + 0.001, spring - 0.2 + lift, ceil + lift, 3);
-        const low = (x, half) => (a === 1.9 ? vault(x * half) : top(x, half, rise[0]));
-        M.poly([p(x0 * a, low(x0, a), proud), p(x1 * a, low(x1, a), proud), p(x1 * b, top(x1, b, rise[1]), proud), p(x0 * b, top(x0, b, rise[1]), proud)], out, col);
+        M.poly([p(x0 * a, under(x0), proud), p(x1 * a, under(x1), proud), p(x1 * b, top(x1, b, lift), proud), p(x0 * b, top(x0, b, lift), proud)], out, col);
       }
     }
   }
@@ -739,76 +777,66 @@ function tunnel(M, C, line, ceil, heightAt) {
 function grounds(M, C, heightAt) {
   const profile = stepProfile(heightAt);
   const ground = (u, d) => heightAt(...toWorld(u, d)) - SILL;
-  const UP = [0, 1, 0];
+  const UP = [0, 1, 0], { half, cheek, landing, head, foot, toe } = STEPS;
 
-  // the steps: flat treads that follow the ramp underfoot. Each is laid in strips across, so that a bump in the lawn
-  // lifts only the strip over it: no grass shows through, and nowhere does the tread stand far from the feet.
-  const STRIPS = 6, wide = (2 * FLIGHT) / STRIPS;
+  // The steps: flat treads, each one height from side to side, following the ramp walked on and clear of the lawn.
   const flight = (d0, d1, count) => {
     for (let i = 0; i < count; i++) {
-      const a = lerp(d0, d1, i / count), b = lerp(d0, d1, (i + 1) / count), mid = (a + b) / 2;
-      const tone = C.steps.clone().multiplyScalar(i % 2 ? 0.93 : 1.03);
-      for (let k = 0; k < STRIPS; k++) {
-        const u0 = -FLIGHT + k * wide, u1 = u0 + wide;
-        let h = profileAt(profile, mid);
-        for (const u of [u0, u0 + wide / 2, u1]) for (const d of [a, mid, b]) h = Math.max(h, ground(u, d) + 0.03);
-        M.poly([[u0, h, a], [u1, h, a], [u1, h, b], [u0, h, b]], UP, tone);
-        M.rect(front(b), u0, u1, h - 0.45, h, 0, C.riser);
-        for (const [u, way] of [[u0, -1], [u1, 1]]) M.rect(side(u, way), b, a, h - 0.75, h, 0, C.riser);
-      }
+      const a = lerp(d0, d1, i / count), b = lerp(d0, d1, (i + 1) / count);
+      let h = profileAt(profile, (a + b) / 2);
+      for (let j = 0; j <= 36; j++) for (let k = 0; k <= 4; k++) h = Math.max(h, ground(lerp(-half, half, j / 36), lerp(a, b, k / 4)) + 0.02);
+      M.poly([[-half, h, a], [half, h, a], [half, h, b], [-half, h, b]], UP, C.steps.clone().multiplyScalar(i % 2 ? 0.93 : 1.03));
+      M.rect(front(b), -half, half, h - 0.45, h, 0, C.riser);
+      for (const s of [-1, 1]) M.rect(side(s * half, s), b, a, h - 0.75, h, 0, C.riser);
     }
   };
-  flight(0, -2, 1);
-  flight(-2, -9, 7);
-  flight(-9, -21, 20);
+  flight(0, landing, 1);
+  flight(landing, head, 7);
+  flight(head, foot, 20);
+  flight(foot, toe, 1);
 
-  // the sloping stone walls beside the lower flight, with light caps
+  // the sloping stone walls beside the lower flight, in two courses, with caps
+  const length = 2; // of one piece along d
   for (const s of [-1, 1]) {
-    const u0 = s * FLIGHT, u1 = s * (FLIGHT + CHEEK);
-    for (let i = 0; i < 4; i++) {
-      const a = -9 - 3 * i, b = a - 3;
-      const top = d => Math.max(profileAt(profile, d), ground(u1, d)) + 0.6;
-      const low = d => ground(u1, d) - 0.4;
-      for (const [u, way] of [[u0, -s], [u1, s]]) M.poly([[u, low(a), a], [u, low(b), b], [u, top(b), b], [u, top(a), a]], [way, 0, 0], C.blue);
-      M.poly([[u0, top(a), a], [u1, top(a), a], [u1, top(b), b], [u0, top(b), b]], UP, C.trim);
+    const u0 = s * half, u1 = s * (half + cheek);
+    const top = d => Math.max(profileAt(profile, d), ground(u1, d)) + 0.6;
+    const base = d => ground(u1, d) - 0.4;
+    for (let i = 0; head - length * i > foot; i++) {
+      const a = head - length * i, b = a - length;
+      for (let j = 0; j < 3; j++) {
+        const h = (d, k) => lerp(base(d), top(d), k / 3);
+        const tone = [C.stone, C.blue, C.tan][Math.floor(hash(i, j, s + 5) * 3)].clone().multiplyScalar(0.88 + 0.22 * hash(j, i, 7));
+        for (const [u, way] of [[u0, -s], [u1, s]]) M.poly([[u, h(a, j), a], [u, h(b, j), b], [u, h(b, j + 1), b], [u, h(a, j + 1), a]], [way, 0, 0], tone);
+      }
+      M.poly([[u0, top(a), a], [u1, top(a), a], [u1, top(b), b], [u0, top(b), b]], UP, C.cap);
     }
-    for (const [d, way] of [[-9, 1], [-21, -1]]) {
-      const top = Math.max(profileAt(profile, d), ground(u1, d)) + 0.6;
-      M.poly([[u0, ground(u1, d) - 0.4, d], [u1, ground(u1, d) - 0.4, d], [u1, top, d], [u0, top, d]], [0, 0, way], C.stone);
-    }
+    for (const [d, way] of [[head, 1], [foot, -1]]) M.poly([[u0, base(d), d], [u1, base(d), d], [u1, top(d), d], [u0, top(d), d]], [0, 0, way], C.stone);
   }
 
-  // low rough-stone walls with light caps, out from the head of the steps
-  const [t0, t1, d0, d1] = TERRACE;
+  // low rough-stone walls out from the head of the steps
+  const { from, to, d0, d1, high } = TERRACE;
   for (const s of [-1, 1]) {
-    const [a, b] = s < 0 ? [-t1, -t0] : [t0, t1];
-    lowWall(M, C, a, b, d0, d1, ground((a + b) / 2, d0) - 0.5, ground((a + b) / 2, d0) + 0.95);
+    const [a, b] = s < 0 ? [-to, -from] : [from, to];
+    lowWall(M, C, a, b, d0, d1, ground((a + b) / 2, d0) - 0.5, ground((a + b) / 2, d0) + high);
   }
-  // the middle bastion below, a stair going down on each side of it
-  const [half, b0, b1] = BASTION;
-  lowWall(M, C, -half, half, b0, b1, ground(0, b0) - 0.6, ground(0, b1) + 1.2);
-  for (const s of [-1, 1]) {
-    for (let i = 0; i < 6; i++) {
-      const a = -29 - 1.8 * i, b = a - 1.8;
-      const [l, r] = s < 0 ? [-7.3, -4.9] : [4.9, 7.3];
-      const h = Math.max(ground(l, a), ground(r, a), ground(l, b), ground(r, b)) + 0.05; // no corner under the grass
-      M.poly([[l, h, a], [r, h, a], [r, h, b], [l, h, b]], UP, C.steps.clone().multiplyScalar(i % 2 ? 0.93 : 1.03));
-      M.rect(front(b), l, r, h - 0.35, h, 0, C.riser);
-    }
-  }
+  // the middle bastion below
+  lowWall(M, C, -BASTION.half, BASTION.half, BASTION.d0, BASTION.d1, ground(0, BASTION.d0) - 0.6, ground(0, BASTION.d1) + BASTION.high);
 }
 
 function lowWall(M, C, u0, u1, d0, d1, h0, h1) {
-  stone(M, C, front(d0), u0, u1, h0, h1);
-  stone(M, C, rear(d1), u0, u1, h0, h1, { big: true });
-  for (const [u, way] of [[u0, -1], [u1, 1]]) stone(M, C, side(u, way), d0, d1, h0, h1);
-  M.block(front(d0), u0 - 0.08, u1 + 0.08, h1, h1 + 0.16, -(d1 - d0) - 0.08, 0.08, C.trim);
+  const small = { small: true };
+  stone(M, C, front(d0), u0, u1, h0, h1, small);
+  stone(M, C, rear(d1), u0, u1, h0, h1, small);
+  for (const [u, way] of [[u0, -1], [u1, 1]]) stone(M, C, side(u, way), d0, d1, h0, h1, small);
+  M.block(front(d0), u0 - 0.08, u1 + 0.08, h1, h1 + 0.16, -(d1 - d0) - 0.08, 0.08, C.cap);
 }
 
 // ---- The module -----------------------------------------------------------------------------------------------------
 
 // Building it takes longer than a frame has to spare, so it is built once and the geometry is kept: a tile that is
-// loaded again only uploads it again. The ground and the passage ceiling it was built on must be the same.
+// loaded again only uploads it again. It is built again if the passage ceiling differs, or the height function or the
+// palette is another one. The ground's values are not compared: in one run of the game they are the same every time,
+// because the steps and floors lie in the building's own tile, which is loaded whenever this is built.
 let kept = null;
 
 function geometryFor(THREE, records, heightAt, palette) {
@@ -835,4 +863,4 @@ function build({ THREE, records, heightAt, palette, material }) {
   return mesh;
 }
 
-export default { id: 'burruss-hall', name: 'Burruss Hall', osmIds: ['r1074686'], build, collision, surfaces, spawn };
+export default { id: 'burruss-hall', name: 'Burruss Hall', osmIds: ['r1074686'], passageClear: TUNNEL.clear, build, collision, surfaces, spawn };

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { readPack } from '../../src/shared/binpack.js';
 import { makeStore } from '../../src/world/store.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
-import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
+import { buildTileWalls, resolveCircle, segmentHit } from '../../src/shared/collide.js';
 import { stepPlayer, groundAt, MOVE } from '../../src/shared/move.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
@@ -152,7 +152,7 @@ test('the walls hold: the wings, the tower, the low walls in front and the basti
     const end = local(walk(from, to, 8).at(-1));
     assert.ok(Math.abs(end[axis] - value) < 0.1, `from ${from}: stopped at ${end}, not ${value}`);
   };
-  stops([-20, 3], [-20, 20], 1, 8.7 - MOVE.RADIUS);
+  stops([-17.8, 3], [-17.8, 20], 1, 8.7 - MOVE.RADIUS);
   stops([9, 3], [9, 20], 1, 7.7 - MOVE.RADIUS);
   stops([-9, -6], [-9, 8], 1, -2.7 - MOVE.RADIUS);   // the terrace wall
   stops([0, -40], [0, -10], 1, -31.6 - MOVE.RADIUS); // the bastion
@@ -169,4 +169,111 @@ test('the spawn is on the front axis with the whole tower in view', () => {
   // the camera stands 4.5 m behind, at eye height; the view is 55 degrees tall, so 27.5 above level
   const up = Math.atan2(SILL + 29.5 - (store.heightAt(spot.x, spot.z) + MOVE.EYE), -d + 4.5);
   assert.ok(up < 27.5 * Math.PI / 180, `the top is ${(up * 180) / Math.PI} degrees up`);
+});
+
+const caster = (from, dir, far) => new THREE.Raycaster(from, dir, 0, far);
+const point = (u, d, h) => { const [x, z] = toWorld(u, d); return new THREE.Vector3(x, SILL + h, z); };
+
+// Is something drawn between the eye and a point inside the building?
+function seesInto(eye, target) {
+  const dir = target.clone().sub(eye), far = dir.length();
+  return caster(eye, dir.normalize(), far).intersectObject(mesh).length === 0;
+}
+
+test('the building is closed: from the ground all round, nothing inside it can be seen', () => {
+  mesh.material.side = THREE.FrontSide;
+  const eyes = [];
+  for (const [u, d] of [[55, 30], [55, 40], [65, 45], [45, 60], [80, 50], [-55, 40], [-80, 50], [-45, 60], [60, 5], [-60, 5],
+    [50, 90], [-50, 90], [20, 140], [-20, 140], [30, -40], [-30, -40], [0, -60]]) {
+    const [x, z] = toWorld(u, d);
+    eyes.push(new THREE.Vector3(x, store.heightAt(x, z) + MOVE.EYE, z));
+  }
+  const inner = [];
+  for (const s of [-1, 1]) for (let u = 28; u <= 34; u += 1) for (let d = 14; d <= 20.8; d += 1.7) for (const h of [12.6, 13.1, 13.6]) inner.push([s * u, d, h]);
+  for (let u = -10; u <= 10; u += 4) for (let d = 13; d <= 20; d += 3) inner.push([u, d, 13]);
+  for (let u = -28; u <= 28; u += 7) for (const d of [30, 45, 60, 75, 90]) inner.push([u, d, 11.5]);
+  const holes = [];
+  for (const eye of eyes) for (const t of inner) if (seesInto(eye, point(...t))) holes.push(`${t} from ${toLocal(eye.x, eye.z).map(Math.round)}`);
+  assert.deepEqual(holes.slice(0, 5), [], `${holes.length} sight lines go through`);
+});
+
+test('what stops the player at walking height is what is drawn there, all round', () => {
+  mesh.material.side = THREE.DoubleSide;
+  const rec = store.record('r1074686');
+  const rings = rec.solid.rings, off = [];
+  const insideAny = (x, z) => store.inside(x, z);
+  for (const ring of rings) {
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+      const ax = ring[j], az = ring[j + 1], dx = ring[i] - ax, dz = ring[i + 1] - az, L = Math.hypot(dx, dz);
+      if (L < 1) continue;
+      let nx = dz / L, nz = -dx / L;
+      if (insideAny(ax + dx / 2 + nx * 0.05, az + dz / 2 + nz * 0.05)) { nx = -nx; nz = -nz; }
+      for (let t = 0.5; t <= L - 0.5; t += 0.4) {
+        const x = ax + (dx / L) * t, z = az + (dz / L) * t;
+        const fx = x + nx * 0.6, fz = z + nz * 0.6;
+        if (insideAny(fx, fz)) continue; // another wall stands there
+        const from = new THREE.Vector3(fx, store.heightAt(fx, fz) + (ring.low ? 0.45 : 1), fz);
+        const hit = caster(from, new THREE.Vector3(-nx, 0, -nz), 3).intersectObject(mesh)[0];
+        const gap = hit ? hit.distance - 0.6 : Infinity;
+        if (!(Math.abs(gap) <= 0.4)) off.push(`${toLocal(x, z).map(v => v.toFixed(1))}: ${gap.toFixed(2)}`);
+      }
+    }
+  }
+  assert.deepEqual(off.slice(0, 8), [], `${off.length} places`);
+});
+
+test('the figure does not sink into the buttresses, the entrance shafts or the tunnel arches', () => {
+  const end = (from, to) => local(walk(from, to, 8).at(-1));
+  assert.ok(end([19.65, 3], [19.65, 20])[1] < 8.4 - MOVE.RADIUS + 0.05, `buttress: ${end([19.65, 3], [19.65, 20])}`);
+  assert.ok(end([11, 3], [11, 20])[1] < 7.44 - MOVE.RADIUS + 0.05, `link buttress: ${end([11, 3], [11, 20])}`);
+  assert.ok(end([5.25, -5], [5.25, 5])[1] < -0.56 - MOVE.RADIUS + 0.05, `shaft: ${end([5.25, -5], [5.25, 5])}`);
+  mesh.material.side = THREE.DoubleSide;
+  // the player's centre gets to 1.9 - RADIUS from the middle of the tunnel: nothing stands further in than 1.85
+  for (let u = -34; u <= 33; u += 0.1) {
+    const d = 24.4;
+    for (const side of [-1, 1]) {
+      const [ax, az] = toWorld(u, d), [bx, bz] = toWorld(u, d + side);
+      const hit = caster(new THREE.Vector3(ax, store.heightAt(ax, az) + 1, az), new THREE.Vector3(bx - ax, 0, bz - az).normalize(), 3).intersectObject(mesh)[0];
+      assert.ok(hit && hit.distance > 1.6, `at u ${u.toFixed(1)} something stands ${hit?.distance} m from the middle`);
+    }
+  }
+});
+
+test('the tunnel arches stand about 4.5 m high, and the ceiling the camera keeps under is raised with them', () => {
+  mesh.material.side = THREE.DoubleSide;
+  for (const u of [-34, -25, 0, 20, 33]) {
+    const [x, z] = toWorld(u, 24.4), ground = store.heightAt(x, z);
+    const ceil = store.ceilingAt(x, z);
+    assert.ok(ceil - ground > 4.4 && ceil - ground < 4.85, `ceiling ${ceil - ground} m up at u ${u}`);
+    const hit = caster(new THREE.Vector3(x, ground + 1, z), new THREE.Vector3(0, 1, 0), 10).intersectObject(mesh)[0];
+    assert.ok(hit.point.y - ground > 4.2 && hit.point.y <= ceil + 0.01, `drawn ${hit.point.y - ground} m up at u ${u}`);
+  }
+});
+
+test('out on the lawn in front nothing is drawn but the one bastion', () => {
+  const p = mesh.geometry.attributes.position, others = [];
+  for (let i = 0; i < p.count; i++) {
+    const [u, d] = toLocal(p.getX(i), p.getZ(i));
+    if (d < -23.05 && !(Math.abs(u) <= 4.55 && d >= -31.75 && d <= -30.65)) others.push(`${u.toFixed(1)}, ${d.toFixed(1)}`);
+  }
+  assert.deepEqual(others.slice(0, 5), [], `${others.length} vertices`);
+});
+
+test('each tread of the front steps is one height from side to side', () => {
+  mesh.material.side = THREE.DoubleSide;
+  const down = new THREE.Vector3(0, -1, 0);
+  for (let d = -20.9; d < -0.8; d += 0.33) {
+    const heights = [];
+    for (let u = -4.4; u <= 4.4; u += 0.55) heights.push(caster(point(u, d, 1.5), down, 8).intersectObject(mesh)[0].point.y);
+    assert.ok(Math.max(...heights) - Math.min(...heights) < 0.002, `at d ${d.toFixed(2)}: ${Math.min(...heights)} to ${Math.max(...heights)}`);
+  }
+});
+
+test('the low walls in front stop the player but do not pull the camera in', () => {
+  // across each terrace wall, the bastion, and a wall beside the steps
+  for (const [from, to] of [[[9, -5], [9, 0]], [[-9, -5], [-9, 0]], [[0, -34], [0, -28]], [[2, -15], [7, -15]]]) {
+    const [ax, az] = toWorld(...from), [bx, bz] = toWorld(...to);
+    assert.notEqual(segmentHit(ax, az, bx, bz, store.wallsNear(ax, az)), null, `a wall from ${from}`);
+    assert.equal(segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az)), null, `the camera sees over it from ${from}`);
+  }
 });

@@ -146,12 +146,16 @@ export function recoverPoint(x, z, r, { inside, wallSets, ring = null }) {
 // clipping made and which are not shores. Water coordinates are decimetres from the tile corner; the clip rectangle is the
 // tile plus the bake's margin: CLIP_LO..CLIP_HI.
 const CLIP_LO = -CLIP_MARGIN * 10, CLIP_HI = (TILE_SIZE + CLIP_MARGIN) * 10;
-export function buildTileWalls(records, json, tx, tz) {
+// With `boom`, rings marked `low` (waist-high walls) are left out: those are the walls the camera's boom meets.
+export function buildTileWalls(records, json, tx, tz, { boom = false } = {}) {
   const out = [];
   const add = (x0, z0, x1, z1) => { if (x0 !== x1 || z0 !== z1) out.push(x0, z0, x1, z1); };
   for (const record of records || []) {
     const rec = record.solid || record; // a landmark's own outline, when it gives one
-    for (const ring of rec.rings) for (const s of wallSpans(ring, rec.gaps)) if (!s.raised) add(s.x0, s.z0, s.x1, s.z1);
+    for (const ring of rec.rings) {
+      if (boom && ring.low) continue;
+      for (const s of wallSpans(ring, rec.gaps)) if (!s.raised) add(s.x0, s.z0, s.x1, s.z1);
+    }
     for (let g = 0; g < rec.gaps.length; g++) {
       const others = rec.gaps.filter((_, i) => i !== g);
       const parts = passageParts(rec.rings, rec.gaps[g], others);

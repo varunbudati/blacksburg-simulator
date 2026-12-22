@@ -71,6 +71,7 @@ export function makeStore(manifest, farPack) {
   const EMPTY = new Float32Array(0);
   const around = { tx: NaN, tz: NaN, version: -1, tiles: [], walls: [] };
   const surfaces = []; // filled afresh by surfacesNear
+  const boomWalls = []; // and this by boomWallsNear
   const nearTiles = (x, z) => {
     const tx = Math.floor(x / tileSize), tz = Math.floor(z / tileSize);
     if (around.tx !== tx || around.tz !== tz || around.version !== version) {
@@ -88,6 +89,14 @@ export function makeStore(manifest, farPack) {
     const a = nearTiles(x, z);
     for (let i = 0; i < a.tiles.length; i++) { const w = a.tiles[i].walls || EMPTY; if (w !== a.walls[i]) a.walls[i] = w; }
     return a.walls;
+  };
+
+  // The same without the low walls, which the camera looks over. The list is reused: read it before the next call.
+  const boomWallsNear = (x, z) => {
+    const a = nearTiles(x, z);
+    boomWalls.length = a.tiles.length;
+    for (let i = 0; i < a.tiles.length; i++) boomWalls[i] = a.tiles[i].boomWalls || a.tiles[i].walls || EMPTY;
+    return boomWalls;
   };
 
   // The walkable decks and ramps of the 3 x 3 tiles around a point (landmarks put them there). The list is reused: read
@@ -231,7 +240,7 @@ export function makeStore(manifest, farPack) {
   };
 
   return {
-    manifest, worldBounds, coverAt, wallsNear, surfacesNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
+    manifest, worldBounds, coverAt, wallsNear, boomWallsNear, surfacesNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt,
     far: { h: far, n: farN, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },

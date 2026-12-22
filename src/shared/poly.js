@@ -37,6 +37,16 @@ export function pointInRings(rings, x, z) {
   return inside;
 }
 
+// The same for one ring, with no array to make: for code that runs every frame.
+export function pointInRing(f, x, z) {
+  let inside = false;
+  for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) {
+    const zi = f[i + 1], zj = f[j + 1];
+    if ((zi > z) !== (zj > z) && x < ((f[j] - f[i]) * (z - zi)) / (zj - zi) + f[i]) inside = !inside;
+  }
+  return inside;
+}
+
 // A point for which pointInRings is true: the middle of the widest span on a few scan lines.
 export function pointInside(rings) {
   let minZ = Infinity, maxZ = -Infinity;
