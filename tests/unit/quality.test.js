@@ -51,6 +51,7 @@ function screen(refresh = 1000 / 60) {
   };
   return sim;
 }
+const heavy = s => 70 * s * s; // slow, and quicker with fewer pixels: 25 ms at 0.6
 // The number of changes in each whole minute from `from` to `to` minutes.
 const perMinute = (changes, from, to) => Array.from({ length: to - from }, (_, i) => changes.filter(c => c.t >= (from + i) * 60_000 && c.t < (from + i + 1) * 60_000).length);
 const secondsToFull = (sim, since) => (sim.changes.find(c => c.t > since && c.scale === 1).t - since) / 1000;
@@ -58,7 +59,7 @@ const secondsToFull = (sim, since) => (sim.changes.find(c => c.t > since && c.sc
 test('scaler: one slow spell lowers the scale, and it is back at 1 within 5 minutes of the cost falling', t => {
   const sim = screen().run(30, () => 10);
   assert.equal(sim.scale, 1);
-  sim.run(20, () => 30);
+  sim.run(20, heavy);
   assert.equal(sim.scale, 0.6);
   const fell = sim.t;
   sim.run(300, () => 10);
@@ -89,7 +90,7 @@ test('scaler: a 90 Hz screen, where frames take one or two refreshes, does not s
 });
 
 test('scaler: a fast screen rises on frames under 15 ms, a step a second', () => {
-  const sim = screen(1000 / 120).run(10, () => 30);
+  const sim = screen(1000 / 120).run(10, heavy);
   assert.equal(sim.scale, 0.6);
   sim.run(10, () => 5);
   assert.equal(sim.scale, 1);
@@ -106,10 +107,69 @@ test('scaler: frames over 250 ms and frames marked busy change nothing', () => {
   const sim = screen().run(30, () => 300);
   sim.run(30, () => 40, true);
   assert.equal(sim.changes.length, 0);
-  sim.run(20, () => 30);
+  sim.run(20, heavy);
   assert.equal(sim.scale, 0.6);
   const n = sim.changes.length;
   sim.run(60, () => 10, true);
   sim.run(60, () => 300);
   assert.equal(sim.changes.length, n);
+});
+
+test('scaler gives up when it does not help', t => {
+  // A battery saver holding the screen at 30 Hz, or a slow processor: the frame time does not depend on the scale.
+  for (const ms of [25, 100 / 3, 40]) {
+    const sim = screen().run(30, () => ms);
+    assert.equal(sim.scale, 1, `${ms} ms: back at 1 within 30 s`);
+    t.diagnostic(`${ms.toFixed(1)} ms: ${sim.changes.map(c => `${c.scale}@${(c.t / 1000).toFixed(0)}s`).join(' ')}`);
+    const n = sim.changes.length;
+    sim.run(600, () => ms);
+    assert.equal(sim.changes.length, n, `${ms} ms: stays there`);
+    // then the frames really depend on the scale: it works again
+    sim.run(20, s => 90 * s * s);
+    assert.equal(sim.scale, 0.6, `${ms} ms, then heavy drawing`);
+  }
+  // or become much slower: it tries again (and gives up again)
+  const sim = screen().run(30, () => 25);
+  const n = sim.changes.length;
+  sim.run(30, () => 50);
+  assert.ok(sim.changes.length > n, 'tried again');
+  assert.equal(sim.scale, 1);
+});
+
+// A seeded generator, so the noisy frames are the same on every run.
+function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('scaler is calm: noisy frames near an edge do not keep it swinging', t => {
+  const bad = [];
+  for (const hz of [60, 90, 120]) {
+    const interval = 1000 / hz;
+    let worstMean = [0, 0], worstMinute = [0, 0];
+    for (let base = 10; base <= 40; base += 0.5) {
+      const random = seeded(hz * 1000 + base * 2);
+      const scaler = createScaler();
+      const minutes = new Array(20).fill(0);
+      let scale = 1;
+      for (let at = 0; at < 1_200_000;) {
+        const cost = base * scale * scale * (0.9 + 0.2 * random());
+        const ms = Math.ceil(cost / interval) * interval; // whole refresh intervals
+        at += ms;
+        const next = scaler.frame(ms, false);
+        if (next !== scale) { scale = next; if (at < 1_200_000) minutes[Math.floor(at / 60_000)]++; }
+      }
+      const after = minutes.slice(3);
+      const mean = after.reduce((a, b) => a + b) / after.length, most = Math.max(...after);
+      if (mean > worstMean[0]) worstMean = [mean, base];
+      if (most > worstMinute[0]) worstMinute = [most, base];
+      if (mean > 1 || most > 4) bad.push(`${hz} Hz ${base} ms: ${mean.toFixed(2)} a minute, up to ${most}`);
+    }
+    t.diagnostic(`${hz} Hz: worst average ${worstMean[0].toFixed(2)} a minute (${worstMean[1]} ms), worst minute ${worstMinute[0]} (${worstMinute[1]} ms)`);
+  }
+  assert.deepEqual(bad, []);
 });

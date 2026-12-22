@@ -24,6 +24,7 @@ test('stick: past 1.25 radii it runs, and the vector stays at length 1', () => {
   assert.equal(v.run, true);
   near(length(v), 1);
   assert.equal(stickVector(100, 300, 100, 300 - 1.25 * R, R).run, false);
+  assert.equal(stickVector(100, 300, 100, 300 - 1.25 * R - 0.5, R).run, true);
   near(length(stickVector(0, 0, 60, -60, R)), 1);
 });
 

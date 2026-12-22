@@ -44,22 +44,42 @@ const DECIDE_MS = 1000;       // decide at most this often
 const HIDDEN_MS = 250;        // a longer frame means the tab was hidden
 const EASY_MS = 18;           // frames this quick for a while earn a try one step up
 const TRY_AFTER_MS = 10_000;  // that while
-const MAX_WAIT_MS = 160_000;  // it doubles with each try taken back, up to this
-const TRIAL_MS = 5000;        // a step up that lasts this long is kept
+const MAX_WAIT_MS = 160_000;  // the longer wait for a scale that was too slow doubles up to this
+const TRIAL_MS = 60_000;      // frames that turn slow within this long of a step up take it back
+const NO_GAIN = 0.9;          // at the smallest scale, frames over this share of what they were are no quicker
+const CHANGED = 0.2;          // a change of this share in the frame time is a clear one
 
 // Decides when to apply nextRenderScale. frame(ms, busy) takes each frame's length, and whether tiles were loading or
 // building during it, and returns the scale to draw at.
 //
 // A 60 Hz screen never shows a frame under 16.7 ms, so the rise rule alone would never bring the scale back after a slow
 // spell: after TRY_AFTER_MS of easy frames it also tries one step up. A step up, of either kind, that turns out slow is
-// undone, and the wait before the next one doubles.
+// undone.
+//
+// A scale that was too slow (a step up to it was taken back, or a run of drops began there) is tried again only after a
+// longer wait, which doubles each time. The steps below it keep the short wait, so the way back after a slow spell stays
+// quick however long that wait has grown. The wait never shrinks: noise near the limit would otherwise start the swinging
+// again.
+//
+// Some frames are slow for a reason resolution cannot change (a battery saver holding the screen at 30 Hz, a slow
+// processor). So after a run of drops the frame time at the smallest scale is compared with what it was before: if it is
+// no quicker, the scale goes back and stays until the frame time changes clearly. Only the smallest scale is judged,
+// because on a screen with whole refresh intervals one step can hide a real gain.
 export function createScaler() {
   let scale = 1;
   let sum = 0, count = 0;   // the frames since the last decision
   let easy = 0;             // ms of easy frames since the scale last changed
-  let wait = TRY_AFTER_MS;
+  let wait = TRY_AFTER_MS;  // the wait for the scale that was too slow
+  let ceiling = Infinity;   // that scale, until a step up to it lasts
   let since = Infinity;     // ms of counted frames since a step up was last taken back
   let trial = 0, before = 1; // ms a step up is still on trial for, and the scale it came from
+  let from = 0, slow = 0;   // during a run of drops: the scale it started at and the frame time then. 0 is no run
+  let stuck = 0;            // the frame time that dropping did not help; 0 when it may help
+
+  const tooSlow = level => {
+    ceiling = Math.min(ceiling, level);
+    wait = Math.min(MAX_WAIT_MS, wait * 2);
+  };
 
   return {
     frame(ms, busy) {
@@ -68,22 +88,42 @@ export function createScaler() {
       if (sum < DECIDE_MS) return scale;
       const mean = sum / count, spent = sum;
       sum = 0; count = 0;
+      if (stuck) {
+        if (mean > EASY_MS && Math.abs(mean - stuck) <= stuck * CHANGED) return scale;
+        stuck = 0;
+      }
+      if (from && scale === MIN_SCALE) { // the first frames at the smallest scale
+        const back = from;
+        from = 0;
+        if (mean > DROP_ABOVE_MS && mean > slow * NO_GAIN) {
+          stuck = mean;
+          easy = 0;
+          ceiling = Infinity; // it was not the scale that was too slow
+          scale = back;
+          return scale;
+        }
+      }
       since += spent;
       easy = mean <= EASY_MS ? easy + spent : 0;
       const onTrial = trial > 0;
       if (onTrial) {
         trial -= spent;
-        if (trial <= 0 && mean <= DROP_ABOVE_MS) wait = TRY_AFTER_MS; // kept
+        if (trial <= 0 && mean <= DROP_ABOVE_MS && scale >= ceiling) ceiling = Infinity; // it lasted
       }
       let next = nextRenderScale(scale, mean);
+      if (mean <= DROP_ABOVE_MS) from = 0;
       if (next < scale && onTrial) {
+        tooSlow(scale);
         next = before;
-        wait = Math.min(MAX_WAIT_MS, wait * 2);
         since = 0;
-      } else if (next > scale && since < wait) {
+      } else if (next < scale) {
+        if (!from) { from = scale; slow = mean; tooSlow(scale); } // a run of drops begins
+        else slow = Math.max(slow, mean);                          // its first frames can be only partly slow
+      } else if (next > scale && next >= ceiling && since < wait) {
         next = scale; // a step up was just taken back: hold here for now
-      } else if (next === scale && scale < 1 && easy >= wait) {
-        next = Math.round(Math.min(1, scale + 0.05) * 100) / 100;
+      } else if (next === scale && scale < 1) {
+        const up = Math.round(Math.min(1, scale + 0.05) * 100) / 100;
+        if (easy >= (up >= ceiling ? wait : TRY_AFTER_MS)) next = up;
       }
       if (next !== scale) {
         trial = next > scale ? TRIAL_MS : 0;

@@ -178,16 +178,82 @@ test('camera button', async ({ page }) => {
   await expect.poll(async () => (await state(page)).mode).toBe('third');
 });
 
+// The middle of the view button.
+async function button(page) {
+  const b = await page.locator('#btn-camera').boundingBox();
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+// Count the writes to the button's state. Two presses in one frame write it once and leave the view as it was, so the
+// tests check the view too.
+const watchFlips = page => page.evaluate(() => {
+  window.__flips = 0;
+  new MutationObserver(() => window.__flips++).observe(document.getElementById('btn-camera'), { attributes: true, attributeFilter: ['aria-pressed'] });
+});
+const flips = async page => { await step(page, 3); return page.evaluate(() => window.__flips); };
+
 test('camera button works while the other thumb walks', async ({ page }) => {
   await boot(page);
   const { touch } = await walk(page);
-  const b = await page.locator('#btn-camera').boundingBox();
-  await touch.down(2, b.x + b.width / 2, b.y + b.height / 2);
+  await watchFlips(page);
+  const b = await button(page);
+  await touch.down(2, b.x, b.y);
   await touch.lift(2);
-  await expect.poll(async () => (await state(page)).mode).toBe('first');
+  expect(await flips(page)).toBe(1);
+  expect((await state(page)).mode).toBe('first');
   const s = await step(page, 30);
-  expect(s.mode).toBe('first'); // one tap, one switch
   expect(Math.hypot(s.vx, s.vz)).toBeGreaterThan(3); // the stick finger is still down
+});
+
+test('camera button: the stick finger lands after the button finger', async ({ page }) => {
+  await boot(page);
+  await page.tap('#start .go');
+  const touch = await fingers(page);
+  const [w, h] = await size(page);
+  await watchFlips(page);
+  const b = await button(page);
+  await touch.down(1, b.x, b.y);
+  await touch.down(2, w * 0.2, h * 0.7);
+  await touch.move(2, w * 0.2, h * 0.7 - 56);
+  await touch.lift(1);
+  expect(await flips(page)).toBe(1);
+  expect((await state(page)).mode).toBe('first');
+  await expect(page.locator('#touch .stick')).toBeVisible();
+});
+
+test('camera button: a finger that slides off changes nothing', async ({ page }) => {
+  await boot(page);
+  await page.tap('#start .go');
+  const touch = await fingers(page);
+  const [w, h] = await size(page);
+  await watchFlips(page);
+  const b = await button(page);
+  for (const withStick of [false, true]) {
+    if (withStick) await touch.down(1, w * 0.2, h * 0.7);
+    await touch.down(2, b.x, b.y);
+    await touch.move(2, b.x - 120, b.y + 150);
+    await touch.lift(2);
+    expect(await flips(page), `with the stick held: ${withStick}`).toBe(0);
+  }
+});
+
+test('camera button: a browser that sends a click for a second finger too flips once', async ({ page }) => {
+  await boot(page);
+  await watchFlips(page);
+  // What iOS may do: pointerup and then click, for a finger that is not the first.
+  await page.evaluate(() => {
+    const b = document.getElementById('btn-camera'), r = b.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: false, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+    b.dispatchEvent(new PointerEvent('pointerdown', at));
+    b.dispatchEvent(new PointerEvent('pointerup', at));
+    b.dispatchEvent(new PointerEvent('click', { ...at, detail: 1 }));
+  });
+  expect(await flips(page)).toBe(1);
+  expect((await state(page)).mode).toBe('first');
+  // the mouse and the keyboard still use click
+  await page.locator('#btn-camera').focus();
+  await page.keyboard.press('Enter');
+  expect(await flips(page)).toBe(2);
+  expect((await state(page)).mode).toBe('third');
 });
 
 test('starts by tap', async ({ page }) => {
@@ -202,22 +268,24 @@ test('starts by tap', async ({ page }) => {
   await expect(page.locator('#toast')).toBeHidden();
 });
 
-test('the start panel can be reached on a short screen', async ({ page }) => {
+test('a finger drag scrolls the start panel on a short screen', async ({ page }) => {
   await page.setViewportSize({ width: 740, height: 360 });
   await boot(page);
-  const controls = page.locator('#start .panel').locator('h1, .go, #quality button, #credits-link, p');
-  const count = await controls.count();
-  expect(count).toBeGreaterThan(5);
-  for (let i = 0; i < count; i++) {
-    const el = controls.nth(i);
-    await el.scrollIntoViewIfNeeded();
-    // wholly on screen, and nothing (the map credit, the view button) lies over its middle
-    expect(await el.evaluate(node => {
-      const r = node.getBoundingClientRect();
-      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      return r.top >= 0 && r.bottom <= innerHeight && node.contains(top);
-    }), `control ${i}`).toBe(true);
-  }
+  const last = page.locator('#start .panel p').last();
+  const onScreen = () => last.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.top >= 0 && r.bottom <= innerHeight && node.contains(top); // and nothing lies over its middle
+  });
+  const panelFits = () => page.locator('#start .panel').evaluate(node => node.getBoundingClientRect().bottom <= innerHeight);
+  expect(await panelFits(), 'the screen is too short for the panel').toBe(false);
+  const touch = await fingers(page);
+  await touch.down(1, 370, 300);
+  for (let y = 270; y >= 60; y -= 30) await touch.move(1, 370, y);
+  await touch.end();
+  await expect.poll(() => page.evaluate(() => document.getElementById('start').scrollTop)).toBeGreaterThan(0);
+  await expect.poll(panelFits).toBe(true);
+  expect(await onScreen()).toBe(true);
   await expect(page.locator('#start')).toBeVisible(); // scrolling is not a tap
   await expect(page.locator('#credit')).toBeVisible();
 });

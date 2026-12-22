@@ -72,9 +72,22 @@ export function onStart(onStart) {
 // Enter does not press it again.
 export function wireCameraButton(press) {
   const b = $('btn-camera');
-  b.addEventListener('click', () => { press(); b.blur(); });
-  // A second finger, tapping while the first holds the stick, makes no click of its own.
-  b.addEventListener('pointerup', e => { if (e.pointerType === 'touch' && !e.isPrimary) press(); });
+  // A finger presses when it lifts off while still on the button. Browsers make a click for some fingers and not for
+  // others (only for the first one down, or for none when another lands meanwhile), so a finger's click is ignored.
+  // The mouse and the keyboard press by click.
+  let touched = false;
+  b.addEventListener('pointerdown', () => { touched = false; });
+  b.addEventListener('pointerup', e => {
+    if (e.pointerType !== 'touch') return;
+    touched = true;
+    if (document.elementFromPoint(e.clientX, e.clientY) === b) press(); // a finger that slid off changes nothing
+  });
+  b.addEventListener('click', e => {
+    const fromTouch = touched && e.detail !== 0; // detail 0 is a click from the keyboard
+    touched = false;
+    if (!fromTouch) press();
+    b.blur();
+  });
 }
 
 // The label stays "First-person view" and aria-pressed says whether it is on. The "(V)" hint is left off on a touch screen.
