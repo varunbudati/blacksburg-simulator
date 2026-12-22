@@ -12,6 +12,7 @@
 //   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, trees, glError
 //   __sim.settled()             resolves when no tile is downloading, queued or building
 //   __sim.teleport(x, z)        waits for the area, then puts the player on the ground there
+//   __sim.teleport(placeId)     goes to a place on the map screen, as choosing it there does
 //   __sim.heightAt(x, z)        ground height in metres
 //   __sim.coverAt(x, z)         the land-cover kind at a point: grass, wood, water, pitch, paving, parking or building
 //   __sim.tileLod(key)          { detail, farTerrain, farBoxes } for a tile; farBoxes is true whenever the tile is drawn coarse

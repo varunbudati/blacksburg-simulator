@@ -16,8 +16,14 @@ import { TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
 import { buildingsLayer } from './world/buildings.js';
 import { treesLayer } from './world/trees.js';
+import { makeProjector } from './shared/geo.js';
 import { installDebug } from './debug.js';
-import { setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireQuality, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
+import { paintOverview } from './ui/mapdata.js';
+import { createMinimap } from './ui/minimap.js';
+import { createMapScreen } from './ui/mapscreen.js';
+import { PLACES, arrivalPoint } from './ui/places.js';
+import worldConfig from '../world.config.json';
+import { showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireQuality, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
 
 const BURRUSS = { x: -138.9, z: -157.3 };   // the player starts at the origin facing this
 const FIXED_DT = 1 / 60;
@@ -102,12 +108,69 @@ async function main() {
       toast("Part of the map couldn't load, so the ground there is simplified. Trying again soon.", 6000);
     },
   });
+  const projector = makeProjector(worldConfig);
   const input = createInput(canvas, { onNotice: toast });
   const touch = createTouch(canvas, document.getElementById('touch'));
   wireCameraButton(() => input.requestToggleCamera());
   setCameraButton(rig.mode);
   let override = null; // held by __sim.setIntent
   let started = false;
+
+  // ---- The maps. While the map screen is up, or a jump is under way, the player's keys and fingers do nothing.
+  let travelling = null;
+  const held = () => travelling !== null || mapscreen.isOpen();
+  const holdInput = () => { const on = held(); input.setBlocked(on); touch.block(on); };
+  const minimapCanvas = document.getElementById('minimap');
+  const minimap = createMinimap(minimapCanvas, palette);
+  const drawMinimap = () => minimap.draw(player.state.x, player.state.z, player.view.yaw);
+  const isBlocked = (x, z) => store.inside(x, z) || store.inOutline(x, z); // nobody is sent into a closed courtyard
+
+  // Jump to a place. A second jump asked for while one is under way is ignored.
+  const travel = place => {
+    if (travelling) return travelling;
+    const go = async () => {
+      await streamer.ensureNear(...projector.toWorld(place.lat, place.lon));
+      const { x, z, yaw } = arrivalPoint(place, projector, isBlocked);
+      player.place(x, z, yaw);
+      player.recover();
+      player.setView(yaw, 0);
+    };
+    travelling = go().finally(() => {
+      travelling = null;
+      hideLoading();
+      holdInput();
+      canvas.focus({ preventScroll: true }); // again: a tap's late mouse events can take focus from the game
+    });
+    mapscreen.close();
+    showLoading(`Going to ${place.name}`);
+    holdInput();
+    return travelling;
+  };
+
+  const mapscreen = createMapScreen({
+    places: PLACES, projector, bounds: store.worldBounds, palette,
+    whereAmI: () => ({ x: player.state.x, z: player.state.z, yaw: player.view.yaw }),
+    choose: (place, byMouse) => {
+      if (travelling) return;
+      mapscreen.close(byMouse);
+      travel(place).catch(e => { console.error(e); toast("Couldn't get there. Try again."); });
+    },
+    onChange: (open, byMouse) => {
+      holdInput();
+      if (open) { document.exitPointerLock?.(); return; }
+      canvas.focus({ preventScroll: true });
+      if (byMouse) input.relock();
+    },
+  });
+  wireMapButton(() => input.requestToggleMap());
+
+  // Not awaited: the game starts without the map picture, and goes on without it if it cannot be had.
+  store.fetchOverview().then(overview => {
+    const picture = paintOverview(overview, palette, profile.mapPx, store.worldBounds);
+    minimap.setPicture(picture, store.worldBounds);
+    drawMinimap();
+    mapscreen.setPicture(picture);
+  }).catch(e => console.warn(`the map picture is not available: ${e.message}`));
 
   const scaler = createScaler();
   let renderScale = 1, wasBusy = true;
@@ -145,7 +208,9 @@ async function main() {
     const s = player.state;
     streamer.update(s.x, s.z);
     const base = addTouch(input.read(), touch.read());
+    if (base.openMap && started && !travelling) mapscreen.toggle(); // the map opens once the game has started
     const intent = mergeIntent(base, override);
+    if (held()) { intent.moveX = 0; intent.moveZ = 0; intent.run = false; intent.lookYaw = 0; intent.lookPitch = 0; }
     switchViews(base.toggleCount, override && override.toggleCamera);
     const wants = intent.moveX !== 0 || intent.moveZ !== 0;
     // The ground under the player is still arriving: say so, and hold movement.
@@ -159,7 +224,7 @@ async function main() {
     atEdge = edge;
   };
 
-  let paused = false, last = performance.now();
+  let paused = false, last = performance.now(), frames = 0;
   renderer.setAnimationLoop(t => {
     const ms = t - last, dt = Math.max(0, ms / 1000);
     last = t;
@@ -175,6 +240,7 @@ async function main() {
     wasBusy = busy;
     if (scale !== renderScale) { renderScale = scale; resize(); }
     render();
+    if (++frames % 2 === 0) drawMinimap(); // every second frame
   });
 
   let finish;
@@ -193,6 +259,11 @@ async function main() {
     },
     tileLod: key => streamer.tileLod(key),
     teleport: async (x, z) => {
+      if (typeof x === 'string') {
+        const place = PLACES.find(p => p.id === x);
+        if (!place) throw new Error(`no place "${x}"`);
+        return travel(place);
+      }
       const b = env.worldBounds;
       x = Math.min(Math.max(x, b.minX), b.maxX); z = Math.min(Math.max(z, b.minZ), b.maxZ);
       await streamer.ensureNear(x, z);
@@ -212,7 +283,11 @@ async function main() {
     },
   });
 
-  onStart(byTouch => { started = true; input.enable({ lock: !byTouch }); });
+  onStart(byTouch => {
+    started = true;
+    document.getElementById('btn-map').hidden = false; // the map opens once the game has started
+    input.enable({ lock: !byTouch });
+  });
   setProgress(0.6, 'Building the ground');
   await streamer.ensureNear(player.state.x, player.state.z); // the animation loop builds the tiles
   render();

@@ -1,7 +1,8 @@
 // store.js: the one place ground height comes from. Pure data: no three.js and no DOM, so Node tests can load it.
 //
 // makeStore(manifest, farPack) builds the store from the parsed manifest and the coarse pack. loadWorld(baseUrl) is the
-// thin wrapper that fetches both and adds fetchTile(key, signal), which the streamer uses to download tile heights.
+// thin wrapper that fetches both and adds fetchTile(key, signal), which the streamer uses to download tile heights, and
+// fetchOverview() for the map.
 import { readPack } from '../shared/binpack.js';
 import { latticeHeight } from '../shared/heightfield.js';
 import { pointInRings, pointInside } from '../shared/poly.js';
@@ -215,6 +216,7 @@ export function makeStore(manifest, farPack) {
     addTile: (key, data) => { tiles.set(key, data); version++; },
     removeTile: key => { tiles.delete(key); version++; },
     fetchTile: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
+    fetchOverview: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
   };
 }
 
@@ -245,6 +247,12 @@ export async function loadWorld(baseUrl) {
   // readPack does no bounds checks, so a truncated download is refused here.
   if (packSize(farBytes) < 0 || farBytes.byteLength < packSize(farBytes)) throw new Error('far.bin is incomplete');
   const store = makeStore(manifest, readPack(farBytes));
+  // The simplified map of the whole area, for the minimap and the map screen.
+  store.fetchOverview = async () => {
+    const json = JSON.parse(new TextDecoder().decode(await getBytes(`${data}overview.json${v}`, undefined, 'overview.json')));
+    if (!json || !Array.isArray(json.b) || !Array.isArray(json.p) || !Array.isArray(json.a)) throw new Error('overview.json: bad json');
+    return json;
+  };
   // Both files of a tile, with the same ?v= rule; the tile fails if either does.
   store.fetchTile = async (key, signal) => {
     const [bytes, jsonBytes] = await Promise.all([

@@ -43,7 +43,7 @@ export function createTouch(surface, layer) {
   const look = { id: null, x: 0, y: 0 };
   const move = { moveX: 0, moveZ: 0, run: false };
   const out = { moveX: 0, moveZ: 0, run: false, lookYaw: 0, lookPitch: 0 };
-  let lookYaw = 0, lookPitch = 0;
+  let lookYaw = 0, lookPitch = 0, blocked = false;
 
   const release = id => {
     if (id === stick.id) {
@@ -56,7 +56,7 @@ export function createTouch(surface, layer) {
   const releaseAll = () => { release(stick.id); release(look.id); };
 
   surface.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'touch') return;
+    if (e.pointerType !== 'touch' || blocked) return;
     const left = e.clientX < STICK_ZONE * surface.clientWidth;
     const finger = left ? stick : look;
     if (finger.id !== null) return; // that control already has its finger
@@ -110,6 +110,11 @@ export function createTouch(surface, layer) {
   document.addEventListener('gesturechange', stop, active);
 
   return {
+    // While blocked, the fingers already down are let go and new ones do nothing.
+    block(on) {
+      blocked = on;
+      if (on) { releaseAll(); lookYaw = 0; lookPitch = 0; }
+    },
     // What the fingers ask for this frame; the look amounts are consumed. The same object is returned every time.
     read() {
       out.moveX = move.moveX; out.moveZ = move.moveZ; out.run = move.run;
