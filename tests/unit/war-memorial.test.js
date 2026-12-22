@@ -608,3 +608,25 @@ test('the side stairs are light: low kerbs beside the treads, and no more triang
   const rest = mesh.geometry.index.count / 3 - carved.I.length / 3;
   assert.ok(carved.I.length > 0 && rest <= 17_500, `${rest} triangles besides the carvings`);
 });
+
+test('the steps at the ends of the terrace are level treads on one line, then paving that falls to the lawn', () => {
+  const top = (a, b) => { const [x, z] = toWorld(a, b); return drawnUnder(x, 20, z); };
+  const bad = [];
+  for (const s of [1, -1]) {
+    // three treads, each level from the wall at the back to where the front steps come in
+    for (let k = 1; k <= 3; k++) {
+      for (let a = 20.1; a < 23.2; a += 0.21) {
+        const h = top(a, s * (13.6 + 0.3 * k - 0.15));
+        if (Math.abs(h - (COURT - 0.15 * k)) > 0.005) bad.push(`tread ${k}, side ${s}, at a ${a.toFixed(2)}: ${h.toFixed(3)}`);
+      }
+    }
+    // then one slope all the way down: nothing level, and no step
+    for (let a = 20.1; a < 23.2; a += 0.21) {
+      for (let b = 14.55; b < 16.9; b += 0.1) {
+        const fall = top(a, s * b) - top(a, s * (b + 0.1));
+        if (!(fall > 0.012 && fall < 0.1)) bad.push(`side ${s}, at a ${a.toFixed(2)}, b ${b.toFixed(2)}: falls ${fall.toFixed(3)}`);
+      }
+    }
+  }
+  assert.deepEqual(bad.slice(0, 6), [], `${bad.length} places`);
+});

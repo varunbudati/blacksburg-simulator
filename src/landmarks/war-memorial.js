@@ -35,8 +35,9 @@ const WALL = 0.45;                           // how thick the low walls are
 const blockHalf = a => 6.3 + (0.7 * a) / 6;
 // The front steps are arcs of circles about (ARC.a, 0); the court ends on the first. Each step goes FRONT.tread further
 // out and FRONT.end further round the sides. Three risers lead up across the whole front: two treads, then the apron.
-// The steps at the ends of the terrace go on down until they meet the ground.
-const ARC = { a: -9, r: 35 }, FRONT = { treads: 2, tread: 0.7, end: 0.3, rise: 0.15, half: 13.6 }, END_STEPS = 11;
+// At each end of the terrace three level treads go out along it, and from the last one a paved slope falls to the lawn.
+const ARC = { a: -9, r: 35 }, FRONT = { treads: 2, tread: 0.7, end: 0.3, rise: 0.15, half: 13.6 };
+const END_STEPS = FRONT.treads + 1, BANK_OUT = 17; // the slope ends at this |b|
 const END_FROM = 20;                         // the terrace is wider than the rows from here
 const FRONT_EDGE = 33;                       // the gravel apron runs out to here
 // The side stairs: the middle of each, as |b|, along a; their half width and the width of the kerb walls; their height.
@@ -89,7 +90,7 @@ function layout(heightAt) {
   // Steps: a row of cells for each step k, each cell four plan corners [inner, inner, outer, outer] with the height
   // `from` of its inner edge, `h` of its outer, and `level`, the height each corner is drawn at. A step is drawn level;
   // where the ground is higher it lies on that. Neighbouring cells share corners, so they meet without a gap or a drop.
-  const flight = (cells, count, steps, meet) => {
+  const flight = (cells, count, steps) => {
     const out = [];
     for (let k = 1; k <= steps; k++) {
       const height = COURT - FRONT.rise * k;
@@ -99,8 +100,7 @@ function layout(heightAt) {
         const before = k > 1 ? out[k - 2][j].h : [COURT, COURT];
         // the inner edge is the outer edge of the step before
         const from = k > 1 ? [before[1], before[0]] : before;
-        // the last step at the ends comes down to the ground itself
-        const h = [pts[2], pts[3]].map(p => Math.min(COURT, Math.max(k === meet ? -Infinity : height, G(...p) + 0.06)));
+        const h = [pts[2], pts[3]].map(p => Math.min(COURT, Math.max(height, G(...p) + 0.06)));
         const ground = sample(pts, Math.max);
         // drawn as a level tread where that clears the ground, and as the walked slope where it does not
         const tread = Math.min(...h) > ground + 0.005 && Math.abs(h[0] - h[1]) < 1e-6;
@@ -113,35 +113,52 @@ function layout(heightAt) {
   };
   const FRONT_CELLS = 16;
   const frontSteps = flight((k, j) => [onArc(k - 1, j / FRONT_CELLS), onArc(k - 1, (j + 1) / FRONT_CELLS), onArc(k, (j + 1) / FRONT_CELLS), onArc(k, j / FRONT_CELLS)], FRONT_CELLS, FRONT.treads);
-  const END_CELLS = 3;
+  const END_CELLS = 1; // one level tread from the wall at the back to where the front steps come in
   const endSteps = [1, -1].map(s => flight((k, j) => {
     const at = (i, t) => [lerp(END_FROM, corner(i)[0], t), s * sideB(i)];
     return [at(k - 1, j / END_CELLS), at(k - 1, (j + 1) / END_CELLS), at(k, (j + 1) / END_CELLS), at(k, j / END_CELLS)];
-  }, END_CELLS, END_STEPS, END_STEPS));
+  }, END_CELLS, END_STEPS));
 
-  // The gravel apron: from the foot of the lowest front step, and from the fronts of the end steps that reach past it,
-  // down to the ground at the front edge. Its inner edge takes the heights of what it meets.
-  const [south, north] = endSteps, past = rows => rows.slice(FRONT.treads).map(row => row[END_CELLS - 1]);
-  const foot = COURT - FRONT.rise * (FRONT.treads + 1);
-  const inner = [
-    ...past(north).reverse().map(c => [c.pts[2], c.pts[1], c.level[2], c.level[1]]),
-    ...frontSteps[FRONT.treads - 1].map(c => [c.pts[3], c.pts[2], Math.min(c.h[1], foot), Math.min(c.h[0], foot)]),
-    ...past(south).map(c => [c.pts[1], c.pts[2], c.level[1], c.level[2]]),
-  ];
-  const out = p => [FRONT_EDGE, p[1] * 1.006];
+  // Gravel that falls from an edge [p, q], at the heights hp and hq, to the ground along the line `out` gives: in runs,
+  // far enough over the ground that no crease in it comes through between two corners.
   const APRON_RUNS = 6;
-  const apron = [];
-  for (const [p, q, hp, hq] of inner) {
+  const fall = (cells, p, q, hp, hq, out) => {
     const lay = (from, h, f) => {
       const pt = [lerp(from[0], out(from)[0], f), lerp(from[1], out(from)[1], f)];
-      // far enough over the ground that no crease in it comes through between two corners
       return [pt, f === 0 ? h : Math.max(G(...pt) + 0.085, lerp(h, G(...out(from)) + 0.05, f))];
     };
     for (let i = 1; i <= APRON_RUNS; i++) {
       const corners = [lay(p, hp, (i - 1) / APRON_RUNS), lay(q, hq, (i - 1) / APRON_RUNS), lay(q, hq, i / APRON_RUNS), lay(p, hp, i / APRON_RUNS)];
-      apron.push({ pts: corners.map(c => c[0]), level: corners.map(c => c[1]) });
+      cells.push({ pts: corners.map(c => c[0]), level: corners.map(c => c[1]) });
     }
-  }
+  };
+
+  // The slopes at the ends of the terrace, from the last tread out to the lawn; and the edge of each toward the road,
+  // which the front apron takes up.
+  const apron = [], foot = COURT - FRONT.rise * (FRONT.treads + 1), reach = corner(END_STEPS)[0];
+  const BANK_COLUMNS = 3;
+  const banks = [1, -1].map(s => {
+    const cells = [];
+    for (let j = 0; j < BANK_COLUMNS; j++) {
+      const p = [lerp(END_FROM, reach, j / BANK_COLUMNS), s * sideB(END_STEPS)], q = [lerp(END_FROM, reach, (j + 1) / BANK_COLUMNS), s * sideB(END_STEPS)];
+      fall(cells, p, q, foot, foot, v => [v[0], s * BANK_OUT]);
+    }
+    apron.push(...cells);
+    return cells.slice(-APRON_RUNS); // the column nearest the road, from the tread outward
+  });
+
+  // The front apron: from the foot of the lowest front step, the fronts of the lowest end treads and the edges of the
+  // slopes, down to the ground at the front edge. Its inner edge takes the heights of what it meets.
+  const [south, north] = endSteps, past = rows => rows.slice(FRONT.treads).map(row => row[END_CELLS - 1]);
+  const [southBank, northBank] = banks;
+  const inner = [
+    ...[...northBank].reverse().map(c => [c.pts[2], c.pts[1], c.level[2], c.level[1]]),
+    ...past(north).reverse().map(c => [c.pts[2], c.pts[1], c.level[2], c.level[1]]),
+    ...frontSteps[FRONT.treads - 1].map(c => [c.pts[3], c.pts[2], Math.min(c.h[1], foot), Math.min(c.h[0], foot)]),
+    ...past(south).map(c => [c.pts[1], c.pts[2], c.level[1], c.level[2]]),
+    ...southBank.map(c => [c.pts[1], c.pts[2], c.level[1], c.level[2]]),
+  ];
+  for (const [p, q, hp, hq] of inner) fall(apron, p, q, hp, hq, v => [FRONT_EDGE, v[1] * 1.006]);
 
   // The side stairs: points along each, with a height that never falls on the way up and stays above the ground.
   const stairs = [1, -1].map(s => {
@@ -222,14 +239,15 @@ const FRONT_WALL = [rect(-12.4, COURTYARD.front, -COURTYARD.narrow, COURTYARD.na
   ...[1, -1].map(s => [[COURTYARD.front, s * (COURTYARD.narrow - 0.4)], [LANDING.from, s * (COURTYARD.half - 0.4)], [LANDING.from, s * COURTYARD.half], [COURTYARD.front, s * COURTYARD.narrow]])];
 const courtyardHalf = a => between([[COURTYARD.front, COURTYARD.narrow], [LANDING.from, COURTYARD.half]], a);
 const courtyard = [[COURTYARD.front, -COURTYARD.narrow], [LANDING.from, -COURTYARD.half], [0, -COURTYARD.half], [0, COURTYARD.half], [LANDING.from, COURTYARD.half], [COURTYARD.front, COURTYARD.narrow]];
-// The wall that closes the back of the steps at the end of the terrace, in three pieces that step down with them.
-const END_BACK = s => {
-  const from = stairB(END_FROM - 0.35) + STAIR_HALF + KERB, to = FRONT.half + FRONT.end * END_STEPS;
-  return [0, 1, 2].map(i => {
-    const b0 = lerp(from, to, i / 3), b1 = lerp(from, to, (i + 1) / 3);
-    const step = Math.max(0, Math.floor((b0 - FRONT.half) / FRONT.end));
-    return { plan: rect(END_FROM - 0.35, END_FROM, s * b0, s * b1), top: COURT - FRONT.rise * step + 0.45 };
-  });
+// The wall that closes the back of the steps and the slope at the end of the terrace, in three pieces that step down
+// with them.
+const END_BACK = (s, G) => {
+  const from = stairB(END_FROM - 0.35) + STAIR_HALF + KERB, edge = FRONT.half + FRONT.end * END_STEPS;
+  const foot = COURT - FRONT.rise * END_STEPS, out = G(END_FROM, s * BANK_OUT) + 0.085;
+  const cuts = [from, edge, (edge + BANK_OUT) / 2, BANK_OUT];
+  // as high as what stands behind each piece where it begins, and a little over
+  const behind = [COURT - FRONT.rise, foot, lerp(foot, out, 0.5)];
+  return behind.map((h, i) => ({ plan: rect(END_FROM - 0.35, END_FROM, s * cuts[i], s * cuts[i + 1]), top: h + 0.45 }));
 };
 const pylonPlan = (s, [a, inner, outer]) => [[a - 0.5, s * inner], [a + 0.25, s * inner], [a + 0.5, s * outer], [a - 0.5, s * outer]];
 // The road face of a pylon is a little out of square: its a at this b.
@@ -256,7 +274,7 @@ function collision({ heightAt }) {
     for (let i = 0; i < 3; i++) rings.push(low(ringOf(courtWall(s, i)), COURT + 0.8, COURT - 1.2));
     rings.push(low(ringOf(returnWall(s)), PARAPET, TERRACE - 1));
     rings.push(low(ringOf(bed(s)), FORECOURT + 1.3));
-    for (const { plan, top } of END_BACK(s)) rings.push(low(ringOf(plan), top, top - 2.4));
+    for (const { plan, top } of END_BACK(s, L.G)) rings.push(low(ringOf(plan), top, top - 2.4));
     rings.push(low(ringOf(LANDING_KERB(s)), FORECOURT + 0.3));
   }
   rings.push(low(ringOf(faceWall()), PARAPET, TERRACE - 1));
@@ -776,7 +794,7 @@ function stairs(M, C, L) {
     block(M, rect(q.a - 0.05, q.a - 0.015, b(q.a) - 0.018, b(q.a) + 0.018), hi + cap, q.h + 0.9 - RAIL, C.rail);
   }
   // the low wall that closes the back of the steps at each end of the terrace
-  for (const s of [-1, 1]) for (const { plan, top } of END_BACK(s)) wall(M, C, plan, L.sample(plan, Math.min) - 0.3, top, C.dark, 0);
+  for (const s of [-1, 1]) for (const { plan, top } of END_BACK(s, L.G)) wall(M, C, plan, L.sample(plan, Math.min) - 0.3, top, C.dark, 0);
   for (const { plan, top } of L.corners) wall(M, C, plan, L.sample(plan, Math.min) - 0.3, top, C.dark, 0);
 }
 
