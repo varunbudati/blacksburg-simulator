@@ -7,10 +7,16 @@ import { palette } from '../../src/world/look.js';
 const flat = () => ({ heightAt: () => 0, resolve: (x, z) => [x, z], worldBounds: { minX: -1e5, maxX: 1e5, minZ: -1e5, maxZ: 1e5 } });
 const EAST = Math.PI / 2; // view yaw: forward is +x
 
+// How high a foot really is, from what the shader is given (the leg's angle, its lift and the figure's bob), not from any
+// flag the gait code sets. Below GROUND it is on the ground.
+const GROUND = 0.003;
+const footY = (p, k) => LEG * (1 - Math.cos(p['leg' + k])) + p['lift' + k] + p.bob;
+const footF = (p, k) => LEG * Math.sin(p['leg' + k]);
+
 // Drive the real movement rule through a schedule of [seconds, intent], reading the pose the way the avatar does, and
-// return every run of frames in which one foot is the planted one: how far that foot moved against the ground, and how far
-// the body went in the meantime.
-function runs(schedule, fps = 60) {
+// return every run of frames in which one foot is on the ground: how far that foot moved against the ground, and how far
+// the body went in the meantime. Runs with less body travel than minDist are left out.
+function runs(schedule, fps = 60, minDist = 0.1) {
   const env = flat(), pose = {}, out = [];
   let s = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25 };
   const open = { L: null, R: null };
@@ -21,15 +27,15 @@ function runs(schedule, fps = 60) {
       s = stepPlayer(s, intent, EAST, 1 / fps, env);
       poseFromState(pose, s);
       for (const k of ['L', 'R']) {
-        if (!pose['planted' + k]) { close(k); continue; }
-        const w = s.x + pose['footF' + k]; // where that foot is on the ground
+        if (footY(pose, k) >= GROUND) { close(k); continue; }
+        const w = s.x + footF(pose, k); // where that foot is on the ground
         const r = open[k] || (open[k] = { x0: s.x, min: w, max: w, last: s.x, t });
         r.min = Math.min(r.min, w); r.max = Math.max(r.max, w); r.last = s.x;
       }
     }
   }
   close('L'); close('R');
-  return out.filter(r => r.dist > 0.1);
+  return out.filter(r => r.dist >= minDist);
 }
 
 const go = (run = false) => ({ moveX: 0, moveZ: 1, run });
@@ -52,13 +58,12 @@ for (const [name, schedule, steps] of [
 for (const [name, run] of [['WALK', false], ['RUN', true]]) {
   test(`feet don't slide through a stop begun at any moment of the cycle at ${name}`, () => {
     const cycle = 2 * (run ? MOVE.STRIDE_RUN : MOVE.STRIDE_WALK) / (run ? MOVE.RUN : MOVE.WALK); // seconds
-    let worst = 0, settleWorst = 0;
     for (const fps of [30, 60, 144]) {
       for (let j = 0; j < 40; j++) {
         const go1 = 3 + Math.round(cycle * j / 40 * fps) / fps;
-        const r = runs([[0.2, still], [run ? 1 : 0.1, go(false)], [go1, go(run)], [2.5, still]], fps);
+        const r = runs([[0.2, still], [run ? 1 : 0.1, go(false)], [go1, go(run)], [2.5, still]], fps, 0); // every run counts: a settling foot drags while the body is still
         assert.ok(r.length >= 4, `${r.length} planted steps`);
-        for (const x of r) { worst = Math.max(worst, x.slide); assert.ok(x.slide < 0.02, `${fps} fps, offset ${j}: slid ${x.slide.toFixed(3)} m`); }
+        for (const x of r) assert.ok(x.slide < 0.02, `${fps} fps, offset ${j}: slid ${x.slide.toFixed(3)} m`);
         // standing: from the moment the body is nearly still, within 0.5 s
         const env = flat(); let s = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
         const sched = [[0.2, still], [run ? 1 : 0.1, go(false)], [go1, go(run)], [2.5, still]];
@@ -73,12 +78,10 @@ for (const [name, run] of [['WALK', false], ['RUN', true]]) {
           acc += secs;
         }
         assert.ok(stoodAt > 0 && stoodAt - stillAt <= 0.5 + 1 / fps, `${fps} fps, offset ${j}: still at ${stillAt}, standing at ${stoodAt}`);
-        settleWorst = Math.max(settleWorst, stoodAt - stillAt);
         const p = {}; poseFromState(p, s);
         assert.ok(Math.abs(p.footFL) < 1e-9 && Math.abs(p.footFR) < 1e-9, 'feet together at the end');
       }
     }
-    globalThis.__stop = { ...(globalThis.__stop || {}), [name]: [worst, settleWorst] };
   });
 }
 
@@ -210,19 +213,21 @@ test('after a stop the figure is standing: step 0, the feet together, the body s
 
 for (const [name, run] of [['WALK', false], ['RUN', true]]) {
   test(`blocked by a wall at ${name}: standing within 0.4 s, not frozen mid-stride`, () => {
+    for (const fps of [30, 60, 144]) for (let j = 0; j < 20; j++) {
     // a wall at x = 10: the move is resolved against it, but the velocity (as in the game) is left alone
     const env = { ...flat(), resolve: (x, z) => [Math.min(x, 10), z] };
-    let st = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
+    let st = { x: -j * 0.11, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
     let hitAt = -1;
-    for (let i = 0; i < 600 && hitAt < 0; i++) { st = stepPlayer(st, go(run), EAST, 1 / 60, env); if (st.x >= 10 - 1e-9) hitAt = i; }
+    for (let i = 0; i < 10 * fps && hitAt < 0; i++) { st = stepPlayer(st, go(run), EAST, 1 / fps, env); if (st.x >= 10 - 1e-9) hitAt = i; }
     assert.ok(hitAt > 0, 'reached the wall');
     let stoodAt = -1;
-    for (let i = 0; i < 120; i++) { st = stepPlayer(st, go(run), EAST, 1 / 60, env); if (st.step === 0 && stoodAt < 0) stoodAt = i; }
-    assert.ok(stoodAt >= 0 && (stoodAt + 1) / 60 <= 0.4, `stood after ${(stoodAt + 1) / 60} s`);
+    for (let i = 0; i < 2 * fps; i++) { st = stepPlayer(st, go(run), EAST, 1 / fps, env); if (st.step === 0 && stoodAt < 0) stoodAt = i; }
+    assert.ok(stoodAt >= 0 && (stoodAt + 1) / fps <= 0.385, `stood after ${(stoodAt + 1) / fps} s`);
     assert.equal(st.step, 0, 'still standing while the key is held');
     const p = {};
     limbPose(p, st.phase, st.step);
     assert.ok(Math.abs(p.footFL) < 1e-9 && Math.abs(p.footFR) < 1e-9, 'feet together');
+    }
   });
 }
 
@@ -239,11 +244,114 @@ test('the step follows the speed actually achieved, not the speed asked for', ()
 
 for (const [name, run] of [['WALK', false], ['RUN', true]]) {
   test(`released just short of a wall at ${name}: standing within 0.4 s`, () => {
+    for (const fps of [30, 60, 144]) for (let j = 0; j < 20; j++) {
     const env = { ...flat(), resolve: (x, z) => [Math.min(x, 10), z] };
-    let st = { x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
-    for (let i = 0; i < 600 && st.x < 10 - 0.02; i++) st = stepPlayer(st, go(run), EAST, 1 / 60, env);
+    let st = { x: -j * 0.11, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0 };
+    for (let i = 0; i < 10 * fps && st.x < 10 - 0.02; i++) st = stepPlayer(st, go(run), EAST, 1 / fps, env);
     let stoodAt = -1;
-    for (let i = 0; i < 120; i++) { st = stepPlayer(st, still, EAST, 1 / 60, env); if (st.step === 0 && stoodAt < 0) stoodAt = (i + 1) / 60; }
-    assert.ok(stoodAt > 0 && stoodAt <= 0.4, `stood after ${stoodAt} s`);
+    for (let i = 0; i < 2 * fps; i++) { st = stepPlayer(st, still, EAST, 1 / fps, env); if (st.step === 0 && stoodAt < 0) stoodAt = (i + 1) / fps; }
+    assert.ok(stoodAt > 0 && stoodAt <= 0.385, `stood after ${stoodAt} s`);
+    }
   });
 }
+
+const rest = (extra = {}) => ({ x: 0, y: 0, z: 0, yaw: EAST, vx: 0, vz: 0, phase: 0.25, step: 0, settle: null, settleT: 0, ...extra });
+const isStepping = s => s.step > 0 && !s.settle;
+
+// The furthest either foot moves relative to the hip in one 1/60 s frame of a schedule of [frames, intent].
+function worstJump(schedule, env = flat(), view = EAST, s = rest()) {
+  const p = {}; let was = null, worst = 0;
+  for (const [n, it] of schedule) {
+    for (let i = 0; i < n; i++) {
+      s = stepPlayer(s, it, view, 1 / 60, env);
+      poseFromState(p, s);
+      const now = ['L', 'R'].map(k => [footF(p, k), footY(p, k) - p.bob]);
+      if (was) for (let k = 0; k < 2; k++) worst = Math.max(worst, Math.hypot(now[k][0] - was[k][0], now[k][1] - was[k][1]));
+      was = now;
+    }
+  }
+  return worst;
+}
+
+// A wall across the way north, for a player facing north (view 0).
+const northWall = { ...flat(), resolve: (x, z, r) => [x, Math.max(z, -5 + r)] };
+const back = run => ({ moveX: 0, moveZ: -1, run });
+const POP = 0.2;
+
+for (const [name, run] of [['WALK', false], ['RUN', true]]) {
+  const cycle = Math.ceil(60 * 2 * strideAt(run ? MOVE.RUN : MOVE.WALK) / (run ? MOVE.RUN : MOVE.WALK)); // frames
+  const sweep = (what, make, env, view) => {
+    for (let j = 0; j <= cycle; j++) {
+      const m = worstJump(make(j), env, view);
+      assert.ok(m <= POP, `${what}, offset ${j}: a foot jumped ${m.toFixed(3)} m in a frame`);
+    }
+  };
+  test(`no pops at ${name}: steady, starting, stopping, reversing, changing pace, turning`, () => {
+    sweep('stop', j => [[20, still], [120 + j, go(run)], [60, still]]);
+    sweep('short start', j => [[1 + j, go(run)], [60, still]]);
+    sweep('reversal', j => [[120 + j, go(run)], [90, back(run)], [60, still]]);
+    sweep('strafe', j => [[120 + j, go(run)], [90, { moveX: 1, moveZ: 0, run }], [60, still]]);
+    sweep('change of pace', j => [[120 + j, go(run)], [90, go(!run)], [60, still]]);
+  });
+  test(`no pops at ${name}: setting off again at any moment of a stop`, () => {
+    for (let gap = 1; gap <= 50; gap++) {
+      for (const next of [go(run), go(!run), back(run), { moveX: 0, moveZ: 0.12, run: false }]) {
+        sweep(`off again after ${gap} frames`, j => [[120 + j, go(run)], [gap, still], [60, next], [40, still]]);
+      }
+    }
+  });
+  test(`no pops at ${name}: into a wall, head-on and at an angle`, () => {
+    for (const side of [0, 0.01, 0.03, 0.06, 0.1, 0.15, 0.3, 0.7]) {
+      for (let j = 0; j <= cycle; j++) {
+        const m = worstJump([[240, { moveX: side, moveZ: 1, run }], [60, still]], northWall, 0, rest({ z: j * 0.05, yaw: 0 }));
+        assert.ok(m <= POP, `side ${side}, start ${j}: a foot jumped ${m.toFixed(3)} m in a frame`);
+      }
+    }
+  });
+  test(`no flicker against a wall at ${name}`, () => {
+    for (const slide of [0.06, 0.1, 0.15, 0.2, 0.25, 0.29]) { // the speed left over along the wall, m/s
+      const side = slide / (run ? MOVE.RUN : MOVE.WALK);
+      const it = { moveX: side, moveZ: Math.sqrt(1 - side * side), run };
+      const times = [60, 144].map(fps => {
+        let s = rest({ yaw: 0 }), contact = -1, on = false; const at = [];
+        for (let i = 1; i <= 6 * fps; i++) {
+          s = stepPlayer(s, it, 0, 1 / fps, northWall);
+          if (contact < 0 && s.z <= -5 + MOVE.RADIUS + 1e-9) { contact = i / fps; on = isStepping(s); continue; }
+          if (contact >= 0 && isStepping(s) !== on) { on = !on; at.push(i / fps - contact); }
+        }
+        assert.ok(contact > 0 && contact < 3, 'reached the wall');
+        assert.ok(at.length <= 2 * (6 - contact), `${fps} fps, ${slide} m/s: ${(at.length / (6 - contact)).toFixed(1)} switches a second`);
+        for (const t0 of at) assert.ok(at.filter(t => t >= t0 && t < t0 + 1).length <= 2, `${fps} fps: more than two switches within a second`);
+        return at;
+      });
+      assert.equal(times[0].length, times[1].length, 'the same switches at 60 and 144 fps');
+      times[0].forEach((t, i) => assert.ok(Math.abs(t - times[1][i]) < 2 / 60, `switch ${i}: ${t} s against ${times[1][i]} s`));
+    }
+  });
+}
+
+test('a foot that settles is really lifted: it clears the ground by a few centimetres', () => {
+  for (const run of [false, true]) {
+    for (let j = 0; j < 40; j++) {
+      let s = rest(); const p = {}, top = { L: 0, R: 0 };
+      for (let i = 0; i < 120 + j; i++) s = stepPlayer(s, go(run), EAST, 1 / 60, flat());
+      for (let i = 0; i < 60 && !s.settle; i++) s = stepPlayer(s, still, EAST, 1 / 60, flat());
+      poseFromState(p, s);
+      const far = { L: Math.abs(footF(p, 'L')) > 0.02, R: Math.abs(footF(p, 'R')) > 0.02 };
+      while (s.settle) {
+        poseFromState(p, s);
+        for (const k of ['L', 'R']) { top[k] = Math.max(top[k], footY(p, k)); assert.ok(footY(p, k) > -1e-9, 'not under the ground'); }
+        s = stepPlayer(s, still, EAST, 1 / 60, flat());
+      }
+      for (const k of ['L', 'R']) if (far[k]) assert.ok(top[k] > 0.03, `foot ${k} rose ${top[k].toFixed(3)} m`);
+    }
+  }
+});
+
+test('a gentle push of the stick walks, and never stands gliding', () => {
+  for (const moveZ of [0.09, 0.12, 0.2, 0.5]) {
+    let s = rest(), stood = 0;
+    for (let i = 0; i < 300; i++) { s = stepPlayer(s, { moveX: 0, moveZ, run: false }, EAST, 1 / 60, flat()); if (i > 30 && !isStepping(s)) stood++; }
+    assert.equal(stood, 0, `${moveZ}: ${stood} frames gliding`);
+  }
+});

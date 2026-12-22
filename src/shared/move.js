@@ -1,8 +1,8 @@
 // move.js: the one movement rule, shared by the game, the bake tools and the tests. Pure: no DOM, no three.js.
 //
 // stepPlayer(state, intent, viewYaw, dt, env) -> new state
-//   state   { x, y, z, yaw, vx, vz, phase, step, settle, settleT }  (the last three are the walk animation and optional on
-//           input: 0, null, 0 = standing)
+//   state   { x, y, z, yaw, vx, vz, phase, step, settle, settleT, from, held }  (the last five are the walk animation and
+//           optional on input: 0, null, 0, null, 0 = standing)
 //   intent  { moveX, moveZ, ... }  moveX and moveZ run -1 to 1, with right and forward positive
 //   env     { heightAt(x, z), resolve(x, z, r) -> [x, z], worldBounds, inside(x, z)? }
 //           `inside`, when given, is true where the player may not stand: a piece of the move that would end there from
@@ -10,22 +10,30 @@
 // World axes: +x east, +z south. viewYaw 0 looks north and grows clockwise seen from above, so forward is
 // (sin viewYaw, -cos viewYaw) and right is (cos viewYaw, sin viewYaw).
 
-import { GAIT, REST_PHASE, dutyOf, beginSettle } from './gait.js';
+import { GAIT, REST_PHASE, beginSettle, beginWalk, walkEased } from './gait.js';
 
 export const MOVE = {
   WALK: 3.6, RUN: 7.2, RADIUS: 0.35, EYE: 1.65, ACCEL: 12, SUBSTEP: 0.3, DT_MAX: 0.05, STRIDE_WALK: GAIT.STRIDE_WALK, STRIDE_RUN: GAIT.STRIDE_RUN, STEP_UP: 0.45,
 };
 
 // The walk animation is bookkeeping only: nothing below changes where the player goes (the position and velocity follow
-// the exact-integral rule whatever `phase`, `step` and `settle` are). `step` is the length of the step being taken, fixed
-// when a foot lands, so the foot on the ground holds still however the speed changes during the step; strideAt(speed)
-// is the length a step has at that speed (about 1.05 m at WALK and 1.45 m at RUN, so the cadence stays near 3.4 steps a
-// second walking and 5 running). `phase` advances by distance over two steps. At rest `step` is 0 and the phase is at
-// mid-stance (REST_PHASE). When the body stops, or is blocked, `settle` holds the pose to be played back (see gait.js):
-// the feet that are not under the hip are lifted and set down, taking `settleT` seconds.
+// the exact-integral rule whatever the animation fields are). The figure is in one of three states:
+//  - standing: `step` 0, the phase at mid-stance (REST_PHASE).
+//  - walking: `step` is the length of the step being taken and `phase` advances by distance over two steps, so the foot on
+//    the ground holds still. The length follows strideAt(the speed achieved), about 1.05 m at WALK and 1.45 m at RUN (3.4
+//    and 5 steps a second), and changes only at mid-stance, when both feet are under the hip, so neither foot jumps. While
+//    the player is letting go it stays as it is. The first step is one of the wanted pace; `from` is the pose the figure
+//    set off from, until that step has left it behind (see gait.js).
+//  - settling: `settle` holds the pose the figure stopped in, and it is stepped back to standing over `settleT` seconds.
+// Walking turns into settling when a let-go body is nearly still, or when the body has been held up (slower than
+// HELD_SPEED although the player wants to go) for HELD_TIME seconds; `held` counts them. Setting off takes GO_SPEED, which
+// is faster, so a player sliding slowly along a wall stands instead of starting and stopping, at any frame rate.
 export { REST_PHASE };
-const REST_SPEED = 0.3;     // below this wanted speed the player is letting go; below this achieved speed they are blocked
-const SETTLE_SPEED = 0.15;  // once the body is slower than this after a release, the figure settles to standing
+const REST_SPEED = 0.3;     // below this wanted speed the player is letting go
+const SETTLE_SPEED = 0.1;   // once a let-go body is slower than this, the figure settles to standing
+const HELD_SPEED = 0.3, GO_SPEED = 0.5; // m/s achieved; for a slow push of the stick, these shares of the wanted speed:
+const HELD_SHARE = 0.5, GO_SHARE = 0.75;
+const HELD_TIME = 0.05;     // longer than the dip through zero when the player turns back
 
 export function strideAt(speed) {
   const { WALK, RUN, STRIDE_WALK, STRIDE_RUN } = MOVE;
@@ -56,7 +64,7 @@ export function stepPlayer(state, intent, viewYaw, dt, env) {
   const tx = (mz * sy + mx * cy) * speed;
   const tz = (-mz * cy + mx * sy) * speed;
 
-  const wanted = Math.hypot(tx, tz), v0 = Math.hypot(state.vx, state.vz);
+  const wanted = Math.hypot(tx, tz);
 
   // v eases toward the target; the distance covered is the exact integral of that curve, so frame rate does not matter.
   const e = Math.exp(-ACCEL * dt);
@@ -92,27 +100,36 @@ export function stepPlayer(state, intent, viewYaw, dt, env) {
 
   // The walk cycle (bookkeeping for the figure only; nothing here feeds back into x, z, vx or vz).
   let step = state.step || 0, phase = state.phase, settle = state.settle || null, settleT = state.settleT || 0;
-  const letGo = wanted < REST_SPEED, active = wanted >= REST_SPEED && va > 0.05;
-  if (dt < 1e-4) {
-    // a zero-length frame (the browser can repeat one): nothing moved, so nothing to learn about the walk
-  } else if (settle && active) { settle = null; settleT = 0; step = 0; phase = REST_PHASE; } // set off again before standing: start from the pose
-  else if (settle) {
-    settleT += dt;
-    if (settleT >= settle.total) { settle = null; settleT = 0; step = 0; phase = REST_PHASE; }
-  } else if (step === 0) {
-    if (active) { step = strideAt(Math.max(va, wanted)); phase += moved / (2 * step); } // starting from rest: a step of the wanted pace
-  } else if ((va < REST_SPEED && (!letGo || v0 > 2 * REST_SPEED)) || (letGo && Math.hypot(vxo, vzo) < SETTLE_SPEED)) {
-    settle = beginSettle(phase, step); settleT = 0; // blocked, or the body has come to rest
-  } else {
-    // a foot lands at the start of each contact; the next step's length is fixed then
-    const duty = dutyOf(step), before = Math.floor((phase - (0.25 - duty / 2)) * 2);
-    phase += moved / (2 * step);
-    if (Math.floor((phase - (0.25 - duty / 2)) * 2) !== before) step = strideAt(va) || step;
+  let from = state.from || null, held = state.held || 0;
+  const letGo = wanted < REST_SPEED;
+  const setsOff = !letGo && va >= Math.min(GO_SPEED, GO_SHARE * wanted), isHeld = va < Math.min(HELD_SPEED, HELD_SHARE * wanted);
+  if (dt >= 1e-4) { // in a zero-length frame (the browser can repeat one) nothing moved, so there is nothing to learn
+    if ((settle || step === 0) && setsOff) {
+      ({ phase, step, from } = beginWalk({ phase, step, settle, settleT }, strideAt(Math.max(va, wanted))));
+      settle = null; settleT = 0; held = 0;
+    }
+    if (settle) {
+      settleT += dt;
+      if (settleT >= settle.total - 1e-9) { settle = null; settleT = 0; step = 0; phase = REST_PHASE; }
+    } else if (step > 0) {
+      // advance by the distance moved, stopping at each mid-stance on the way to set the length of the next step
+      for (let left = moved, i = 0; left > 0 && i < 50; i++) {
+        const mid = REST_PHASE + (Math.floor((phase - REST_PHASE) * 2 + 1e-9) + 1) / 2, d = (mid - phase) * 2 * step;
+        if (left < d) { phase += left / (2 * step); break; }
+        phase = mid; left -= d;
+        if (!letGo && !isHeld && !from) step = strideAt(va);
+      }
+      if (from && walkEased(from, phase)) from = null;
+      held = !letGo && isHeld ? held + dt : 0;
+      if (letGo ? va < SETTLE_SPEED : held >= HELD_TIME - 1e-9) {
+        settle = beginSettle({ phase, step, from }); settleT = 0; from = null; held = 0;
+      }
+    }
   }
 
   return {
     x, y: env.heightAt(x, z), z, yaw,
     vx: vxo, vz: vzo,
-    phase, step, settle, settleT,
+    phase, step, settle, settleT, from, held,
   };
 }
