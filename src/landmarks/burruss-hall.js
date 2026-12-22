@@ -7,7 +7,7 @@
 //   h  height above the front door's sill
 // What could not be seen (the roofs behind, both end walls, the rear) is kept plain, in the same stone.
 
-import { lerp, low, face, front, rear, side, edge, hash, Mesh3, coursed } from './shared.js';
+import { lerp, low, face, front, rear, side, edge, hash, Mesh3, coursed, hokieStone, HOKIE_MIX } from './shared.js';
 
 const COS = 0.729, SIN = 0.6845;                  // the front runs 43 degrees off north
 const OX = -102.956, OZ = -119.525;               // where u = 0, d = 0 is in the world
@@ -145,10 +145,9 @@ function colours(THREE, palette) {
   const c = v => new THREE.Color(v);
   const mix = (a, b, t) => c(a).lerp(c(b), t);
   const dim = (v, k) => c(v).multiplyScalar(k);
-  // pale cool grey: the wall tone lightened with limestone and cooled with sky
-  const stone = mix(palette.wall, palette.skyMid, 0.22).lerp(c(palette.trim), 0.36).multiplyScalar(1.05);
+  const [stone, blue, tan, rose] = hokieStone(THREE, palette);
   return {
-    stone, blue: stone.clone().lerp(c(palette.roof), 0.16), tan: c(palette.wallAlt).lerp(stone, 0.6), rose: c(palette.wallRose).lerp(stone, 0.65),
+    stone, blue, tan, rose,
     cap: stone.clone().lerp(c(palette.trim), 0.35),
     trim: c(palette.trim), shade: mix(palette.trim, palette.base, 0.45), carve: mix(palette.trim, palette.base, 0.75),
     carved: mix(palette.trim, palette.wallAlt, 0.55), base: c(palette.base), roof: c(palette.roof), flat: mix(palette.roof, palette.trim, 0.25),
@@ -160,7 +159,7 @@ function colours(THREE, palette) {
 }
 
 // Shares of grey, blue-grey, tan and rose blocks: few warm ones in front, many behind and at the ends.
-const FRONT_MIX = [0.66, 0.2, 0.1, 0.04], BACK_MIX = [0.44, 0.2, 0.25, 0.11];
+const FRONT_MIX = HOKIE_MIX, BACK_MIX = [0.44, 0.2, 0.25, 0.11];
 
 const FRAME = { ox: OX, oz: OZ, cos: COS, sin: SIN, y0: SILL };
 

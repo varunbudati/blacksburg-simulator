@@ -145,7 +145,7 @@ async function main() {
       const [px, pz] = projector.toWorld(place.lat, place.lon);
       await streamer.ensureNear(px, pz);
       // A landmark says where it is best seen from; every other place is worked out from the map.
-      const { x, z, yaw } = (place.landmark && landmarks.spawn(place.landmark)) || arrivalPoint(place, projector, isBlocked);
+      const { x, z, yaw } = (place.landmark && landmarks.spawn(place.landmark, { aspect: camera.aspect })) || arrivalPoint(place, projector, isBlocked);
       // Without the tiles there are no walls to stand clear of, so the player stays put.
       if (streamer.tileState(px, pz) === 'failed' || streamer.tileState(x, z) === 'failed') {
         toast(`Couldn't load ${place.name}. Try again in a moment.`, 6000);

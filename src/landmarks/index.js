@@ -16,11 +16,17 @@ import warMemorial from './war-memorial.js';
 
 export const LANDMARKS = [burrussHall, warMemorial]; // add new modules here
 
+// A surface with its ring's bounds, which groundAt looks at before anything else.
+function boxed(deck) {
+  const xs = deck.ring.filter((_, i) => i % 2 === 0), zs = deck.ring.filter((_, i) => i % 2 === 1);
+  return { ...deck, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] };
+}
+
 // The record ids the generated buildings leave out (an id with a suffix _k is left out with its relation).
 export const landmarkSkipIds = (modules = LANDMARKS) => new Set(modules.flatMap(m => m.osmIds));
 
 // The streamer layer. `prepare` runs when a tile's data arrives and sets the landmark walls, surfaces and passage
-// heights; `build` makes the meshes; `spawn(id)` is where a jump to that landmark puts the player, or null; `list()` is
+// heights; `build` makes the meshes; `spawn(id, { aspect })` is where a jump to that landmark puts the player, or null; `list()` is
 // for __sim. A landmark's records lie in one tile (a unit test holds the data to that).
 export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e) => console.error(`landmark ${m.id} failed`, e) }) {
   const broken = new Set();             // modules that threw: the generated building stands in from then on
@@ -52,7 +58,7 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
           records[0].solid = { rings, gaps: [] };
           for (const rec of records.slice(1)) rec.solid = { rings: [], gaps: [] };
         }
-        if (decks) surfaces.push(...decks);
+        if (decks) surfaces.push(...decks.map(boxed));
         if (rings) low.push(...rings.filter(r => r.low));
         if (module.passageClear) { // this raises the camera's ceiling; collision only uses where the passage is
           for (const rec of records) {
@@ -106,11 +112,11 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
       group.traverse(o => { if (o.isMesh) o.geometry.dispose(); });
       for (const [module, object] of own.get(group) || []) if (shown.get(module) === object) shown.delete(module);
     },
-    spawn(id) {
+    spawn(id, view = {}) {
       const module = modules.find(m => m.id === id);
       if (!module?.spawn || broken.has(module)) return null;
       try {
-        return module.spawn(ctx([]));
+        return module.spawn({ ...ctx([]), ...view });
       } catch (e) {
         onError(module, e); // the building itself is unharmed: only the arrival falls back to the map's
         return null;

@@ -93,6 +93,16 @@ export class Mesh3 {
   }
 }
 
+// The grey Hokie Stone of the campus: pale cool grey, blue-grey, and a scatter of tan and rose blocks, as
+// [grey, blue, tan, rose], with the shares a wall seen from the front has of each.
+export const HOKIE_MIX = [0.66, 0.2, 0.1, 0.04];
+export function hokieStone(THREE, palette) {
+  const c = v => new THREE.Color(v);
+  // the wall tone lightened with limestone and cooled with sky
+  const grey = c(palette.wall).lerp(c(palette.skyMid), 0.22).lerp(c(palette.trim), 0.36).multiplyScalar(1.05);
+  return [grey, grey.clone().lerp(c(palette.roof), 0.16), c(palette.wallAlt).lerp(grey, 0.6), c(palette.wallRose).lerp(grey, 0.65)];
+}
+
 // Squared blocks in courses over a face from s0 to s1 and h0 to h1. `course` is the height of a course, `length` the
 // usual length of a block, `tone(k, shade)` the colour of a block: k is picked by the shares in `mix`, and `shade`
 // (0..1) says how light this block is.

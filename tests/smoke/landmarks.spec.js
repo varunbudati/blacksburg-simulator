@@ -146,7 +146,7 @@ test('a jump elsewhere and back builds it again, with nothing left behind', asyn
 
 // The Pylons: the memorial's own frame has a from the chapel door toward the road and b to the south-east.
 const WM = (a, b) => [141.15 + 0.775 * a + 0.632 * b, -128.25 - 0.632 * a + 0.775 * b];
-const COURT = 9.1;
+const COURT = 9.4;
 
 async function toMemorial(page) {
   await page.evaluate(() => window.__sim.teleport('war-memorial'));
@@ -181,30 +181,37 @@ test('the War Memorial is built, within its budget, and the player arrives on it
 const SMALL = { width: 320, height: 180 };
 const QUICK = '?quality=smooth';
 
-test('from the arrival no walk, in any of eight directions, drops over an edge', async ({ page }) => {
-  test.setTimeout(300_000);
+test('on a narrow screen the arrival is further back, so the rows still show', async ({ page }) => {
+  await page.setViewportSize({ width: 412, height: 839 });
+  await boot(page);
+  await toMemorial(page);
+  const s = await page.evaluate(() => window.__sim.state());
+  // a, from the chapel door toward the road: the wide arrival is under 29
+  expect(0.775 * (s.x - 141.15) - 0.632 * (s.z + 128.25)).toBeGreaterThan(34);
+});
+
+// The sweep of many starts and headings is a unit test; this shows that the game uses the same walls and surfaces.
+test('walking from the arrival, toward the Drillfield and to one side, never drops over an edge', async ({ page }) => {
+  test.setTimeout(240_000);
   await page.setViewportSize(SMALL);
   await boot(page, QUICK);
-  for (let k = 0; k < 8; k++) {
+  for (const turn of [0, Math.PI / 2]) {
     await toMemorial(page);
-    const worst = await page.evaluate(yaw => {
+    const worst = await page.evaluate(turn => {
       const sim = window.__sim;
-      sim.look(yaw, 0);
+      sim.look(sim.state().viewYaw + turn, 0);
       sim.setIntent({ moveZ: 1 });
-      let last = sim.state().y, worst = 0, still = 0;
+      let last = sim.state().y, worst = 0;
       for (let i = 0; i < 900; i++) {
         sim.step(1);
-        const { x, y, z, vx, vz } = sim.state();
+        const { y } = sim.state();
         worst = Math.max(worst, last - y);
         last = y;
-        // nothing is left to see once the walk is stopped by a wall, or is out on the lawn well clear of the memorial
-        still = Math.hypot(vx, vz) < 0.05 ? still + 1 : 0;
-        if (still > 20 || Math.hypot(x - 156.4, z + 142.7) > 36) break;
       }
       sim.setIntent(null);
       return worst;
-    }, (k * Math.PI) / 4);
-    expect(worst, `heading ${k * 45}`).toBeLessThanOrEqual(0.2);
+    }, turn);
+    expect(worst, `turned ${turn}`).toBeLessThanOrEqual(0.2);
   }
 });
 

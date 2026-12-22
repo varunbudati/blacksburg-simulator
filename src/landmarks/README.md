@@ -41,7 +41,8 @@ rebuilt when a neighbouring tile arrives, so keep a landmark's ground work withi
   Collision only uses where a passage runs, not how high it is.
 - `surfaces` returns decks and ramps the player can walk on: `{ ring, plane: [a, b, c] }`, with the height
   `a * x + b * z + c`. The player steps onto a surface no more than 0.45 m above their feet (`MOVE.STEP_UP`).
-- `spawn` is where a teleport to a place with `landmark: '<id>'` (see `src/ui/places.js`) puts the player.
+- `spawn` is where a teleport to a place with `landmark: '<id>'` (see `src/ui/places.js`) puts the player. `ctx.aspect` is
+  the view's width over its height: a narrow screen sees much less to the sides.
 
 World axes: +x is east, +z is south, y is up. Yaw 0 looks north and grows clockwise.
 

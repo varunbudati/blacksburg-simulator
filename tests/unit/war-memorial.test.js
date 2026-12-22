@@ -19,7 +19,7 @@ const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 const ID = 'w49151374';
 
-let store, layer, mesh, env;
+let store, layer, mesh, env, tree;
 before(() => {
   const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
@@ -39,6 +39,7 @@ before(() => {
   const group = layer.build(tiles.find(t => t.records.some(r => r.id === ID)));
   group.updateMatrixWorld(true);
   group.traverse(o => { if (o.isMesh) mesh = o; });
+  tree = rayTree(mesh.geometry);
   env = {
     heightAt: store.heightAt,
     resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
@@ -133,9 +134,9 @@ test('the reliefs are on the road faces, wider on the pylon at the road end of e
 });
 
 test('the court, the lower terrace and the forecourt are level and clear of the ground under them', () => {
-  assert.ok(COURT >= 9.1 && COURT < 9.2 && Math.abs(COURT - TERRACE - 0.6) < 1e-9, `${COURT} ${TERRACE}`);
+  assert.ok(Math.abs(COURT - 9.4) < 1e-9 && Math.abs(COURT - TERRACE - 0.6) < 1e-9, `${COURT} ${TERRACE}`);
   assert.ok(FORECOURT >= 4 && FORECOURT < 4.2, `${FORECOURT}`);
-  const flat = [[6.2, 24, -6.8, 6.8, COURT], [21.2, 23, -13, 13, COURT], [0.8, 4.8, -5.8, 5.8, TERRACE], [-11, -7, -8.5, 8.5, FORECOURT], [-6.5, -0.3, -3, 3, FORECOURT], [-6.4, -3.9, 3.3, 8.4, FORECOURT]];
+  const flat = [[6.2, 24, -6.8, 6.8, COURT], [21.2, 23, -13, 13, COURT], [0.8, 4.8, -5.8, 5.8, TERRACE], [-11, -7, -8.5, 8.5, FORECOURT], [-6.5, -0.3, -3, 3, FORECOURT], [-6.9, -5, -11.8, -9, FORECOURT], [-6.9, -5, 9, 11.8, FORECOURT], [-6.5, -5, -8.4, -3.3, FORECOURT]];
   for (const [a0, a1, b0, b1, level] of flat) {
     for (let a = a0; a <= a1; a += 0.37) {
       for (let b = b0; b <= b1; b += 0.41) {
@@ -146,36 +147,44 @@ test('the court, the lower terrace and the forecourt are level and clear of the 
   }
 });
 
+// The height of the first thing drawn under (x, y, z), or -Infinity.
+function drawnUnder(x, y, z) {
+  const h = tree([x, y, z], [1e-9, -1, 1e-9]);
+  const far = Math.min(h.front, h.back);
+  return far === Infinity ? -Infinity : y - far;
+}
+
+// The sweep for drops over an edge is in war-memorial-edges.test.js, so that the two run side by side.
 // Every place walked on: [a from, a to, |b| from, |b| to].
 const DECKS = [[6.2, 25.6, 0, 6.8], [21.3, 23, 8, 13.4], [0.8, 4.8, 0, 5.8], [-11, -1, 0, 2.4], [20.3, 20.8, 11.4, 13]];
 
 test('on every deck and stair the feet are close to what is drawn under them, and no lawn shows through', () => {
-  mesh.material.side = THREE.DoubleSide;
-  const down = new THREE.Vector3(0, -1, 0), bad = [];
+  const bad = [];
   const check = (a, b) => {
     const [x, z] = toWorld(a, b), ground = store.heightAt(x, z), feet = walked(a, b);
     if (feet < ground + 0.015) return; // on the ground itself
-    const h = new THREE.Raycaster(new THREE.Vector3(x, feet + 0.6, z), down, 0, 8).intersectObject(mesh)[0];
-    if (!h || h.point.y < ground || Math.abs(h.point.y - feet) > 0.25) bad.push(`${a.toFixed(2)}, ${b.toFixed(2)}: feet ${feet.toFixed(2)}, drawn ${h?.point.y.toFixed(2)}, ground ${ground.toFixed(2)}`);
+    const drawn = drawnUnder(x, feet + 0.6, z);
+    if (drawn < ground || Math.abs(drawn - feet) > 0.25) bad.push(`${a.toFixed(2)}, ${b.toFixed(2)}: feet ${feet.toFixed(2)}, drawn ${drawn.toFixed(2)}, ground ${ground.toFixed(2)}`);
   };
   // the decks, away from the pylons and the cenotaph
   for (const [a0, a1, b0, b1] of DECKS) for (const s of [1, -1]) for (let a = a0; a <= a1; a += 0.43) for (let b = b0; b <= b1; b += 0.47) if (!(a > 5.5 && a < 9.2 && b < 1.8)) check(a, s * b);
   // the front steps and the steps at the ends of the terrace
   for (let b = -12.8; b <= 12.8; b += 0.53) for (let a = Math.sqrt(35 ** 2 - b * b) - 9 - 0.1; a < 33; a += 0.21) check(a, b);
-  for (const s of [1, -1]) for (let a = 20.3; a < 23; a += 0.41) for (let b = 13.7; b < 17; b += 0.17) check(a, s * b);
+  for (const s of [1, -1]) for (let a = 20.3; a < 23; a += 0.41) for (let b = 13.7; b < 17.2; b += 0.17) check(a, s * b);
   // the side stairs, along their middles
   for (const s of [1, -1]) for (let a = -4.9; a < 20.9; a += 0.19) for (const off of [-0.8, 0, 0.8]) check(a, s * (stairB(a) + off));
   assert.deepEqual(bad.slice(0, 6), [], `${bad.length} places`);
 });
 
 test('no lawn comes through any paving, step or apron', () => {
-  mesh.material.side = THREE.DoubleSide;
-  const down = new THREE.Vector3(0, -1, 0), bad = [];
+  const bad = [];
   let looked = 0;
-  // the apron and steps at the front, the paving before the door, and the open decks
+  // the apron and steps at the front, the paving before the door, the landings, and the open decks
   const regions = [
     [b => Math.sqrt(35 ** 2 - b * b) - 9, () => 32.6, -15.5, 15.5],
-    [() => -11.8, () => -6.8, -8.4, 8.4], [() => -6.5, () => -0.3, -3, 3], [() => -6.4, () => -3.9, 3.3, 8.4],
+    [() => 23.8, () => 32.6, -16.8, -15.5], [() => 23.8, () => 32.6, 15.5, 16.8],
+    [() => -10, () => -7.1, -11.7, -9.1], [() => -10, () => -7.1, 9.1, 11.7], [() => -11.8, () => -7.1, -8.4, 8.4],
+    [() => -6.9, () => -5.1, -11.7, -9], [() => -6.9, () => -5.1, 9, 11.7], [() => -6.5, () => -0.3, -3, 3], [() => -6.5, () => -5, -8.4, -3.3],
     [() => 6.2, () => 20, -6.8, 6.8], [() => 0.5, () => 5, -5.8, 5.8],
   ];
   for (const [from, to, b0, b1] of regions) {
@@ -183,15 +192,27 @@ test('no lawn comes through any paving, step or apron', () => {
       for (let a = from(b) + 0.05; a < to(b); a += 0.17) {
         if (a > 5.5 && a < 9.2 && Math.abs(b) < 1.8) continue; // the cenotaph's platform
         const [x, z] = toWorld(a, b);
-        const h = new THREE.Raycaster(new THREE.Vector3(x, 20, z), down, 0, 20).intersectObject(mesh)[0];
+        const drawn = drawnUnder(x, 20, z), ground = store.heightAt(x, z);
         looked++;
-        const ground = store.heightAt(x, z);
-        if (!h || h.point.y < ground) bad.push(`${a.toFixed(2)}, ${b.toFixed(2)}: ground ${ground.toFixed(3)}, drawn ${h?.point.y.toFixed(3)}`);
+        if (drawn < ground) bad.push(`${a.toFixed(2)}, ${b.toFixed(2)}: ground ${ground.toFixed(3)}, drawn ${drawn.toFixed(3)}`);
       }
     }
   }
   assert.ok(looked > 5000, `${looked}`);
   assert.deepEqual(bad.slice(0, 8), [], `${bad.length} of ${looked} places`);
+});
+
+test('three wide, level steps lead up to the court across the whole front', () => {
+  // out along the radius of the curve: the court, then 0.15 m down at each of two treads, then the apron
+  for (let b = -12.5; b <= 12.5; b += 2.5) {
+    const angle = Math.asin(b / 36);
+    for (const [r, level] of [[34.8, COURT], [35.35, COURT - 0.15], [36.05, COURT - 0.3]]) {
+      const [x, z] = toWorld(-9 + r * Math.cos(angle), r * Math.sin(angle));
+      assert.ok(Math.abs(drawnUnder(x, 20, z) - level) < 0.01, `at b ${b}, radius ${r}: ${drawnUnder(x, 20, z)}, not ${level}`);
+    }
+    const [x, z] = toWorld(-9 + 36.45 * Math.cos(angle), 36.45 * Math.sin(angle));
+    assert.ok(Math.abs(drawnUnder(x, 20, z) - (COURT - 0.45)) < 0.03, `the apron at b ${b}: ${drawnUnder(x, 20, z)}`);
+  }
 });
 
 // The middle of a side stair, as |b| at a.
@@ -229,12 +250,12 @@ test('the front steps lift the player from the apron to the court, at the middle
 
 test('the ends of the entrance terrace are stepped down to the ground on both sides', () => {
   for (const s of [1, -1]) {
-    const states = walk([[22, s * 12], [22, s * 18.5]], 20);
+    const states = walk([[22, s * 12], [22, s * 19]], 20);
     assert.ok(states.reached, `side ${s}: stopped at ${local(states.at(-1))}`);
     const end = states.at(-1);
     assert.ok(Math.abs(end.y - store.heightAt(end.x, end.z)) < 0.02, 'on the ground');
     smooth(states, `end, side ${s}`);
-    const back = walk([[22, s * 18.5], [22, s * 12]], 20, store.heightAt(...toWorld(22, s * 18.5)));
+    const back = walk([[22, s * 19], [22, s * 12]], 20, store.heightAt(...toWorld(22, s * 19)));
     assert.ok(back.reached && Math.abs(back.at(-1).y - COURT) < 0.02, `back up: ${back.at(-1).y}`);
   }
 });
@@ -249,33 +270,6 @@ test('the court steps down to the lower terrace and back beside the cenotaph', (
   }
 });
 
-test('from anywhere on the decks, walking any way, the player never drops over an edge', () => {
-  const starts = [];
-  for (const a of [7, 10, 13, 18, 21.5, 24.5]) for (const b of [-5, -2.5, 0, 2.5, 5]) if (!(a < 9.5 && Math.abs(b) < 2.6)) starts.push([a, b]);
-  for (const s of [1, -1]) {
-    starts.push([21.8, s * 12.5], [20.4, s * 12.2], [15.3, s * 12.9], [5, s * 11.7], [-1, s * 11], [8, s * 6.4], [13.4, s * 7.5]);
-    starts.push([1.5, s * 5.2], [4.5, s * 3], [-10.8, s * 8.3], [-8, s * 8.5], [-8, s * 2]);
-  }
-  const bad = [];
-  let walks = 0;
-  for (const [a, b] of starts) {
-    for (let k = 0; k < 24; k++) {
-      const yaw = (k * Math.PI) / 12;
-      const [x, z] = toWorld(a, b);
-      let s = { x, y: walked(a, b), z, yaw, vx: 0, vz: 0, phase: 0 };
-      assert.equal(store.inside(x, z), false, `starts inside at ${a}, ${b}`);
-      walks++;
-      for (let i = 0; i < 600; i++) {
-        const n = stepPlayer(s, { moveX: 0, moveZ: 1, run: true }, yaw, 1 / 60, env);
-        if (s.y - n.y > 0.2) { bad.push(`from ${a}, ${b} heading ${k * 15}: fell ${(s.y - n.y).toFixed(2)} at ${local(n).map(v => v.toFixed(2))}`); break; }
-        s = n;
-      }
-    }
-  }
-  assert.ok(walks > 1000, `${walks}`);
-  assert.deepEqual(bad.slice(0, 6), [], `${bad.length} of ${walks} walks`);
-});
-
 test('the pylons, the cenotaph and the chapel door stop the player', () => {
   const end = (points, from) => local(walk(points, 8, from).at(-1));
   assert.ok(end([[18.5, 9.4], [14, 9.4]])[0] > 16, 'a pylon');
@@ -286,23 +280,78 @@ test('the pylons, the cenotaph and the chapel door stop the player', () => {
   assert.ok(end([[-8, 4], [-16, 4]], FORECOURT)[0] > -12, 'the front wall of the forecourt');
 });
 
-test('the arrival is at the road end of the court, on its axis, facing the Drillfield', () => {
-  const spot = layer.spawn('war-memorial');
-  assert.ok(spot, 'a spawn');
-  const [a, b] = toLocal(spot.x, spot.z);
-  assert.ok(Math.abs(b) < 0.01 && a > 23 && a <= 26, `${a}, ${b}`);
-  const [fa, fb] = toLocal(spot.x + Math.sin(spot.yaw), spot.z - Math.cos(spot.yaw));
-  assert.ok(Math.abs(fb - b) < 0.01 && fa < a - 0.9, 'faces the Drillfield');
-  assert.equal(store.inside(spot.x, spot.z), false);
-  assert.ok(Math.abs(walked(a, b) - COURT) < 1e-6, 'on the court');
-  assert.ok(Math.hypot(spot.x - 156.4, spot.z + 142.7) < 25);
-  assert.equal(segmentHit(spot.x, spot.z, spot.x - Math.sin(spot.yaw) * CAMERA.DISTANCE, spot.z + Math.cos(spot.yaw) * CAMERA.DISTANCE, store.wallsNear(spot.x, spot.z)), null);
-  // the carved face of the far pylon of each row, and the cenotaph, are in clear sight from the camera
-  const eye = [a + CAMERA.DISTANCE, 0, COURT + MOVE.EYE];
-  for (const target of [[11.45, 7.3], [11.45, -7.3], [8.1, 0]]) {
-    const p = hit(eye, [target[0] - 0.6, target[1], COURT + (target[1] ? 1.6 : 0.8)]);
-    assert.ok(p && toLocal(p.point.x, p.point.z)[0] > target[0] - 0.7, `hidden: ${target}`);
+// The carved forms: pylon by pylon, a few points on the front of each.
+const CARVINGS = [1, -1].flatMap(s => PYLONS.map(([a, inner, outer], i) => {
+  const wide = i === 0 ? 1.12 : 0.6, points = [];
+  for (const t of [0.15, 0.5, 0.85]) {
+    for (const h of [1.3, 2, 2.5]) {
+      const b = inner + 0.24 + wide * t;
+      points.push([a + 0.25 + (0.25 * (b - inner)) / (outer - inner) + 0.12, s * b, COURT + h]);
+    }
   }
+  return points;
+}));
+const CENOTAPH = [-0.6, 0, 0.6].flatMap(b => [0.5, 1.1].map(h => [8.15, b, COURT + h]));
+
+// What the camera behind an arrival sees on a view of this shape: how many carvings, how many points of the cenotaph,
+// and how many of those stand behind the figure.
+function view(aspect) {
+  const spot = layer.spawn('war-memorial', { aspect });
+  const y = groundAt(spot.x, spot.z, Infinity, store.heightAt, store.surfacesNear(spot.x, spot.z));
+  const [a, b] = toLocal(spot.x, spot.z);
+  const c = cameraAt(a, b, y, spot.yaw, 0);
+  const camera = new THREE.PerspectiveCamera(aspect < 1 ? CAMERA.FOV_PORTRAIT : CAMERA.FOV_LANDSCAPE, aspect, 0.15, 500);
+  camera.position.set(c.x, c.y, c.z);
+  camera.lookAt(c.px, c.py, c.pz);
+  camera.updateMatrixWorld(true);
+  const from = [c.x, c.y, c.z];
+  const seen = ([pa, pb, h]) => {
+    const [x, z] = toWorld(pa, pb), on = new THREE.Vector3(x, h, z).project(camera);
+    if (Math.abs(on.x) > 0.98 || Math.abs(on.y) > 0.98 || on.z > 1) return false;
+    const d = [x - from[0], h - from[1], z - from[2]], far = Math.hypot(...d);
+    const hit = tree(from, d.map(v => v / far));
+    return Math.min(hit.front, hit.back) > far - 0.3;
+  };
+  // does the line to a point pass through the figure, a post 0.6 m across and 1.8 m high?
+  const covered = ([pa, pb, h]) => {
+    const [x, z] = toWorld(pa, pb);
+    for (let t = 0.02; t < 0.5; t += 0.002) {
+      if (Math.hypot(c.x + (x - c.x) * t - spot.x, c.z + (z - c.z) * t - spot.z) < 0.3 && c.y + (h - c.y) * t < y + 1.8) return true;
+    }
+    return false;
+  };
+  const cenotaph = CENOTAPH.filter(seen);
+  return { spot, a, b, y, carvings: CARVINGS.filter(points => points.some(seen)).length, cenotaph: cenotaph.length, covered: cenotaph.filter(covered).length };
+}
+
+test('the arrival is at the road end, beside the axis, facing the Drillfield, on wide and narrow screens', () => {
+  for (const aspect of [16 / 9, 412 / 839]) {
+    const { spot, a, b, y } = view(aspect);
+    assert.ok(Math.abs(b) >= 2 && Math.abs(b) <= 3, `beside the axis: ${b}`);
+    assert.ok(a > 25 && a < 35, `at the road end: ${a}`);
+    const [fa, fb] = toLocal(spot.x + Math.sin(spot.yaw), spot.z - Math.cos(spot.yaw));
+    assert.ok(Math.abs(fb - b) < 0.01 && fa < a - 0.9, 'looks along the axis, toward the Drillfield');
+    assert.equal(store.inside(spot.x, spot.z), false);
+    assert.ok(y > COURT - 1.3 && y - store.heightAt(spot.x, spot.z) < 1, `stands at ${y}`);
+    assert.ok(Math.hypot(spot.x - 156.4, spot.z + 142.7) < 25);
+    assert.equal(segmentHit(spot.x, spot.z, spot.x - Math.sin(spot.yaw) * CAMERA.DISTANCE, spot.z + Math.cos(spot.yaw) * CAMERA.DISTANCE, store.wallsNear(spot.x, spot.z)), null);
+  }
+});
+
+test('from the arrival the cenotaph is clear of the figure and the carved faces are in sight', () => {
+  const wide = view(16 / 9), narrow = view(412 / 839);
+  assert.equal(wide.carvings, 8, `${wide.carvings} carvings on a wide screen`);
+  assert.ok(narrow.carvings >= 6, `${narrow.carvings} carvings on a narrow screen`);
+  for (const v of [wide, narrow]) assert.ok(v.cenotaph >= 3 && v.covered === 0, `cenotaph: ${v.cenotaph} points in sight, ${v.covered} behind the figure`);
+});
+
+test('the wall before the chapel is low: the door is seen over it from the Drillfield', () => {
+  const [x, z] = toWorld(-12.2, 2);
+  assert.ok(Math.abs(drawnUnder(x, 8, z) - (FORECOURT + 0.45)) < 0.01, `top ${drawnUnder(x, 8, z)}`);
+  const from = [...toWorld(-42, 0)], to = [...toWorld(0.35, 0.5)];
+  const eye = [from[0], 5.2, from[1]], d = [to[0] - eye[0], FORECOURT + 0.55 - eye[1], to[1] - eye[2]], far = Math.hypot(...d);
+  const hit = tree(eye, d.map(v => v / far));
+  assert.ok(Math.min(hit.front, hit.back) > far - 0.3, `something ${(far - Math.min(hit.front, hit.back)).toFixed(1)} m in front of the foot of the door`);
 });
 
 test('no tree stands in the memorial', () => {
@@ -381,7 +430,7 @@ test('the camera is never in a low wall, nor under its top behind it', () => {
   const walls = rings().filter(r => r.low), bad = [];
   assert.ok(walls.length > 10);
   let poses = 0;
-  for (let a = -13.5; a <= 27; a += 1.45) {
+  for (let a = -13.5; a <= 28; a += 1.45) {
     for (let b = -15; b <= 15; b += 1.35) {
       const [x, z] = toWorld(a, b);
       const [nx, nz] = resolveCircle(x, z, MOVE.RADIUS, store.wallsNear(x, z));
