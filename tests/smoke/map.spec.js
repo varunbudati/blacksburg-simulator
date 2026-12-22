@@ -359,6 +359,8 @@ test('on a short screen the list scrolls and Close stays in view', async ({ page
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(page.locator('#map-close')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('#credit')).toBeInViewport();
+  // The list scrolls inside the panel, not the whole screen with it.
+  expect(await page.evaluate(() => { const m = document.getElementById('map'); return m.scrollHeight - m.clientHeight; })).toBeLessThanOrEqual(0);
 });
 
 test('closes', async ({ page, isMobile }) => {

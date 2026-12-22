@@ -55,7 +55,7 @@
   #map { position: fixed; z-index: 26; inset: 0 0 calc(24px + env(safe-area-inset-bottom)) 0; display: flex; overflow: auto; outline: none; background: rgb(43 35 38 / .55); touch-action: pan-y; overscroll-behavior: contain;
     padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); }
   /* The title and Close stay put; the picture and the list below them scroll when the screen is short. */
-  #map .panel { display: flex; flex-direction: column; gap: 6px; max-height: 100%; margin: auto; padding: 10px; border-radius: 14px; background: #f3eee6; box-shadow: 0 8px 32px rgb(0 0 0 / .35); }
+  #map .panel { box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; max-height: 100%; margin: auto; padding: 10px; border-radius: 14px; background: #f3eee6; box-shadow: 0 8px 32px rgb(0 0 0 / .35); }
   #map header { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0 4px; }
   #map-body { --side: clamp(240px, min(100vw - 48px, 100vh - 420px), 640px); display: grid; grid-template-columns: var(--side); gap: 10px 14px; align-content: start; min-height: 0; overflow: auto; padding: 4px; touch-action: pan-y; overscroll-behavior: contain; }
   @media (min-aspect-ratio: 1/1) {
