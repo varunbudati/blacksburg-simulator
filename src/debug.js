@@ -19,16 +19,17 @@
 //   __sim.inside(x, z)          true inside a building footprint (not a passage) or water
 //   __sim.pointInside(id)       a point inside that building's footprint, outside its passages; null if its tile is not loaded
 //   __sim.passages(id)          that building's passages as [{ ax, az, bx, bz, w }]; null if its tile is not loaded
+//   __sim.landmarks()           [{ id, present, triangles, drawCalls }] for every hand-built landmark
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
 // stats().trees is the number of tree instances in the full-detail tiles that are built right now.
-export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages }) {
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages, landmarks }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
 
   window.__sim = {
-    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages,
+    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages, landmarks,
     stats() {
       const { render: r, memory: m } = renderer.info;
       return {

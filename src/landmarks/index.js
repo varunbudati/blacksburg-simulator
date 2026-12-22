@@ -1,0 +1,107 @@
+// Adapted from the Campus toolkit's landmarks/index.js (MIT licence, Copyright (c) 2026 Stanford Simulator
+// contributors; see CREDITS.md): a registry of hand-built buildings, each replacing a generated one, with the triangles
+// and draw calls counted and a failed build reported. What differs: modules are built per streamed tile and disposed
+// with it, they can give their own walls and walkable surfaces and a place to arrive, and a failed one gives the
+// generated building back. See README.md in this folder.
+//
+// landmarks/index.js: the registry and the streamer layer for hand-built landmarks.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { palette, paint, solidMaterial } from '../world/look.js';
+import { buildTileBuildings } from '../world/buildings.js';
+import { isSkipped } from '../shared/tiledata.js';
+import { buildTileWalls } from '../shared/collide.js';
+import burrussHall from './burruss-hall.js';
+
+export const LANDMARKS = [burrussHall]; // add new modules here
+
+// The record ids the generated buildings leave out (an id with a suffix _k is left out with its relation).
+export const landmarkSkipIds = (modules = LANDMARKS) => new Set(modules.flatMap(m => m.osmIds));
+
+// The streamer layer. `prepare` runs when a tile's data arrives and sets the landmark walls and surfaces; `build` makes
+// the meshes; `spawn(id)` is where a jump to that landmark puts the player, or null; `list()` is for __sim.
+export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e) => console.error(`landmark ${m.id} failed`, e) }) {
+  const broken = new Set();             // modules that threw: the generated building stands in from then on
+  const shown = new Map();              // module -> the object it built that is still alive
+  const own = new WeakMap();            // object built by this layer -> its module's objects
+  let material = null;                  // one for every landmark, never disposed
+  const ctx = records => ({ THREE, records, heightAt, palette, paint, mergeGeometries, material: (material ||= solidMaterial()) });
+  const recordsOf = (tileData, module) => {
+    const ids = new Set(module.osmIds);
+    return (tileData.records || []).filter(r => isSkipped(r.id, ids));
+  };
+  const fail = (module, e) => { broken.add(module); onError(module, e); };
+
+  // Set the walls and surfaces of every working module whose records are in the tile.
+  function prepare(tileData) {
+    const surfaces = [];
+    for (const rec of tileData.records || []) delete rec.solid;
+    for (const module of modules) {
+      const records = recordsOf(tileData, module);
+      if (!records.length || broken.has(module)) continue;
+      try {
+        const context = ctx(records);
+        const rings = module.collision?.(context);
+        const decks = module.surfaces?.(context);
+        if (rings) {
+          records[0].solid = { rings, gaps: [] };
+          for (const rec of records.slice(1)) rec.solid = { rings: [], gaps: [] };
+        }
+        if (decks) surfaces.push(...decks);
+      } catch (e) { fail(module, e); }
+    }
+    tileData.surfaces = surfaces;
+    tileData.walls = buildTileWalls(tileData.records, tileData.json, tileData.tx, tileData.tz);
+  }
+
+  return {
+    name: 'landmarks',
+    prepare,
+    build(tileData) {
+      const group = new THREE.Group(), built = [];
+      for (const module of modules) {
+        const records = recordsOf(tileData, module);
+        if (!records.length) continue;
+        let object = null;
+        if (!broken.has(module)) {
+          try {
+            object = module.build(ctx(records));
+            object.name = `landmark:${module.id}`;
+            shown.set(module, object);
+            built.push([module, object]);
+          } catch (e) {
+            fail(module, e);
+            prepare(tileData); // its walls and surfaces go: the footprint is solid again
+          }
+        }
+        if (!object) {
+          object = buildTileBuildings({ records, json: tileData.json }, new Set());
+          object.userData.generated = true;
+        }
+        group.add(object);
+      }
+      own.set(group, built);
+      return group;
+    },
+    // The geometry goes with the tile. Materials are shared and stay.
+    dispose(group) {
+      group.traverse(o => { if (o.isMesh) o.geometry.dispose(); });
+      for (const [module, object] of own.get(group) || []) if (shown.get(module) === object) shown.delete(module);
+    },
+    spawn(id) {
+      const module = modules.find(m => m.id === id);
+      if (!module?.spawn || broken.has(module)) return null;
+      return module.spawn(ctx([]));
+    },
+    list: () => modules.map(module => {
+      let triangles = 0, drawCalls = 0;
+      const object = shown.get(module);
+      object?.traverse(o => {
+        if (!o.isMesh) return;
+        drawCalls++;
+        triangles += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+      });
+      return { id: module.id, present: !!object, triangles, drawCalls };
+    }),
+  };
+}

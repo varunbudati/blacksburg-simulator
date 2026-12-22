@@ -70,6 +70,7 @@ export function makeStore(manifest, farPack) {
   let version = 0;
   const EMPTY = new Float32Array(0);
   const around = { tx: NaN, tz: NaN, version: -1, tiles: [], walls: [] };
+  const surfaces = []; // filled afresh by surfacesNear
   const nearTiles = (x, z) => {
     const tx = Math.floor(x / tileSize), tz = Math.floor(z / tileSize);
     if (around.tx !== tx || around.tz !== tz || around.version !== version) {
@@ -87,6 +88,18 @@ export function makeStore(manifest, farPack) {
     const a = nearTiles(x, z);
     for (let i = 0; i < a.tiles.length; i++) { const w = a.tiles[i].walls || EMPTY; if (w !== a.walls[i]) a.walls[i] = w; }
     return a.walls;
+  };
+
+  // The walkable decks and ramps of the 3 x 3 tiles around a point (landmarks put them there). The list is reused: read
+  // it before the next call.
+  const surfacesNear = (x, z) => {
+    const a = nearTiles(x, z);
+    surfaces.length = 0;
+    for (let i = 0; i < a.tiles.length; i++) {
+      const list = a.tiles[i].surfaces;
+      if (list) for (let k = 0; k < list.length; k++) surfaces.push(list[k]);
+    }
+    return surfaces;
   };
 
   // Records with passages, with a padded box around their bands, per tile: ceilingAt skips most of them without work.
@@ -127,6 +140,10 @@ export function makeStore(manifest, farPack) {
     return best;
   };
 
+  // What a record is solid as: its footprint with its passages, or the outline a landmark gave in their place
+  // (rec.solid = { rings, gaps }). `gaps` of the record itself still give the passage ceilings.
+  const solid = rec => rec.solid || rec;
+
   // True inside a building footprint (not in a passage band) of the 3 x 3 tiles, or inside the outer ring of a water area
   // of the tile that holds the point. A water island counts: nothing connects it to the shore.
   const inside = (x, z) => {
@@ -141,7 +158,7 @@ export function makeStore(manifest, farPack) {
       const recs = a.tiles[i].records;
       if (!recs) continue;
       for (let k = 0; k < recs.length; k++) {
-        const rec = recs[k];
+        const rec = solid(recs[k]);
         if (pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null)) return true;
       }
     }
@@ -152,8 +169,11 @@ export function makeStore(manifest, farPack) {
   const footprintAt = (x, z) => {
     const a = nearTiles(x, z);
     for (let i = 0; i < a.tiles.length; i++) {
-      for (const rec of a.tiles[i].records || []) {
-        if (pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null)) return rec.rings[0];
+      for (const record of a.tiles[i].records || []) {
+        const rec = solid(record);
+        if (!pointInRings(rec.rings, x, z) || (rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null)) continue;
+        // A landmark's outline can be several separate rings: the one that holds the point.
+        return record.solid ? rec.rings.find(r => pointInRings([r], x, z)) || rec.rings[0] : rec.rings[0];
       }
     }
     return null;
@@ -163,7 +183,9 @@ export function makeStore(manifest, farPack) {
   const inOutline = (x, z) => {
     const a = nearTiles(x, z);
     for (let i = 0; i < a.tiles.length; i++) {
-      for (const rec of a.tiles[i].records || []) if (pointInRings([rec.rings[0]], x, z)) return true;
+      for (const rec of a.tiles[i].records || []) {
+        if (rec.solid ? pointInRings(rec.solid.rings, x, z) : pointInRings([rec.rings[0]], x, z)) return true;
+      }
     }
     return false;
   };
@@ -188,8 +210,9 @@ export function makeStore(manifest, farPack) {
   // A point strictly inside the record's footprint and outside its passage bands, as far from the edges as the search finds;
   // null when its tile is not loaded or no such point exists.
   const pointInsideRecord = id => {
-    const rec = record(id);
-    if (!rec) return null;
+    const found = record(id);
+    if (!found) return null;
+    const rec = solid(found);
     const ok = (x, z) => pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null);
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < rec.rings[0].length; i += 2) {
@@ -208,7 +231,7 @@ export function makeStore(manifest, farPack) {
   };
 
   return {
-    manifest, worldBounds, coverAt, wallsNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
+    manifest, worldBounds, coverAt, wallsNear, surfacesNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt,
     far: { h: far, n: farN, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },

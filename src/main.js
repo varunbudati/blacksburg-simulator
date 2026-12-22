@@ -12,6 +12,8 @@ import { buildAvatar } from './player/avatar.js';
 import { PROFILES, createScaler, pixelRatio, quality, resolveProfile } from './quality.js';
 import { loadWorld } from './world/store.js';
 import { resolveCircle, segmentHit } from './shared/collide.js';
+import { MOVE, groundAt } from './shared/move.js';
+import { landmarkSkipIds, landmarksLayer } from './landmarks/index.js';
 import { TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
 import { buildingsLayer } from './world/buildings.js';
@@ -92,6 +94,7 @@ async function main() {
     resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
     inside: store.inside,
     wallsNear: store.wallsNear,
+    surfaces: store.surfacesNear,
     footprintAt: store.footprintAt,
     worldBounds: { minX: wb.minX + EDGE_MARGIN, maxX: wb.maxX - EDGE_MARGIN, minZ: wb.minZ + EDGE_MARGIN, maxZ: wb.maxZ - EDGE_MARGIN },
   };
@@ -99,8 +102,15 @@ async function main() {
   const player = createPlayer({ env, x: 0, z: 0, faceYaw });
   let lastFailToast = -Infinity, atEdge = false, holding = false;
   const trees = treesLayer(store.heightAt);
+  const landmarks = landmarksLayer({
+    heightAt: store.heightAt,
+    onError: (module, e) => {
+      console.error(`landmark ${module.id} failed`, e);
+      if (import.meta.env.DEV) toast(`Landmark ${module.name} failed to build: ${e.message}`, 8000);
+    },
+  });
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildingsLayer(new Set(), store.heightAt), trees],
+    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildingsLayer(landmarkSkipIds(), store.heightAt), trees, landmarks],
     onTileReady: () => { player.refit(); player.recover(); }, // the ground, and the walls, under the player may have changed
     onTileFailed: () => {
       if (performance.now() - lastFailToast < TOAST_QUIET_MS) return;
@@ -134,7 +144,8 @@ async function main() {
     const go = async () => {
       const [px, pz] = projector.toWorld(place.lat, place.lon);
       await streamer.ensureNear(px, pz);
-      const { x, z, yaw } = arrivalPoint(place, projector, isBlocked);
+      // A landmark says where it is best seen from; every other place is worked out from the map.
+      const { x, z, yaw } = (place.landmark && landmarks.spawn(place.landmark)) || arrivalPoint(place, projector, isBlocked);
       // Without the tiles there are no walls to stand clear of, so the player stays put.
       if (streamer.tileState(px, pz) === 'failed' || streamer.tileState(x, z) === 'failed') {
         toast(`Couldn't load ${place.name}. Try again in a moment.`, 6000);
@@ -169,7 +180,7 @@ async function main() {
     onChange: (open, byMouse) => {
       holdInput();
       if (open) {
-        player.place(player.state.x, player.state.z); // stop here, with no glide under the map
+        player.halt(); // stop here, with no glide under the map
         document.exitPointerLock?.();
         return;
       }
@@ -199,7 +210,8 @@ async function main() {
   resize();
 
   const camDeps = {
-    heightAt: store.heightAt,
+    // The camera stays above a deck or ramp too, one that is within reach of the player's head.
+    heightAt: (x, z) => groundAt(x, z, player.state.y + MOVE.EYE, store.heightAt, store.surfacesNear(x, z)),
     hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.wallsNear(ax, az)),
     ceilingAt: store.ceilingAt,
     clear: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
@@ -273,6 +285,7 @@ async function main() {
       return rec ? rec.gaps.map(g => ({ ax: g.ax, az: g.az, bx: g.bx, bz: g.bz, w: g.w })) : null;
     },
     tileLod: key => streamer.tileLod(key),
+    landmarks: () => landmarks.list(),
     teleport: async (x, z) => {
       if (typeof x === 'string') {
         const place = PLACES.find(p => p.id === x);

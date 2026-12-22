@@ -4,13 +4,15 @@
 //   state   { x, y, z, yaw, vx, vz, phase, step, settle, settleT, from, held }  (the last five are the walk animation and
 //           optional on input: 0, null, 0, null, 0 = standing)
 //   intent  { moveX, moveZ, ... }  moveX and moveZ run -1 to 1, with right and forward positive
-//   env     { heightAt(x, z), resolve(x, z, r) -> [x, z], worldBounds, inside(x, z)? }
+//   env     { heightAt(x, z), resolve(x, z, r) -> [x, z], worldBounds, inside(x, z)?, surfaces(x, z)? }
+//           `surfaces`, when given, lists the walkable decks and ramps near a point: see groundAt. They change `y` only.
 //           `inside`, when given, is true where the player may not stand: a piece of the move that would end there from
 //           outside is dropped, so no corner case of the walls and no world-edge clamp can carry the player in.
 // World axes: +x east, +z south. viewYaw 0 looks north and grows clockwise seen from above, so forward is
 // (sin viewYaw, -cos viewYaw) and right is (cos viewYaw, sin viewYaw).
 
 import { GAIT, REST_PHASE, beginSettle, beginWalk, walkEased } from './gait.js';
+import { pointInRings } from './poly.js';
 
 export const MOVE = {
   WALK: 3.6, RUN: 7.2, RADIUS: 0.35, EYE: 1.65, ACCEL: 12, SUBSTEP: 0.3, DT_MAX: 0.05, STRIDE_WALK: GAIT.STRIDE_WALK, STRIDE_RUN: GAIT.STRIDE_RUN, STEP_UP: 0.45,
@@ -40,6 +42,20 @@ export function strideAt(speed) {
   if (!(speed > 0)) return 0;
   if (speed < WALK) return STRIDE_WALK * Math.pow(speed / WALK, 0.85);
   return STRIDE_WALK + (STRIDE_RUN - STRIDE_WALK) * Math.min(1, (speed - WALK) / (RUN - WALK));
+}
+
+// Where the feet are: the highest of the terrain and every surface over the point that is no more than STEP_UP above
+// `currentY`, the height the feet are at now. A surface is { ring: [x, z, ...], plane: [a, b, c] } with the height
+// a * x + b * z + c. A deck higher than a step is walked under; with currentY = Infinity (a teleport) the highest wins.
+export function groundAt(x, z, currentY, heightAt, surfaces) {
+  let y = heightAt(x, z);
+  if (!surfaces) return y;
+  for (let i = 0; i < surfaces.length; i++) {
+    const { ring, plane } = surfaces[i];
+    const h = plane[0] * x + plane[1] * z + plane[2];
+    if (h > y && h <= currentY + MOVE.STEP_UP && pointInRings([ring], x, z)) y = h;
+  }
+  return y;
 }
 
 const TURN_RATE = 14; // per second: how quickly the body turns toward where it is going
@@ -128,7 +144,7 @@ export function stepPlayer(state, intent, viewYaw, dt, env) {
   }
 
   return {
-    x, y: env.heightAt(x, z), z, yaw,
+    x, y: env.surfaces ? groundAt(x, z, state.y, env.heightAt, env.surfaces(x, z)) : env.heightAt(x, z), z, yaw,
     vx: vxo, vz: vzo,
     phase, step, settle, settleT, from, held,
   };

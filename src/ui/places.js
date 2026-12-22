@@ -1,8 +1,9 @@
 // places.js: the places the map screen offers, and where a player lands on choosing one. No DOM, no three.js.
+// A place with `landmark` is arrived at where that landmark's `spawn` says; arrivalPoint is used if it has none.
 
 export const PLACES = [
   { id: 'drillfield', name: 'Drillfield', lat: 37.227617, lon: -80.422195 },
-  { id: 'burruss', name: 'Burruss Hall', lat: 37.229047, lon: -80.423743 },
+  { id: 'burruss', name: 'Burruss Hall', lat: 37.229047, lon: -80.423743, landmark: 'burruss-hall' },
   { id: 'war-memorial', name: 'The Pylons and War Memorial Chapel', lat: 37.228899, lon: -80.420415 },
   { id: 'newman', name: 'Newman Library', lat: 37.228813, lon: -80.419239 },
   { id: 'torgersen', name: 'Torgersen Hall', lat: 37.229698, lon: -80.419941 },

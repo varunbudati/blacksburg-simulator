@@ -164,3 +164,24 @@ test('a zero-length frame leaves the walk alone (the browser can repeat a frame)
   assert.equal(after.step, s.step);
   assert.equal(after.phase, s.phase);
 });
+
+test('with surfaces only y changes: up a ramp the path is the same as on flat ground', () => {
+  const ramp = [{ ring: [2, -5, 20, -5, 20, 5, 2, 5], plane: [0.2, 0, -0.4] }]; // 0 at x = 2, rising 0.2 per metre east
+  const env = { ...flat(), surfaces: () => ramp };
+  let a = rest(), b = rest();
+  for (let i = 0; i < 150; i++) {
+    a = stepPlayer(a, intent({ moveZ: 1, run: true }), Math.PI / 2, 1 / 60, env);
+    b = stepPlayer(b, intent({ moveZ: 1, run: true }), Math.PI / 2, 1 / 60, flat());
+    assert.deepEqual([a.x, a.z, a.vx, a.vz, a.phase], [b.x, b.z, b.vx, b.vz, b.phase]);
+    const want = a.x >= 2 && a.x <= 20 ? 0.2 * a.x - 0.4 : 0;
+    assert.ok(Math.abs(a.y - want) < 1e-9, `y ${a.y} at ${a.x}`);
+  }
+  assert.ok(a.x > 10 && a.y > 1.5, 'climbed');
+});
+
+test('walking under a deck stays on the ground', () => {
+  const env = { ...flat(), surfaces: () => [{ ring: [2, -5, 20, -5, 20, 5, 2, 5], plane: [0, 0, 2.5] }] };
+  const s = run(rest(), intent({ moveZ: 1 }), 2, 1 / 60, env, Math.PI / 2);
+  assert.ok(s.x > 5, 'under it');
+  assert.equal(s.y, 0);
+});

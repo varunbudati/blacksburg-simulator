@@ -1,13 +1,15 @@
 // player.js: the player's state and the view direction. Movement itself is the pure stepPlayer() in shared/move.js.
-import { stepPlayer, MOVE, REST_PHASE } from '../shared/move.js';
+import { stepPlayer, groundAt, MOVE, REST_PHASE } from '../shared/move.js';
 import { recoverPoint } from '../shared/collide.js';
 
 const PITCH_MIN = -1.2, PITCH_MAX = 0.9;
 const TAU = 2 * Math.PI;
 
-// env is { heightAt, resolve, inside, wallsNear, footprintAt, worldBounds }; `inside(x, z)` is true where the player may not stand. `faceYaw` is the first view direction.
+// env is { heightAt, resolve, inside, wallsNear, footprintAt, worldBounds, surfaces? }; `inside(x, z)` is true where the player may not stand. `faceYaw` is the first view direction.
 export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
-  let state = { x, y: env.heightAt(x, z), z, yaw: faceYaw, vx: 0, vz: 0, phase: REST_PHASE, step: 0, settle: null, settleT: 0, from: null, held: 0 };
+  // The ground under a player whose feet are at `from`: the terrain, or a deck or ramp within a step of it.
+  const ground = (px, pz, from) => (env.surfaces ? groundAt(px, pz, from, env.heightAt, env.surfaces(px, pz)) : env.heightAt(px, pz));
+  let state = { x, y: ground(x, z, Infinity), z, yaw: faceYaw, vx: 0, vz: 0, phase: REST_PHASE, step: 0, settle: null, settleT: 0, from: null, held: 0 };
   const view = { yaw: faceYaw, pitch: 0 };
 
   const wrap = a => { a %= TAU; return a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a; };
@@ -21,9 +23,11 @@ export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
     view,
     setView,
     // Stand on the ground again, after the height under the player changed (a tile arrived).
-    refit() { state = { ...state, y: env.heightAt(state.x, state.z) }; },
-    // Put the player at a point, on the ground there, with no speed. `yaw`, when given, turns the figure.
-    place(x, z, yaw = state.yaw) { state = { ...state, x, z, y: env.heightAt(x, z), yaw, vx: 0, vz: 0 }; },
+    refit() { state = { ...state, y: ground(state.x, state.z, state.y) }; },
+    // Put the player at a point, on the highest ground there, with no speed. `yaw`, when given, turns the figure.
+    place(x, z, yaw = state.yaw) { state = { ...state, x, z, y: ground(x, z, Infinity), yaw, vx: 0, vz: 0 }; },
+    // Stop where the player is, with no glide.
+    halt() { state = { ...state, vx: 0, vz: 0 }; },
     // If the player stands inside a building or water (a teleport, or walls that arrived around them), move them to the
     // nearest open point just outside a wall, clear of every wall: see recoverPoint.
     recover() {
@@ -31,7 +35,7 @@ export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
       const [x, z] = recoverPoint(state.x, state.z, MOVE.RADIUS, {
         inside: env.inside, wallSets: env.wallsNear(state.x, state.z), ring: env.footprintAt ? env.footprintAt(state.x, state.z) : null,
       });
-      state = { ...state, x, z, y: env.heightAt(x, z), vx: 0, vz: 0 };
+      state = { ...state, x, z, y: ground(x, z, Infinity), vx: 0, vz: 0 };
     },
     // Apply one frame of intent: turn the view, then move relative to it.
     update(intent, dt) {

@@ -149,7 +149,8 @@ const CLIP_LO = -CLIP_MARGIN * 10, CLIP_HI = (TILE_SIZE + CLIP_MARGIN) * 10;
 export function buildTileWalls(records, json, tx, tz) {
   const out = [];
   const add = (x0, z0, x1, z1) => { if (x0 !== x1 || z0 !== z1) out.push(x0, z0, x1, z1); };
-  for (const rec of records || []) {
+  for (const record of records || []) {
+    const rec = record.solid || record; // a landmark's own outline, when it gives one
     for (const ring of rec.rings) for (const s of wallSpans(ring, rec.gaps)) if (!s.raised) add(s.x0, s.z0, s.x1, s.z1);
     for (let g = 0; g < rec.gaps.length; g++) {
       const others = rec.gaps.filter((_, i) => i !== g);
