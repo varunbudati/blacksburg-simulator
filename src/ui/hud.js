@@ -22,6 +22,8 @@ export function showError(message) {
   $('error-text').textContent = message;
   $('error').hidden = false;
   $('start').hidden = true;
+  $('map').hidden = true; // nothing may stand between the keyboard and the Reload button
+  $('btn-map').hidden = true;
   $('loading').classList.add('done');
 }
 

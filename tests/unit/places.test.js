@@ -17,25 +17,37 @@ test('nine places with unique ids, all inside the baked area', () => {
   }
 });
 
-test('a blocked place: the arrival is on the way to the origin, 6 m past the first open point, facing back', () => {
-  const blocked = (x, z) => Math.abs(x - 100) <= 10 && Math.abs(z) <= 10;
-  const a = arrivalPoint(at(100, 0), projector, blocked);
-  const d = Math.hypot(a.x - 100, a.z);
-  assert.ok(d >= 16 && d <= 16.75, `${d} m from the place`);
+const square = (x, z) => Math.abs(x - 100) <= 10 && Math.abs(z) <= 10;
+const along = (a) => Math.hypot(a.x - 100, a.z);
+
+test('a blocked place: the arrival is on the way to the origin, 30 m past the first open point, facing back', () => {
+  const a = arrivalPoint(at(100, 0), projector, square);
+  assert.ok(along(a) >= 40 && along(a) <= 40.75, `${along(a)} m from the place`);
   assert.ok(a.x < 100 && Math.abs(a.z) < 0.01, `on the line toward the origin: ${a.x},${a.z}`);
   assert.ok(Math.abs(a.yaw - Math.PI / 2) < 0.001, `faces east, at the place: ${a.yaw}`);
+});
+
+test('`back` on a place shortens the walk', () => {
+  const a = arrivalPoint({ ...at(100, 0), back: 6 }, projector, square);
+  assert.ok(along(a) >= 16 && along(a) <= 16.75, `${along(a)} m from the place`);
+  assert.equal(PLACES.find(p => p.id === 'duck-pond').back, 6);
+});
+
+test('a second obstacle 15 m past the first: the arrival stops 2 m short of it', () => {
+  const a = arrivalPoint(at(100, 0), projector, (x, z) => square(x, z) || (x <= 75 && x >= 60));
+  assert.ok(a.x - 75 >= 2 && a.x - 75 <= 2.25, `${a.x - 75} m short`);
+});
+
+test('a slit of 3 m between two walls is passed over', () => {
+  const a = arrivalPoint(at(100, 0), projector, (x, z) => square(x, z) || (x <= 87 && x >= 80));
+  assert.ok(a.x < 80, `${a.x}`);
+  assert.ok(along(a) >= 50 && along(a) <= 51, `30 m past the second wall: ${along(a)}`);
 });
 
 test('an open place is its own arrival point, facing north', () => {
   const a = arrivalPoint(at(100, -40), projector, () => false);
   assert.ok(Math.abs(a.x - 100) < 0.001 && Math.abs(a.z + 40) < 0.001);
   assert.equal(a.yaw, 0);
-});
-
-test('if the point 6 m further is blocked too, it goes on to open ground', () => {
-  const blocked = x => (x >= 90 && x <= 110) || (x >= 82 && x <= 86);
-  const a = arrivalPoint(at(100, 0), projector, blocked);
-  assert.ok(!blocked(a.x) && a.x < 82, `${a.x}`);
 });
 
 test('the search ends even when everything is blocked', () => {

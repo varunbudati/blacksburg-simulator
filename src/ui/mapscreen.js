@@ -1,16 +1,17 @@
 // mapscreen.js: the whole map, north up, with a pin and a button for each place. It is a dialog: focus moves into it
 // and stays there until it closes. All styling is in index.html.
-import { fitTransform, worldToMap, drawArrow } from './mapdata.js';
+import { fitTransform, worldToMap, clearSpot, drawArrow } from './mapdata.js';
 import { wireTap } from './hud.js';
 
 const $ = id => document.getElementById(id);
 const ARROW = 9;   // CSS pixels from the arrow's centre to its tip
 const ME = 28;     // the side of the arrow's own canvas, which lies over the pins (index.html gives it the same)
+const GAP = 19;    // the arrow's centre stays this far from every pin's, so both can be read (a pin is 22 px across)
 
 // `bounds` is the world area shown. `whereAmI()` gives { x, z, yaw }. `choose(place, byMouse)` is called for a pin or a
 // button, and `onChange(open, byMouse)` after the screen opens or closes.
 export function createMapScreen({ places, projector, bounds, palette, whereAmI, choose, onChange }) {
-  const root = $('map'), canvas = $('map-canvas'), meCanvas = $('map-me'), closeButton = $('map-close');
+  const root = $('map'), body = $('map-body'), canvas = $('map-canvas'), meCanvas = $('map-me'), closeButton = $('map-close');
   let picture = null, ctx = null, meCtx = null; // the contexts are made at the first opening: no canvas work before that
   const width = bounds.maxX - bounds.minX, depth = bounds.maxZ - bounds.minZ;
   canvas.style.aspectRatio = `${width} / ${depth}`;
@@ -51,9 +52,11 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (picture) ctx.drawImage(picture, t.ox + bounds.minX * t.scale, t.oy + bounds.minZ * t.scale, width * t.scale, depth * t.scale);
     const me = whereAmI();
-    const [px, py] = worldToMap(percent, me.x, me.z);
-    meCanvas.style.left = `${px}%`;
-    meCanvas.style.top = `${(py * width) / depth}%`;
+    const css = fitTransform(bounds, canvas.clientWidth, canvas.clientHeight, 0); // the pins' own pixels
+    const pins = places.map(p => worldToMap(css, ...projector.toWorld(p.lat, p.lon)));
+    const [px, py] = clearSpot(...worldToMap(css, me.x, me.z), pins, GAP);
+    meCanvas.style.left = `${px}px`;
+    meCanvas.style.top = `${py}px`;
     meCanvas.width = meCanvas.height = Math.round(ME * dpr);
     meCtx ||= meCanvas.getContext('2d');
     drawArrow(meCtx, meCanvas.width / 2, meCanvas.height / 2, me.yaw, ARROW * dpr, palette);
@@ -63,6 +66,7 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
     if (isOpen()) return;
     root.hidden = false;
     root.scrollTop = 0;
+    body.scrollTop = 0;
     draw();
     closeButton.focus({ preventScroll: true });
     onChange(true, false);

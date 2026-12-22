@@ -10,7 +10,7 @@ import { MOVE } from '../../src/shared/move.js';
 import { pointInRings } from '../../src/shared/poly.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { makeProjector } from '../../src/shared/geo.js';
-import { PLACES, arrivalPoint } from '../../src/ui/places.js';
+import { PLACES, arrivalPoint, arrivalBlocked } from '../../src/ui/places.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const projector = makeProjector(JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8')));
@@ -33,8 +33,7 @@ before(() => {
   }
 });
 
-const blocked = (x, z) => store.inside(x, z) || store.inOutline(x, z);
-const arrive = id => arrivalPoint(PLACES.find(p => p.id === id), projector, blocked);
+const arrive = id => arrivalPoint(PLACES.find(p => p.id === id), projector, arrivalBlocked(store));
 
 const outlineDistance = (rings, x, z) => {
   if (pointInRings(rings, x, z)) return 0;
@@ -58,8 +57,9 @@ test('a courtyard counts as inside the outline', () => {
   const nx = (f[3] - f[1]) / L * 0.2, nz = -(f[2] - f[0]) / L * 0.2;
   const [px, pz] = pointInRings([rec.rings[1]], mx + nx, mz + nz) ? [mx + nx, mz + nz] : [mx - nx, mz - nz];
   assert.equal(pointInRings(rec.rings, px, pz), false);
-  assert.equal(store.inOutline(px, pz), true);
-  assert.equal(store.inOutline(0, 0), false);
+  assert.equal(store.inside(px, pz), false, 'open ground, so only the outline rule keeps arrivals out');
+  assert.equal(arrivalBlocked(store)(px, pz), true);
+  assert.equal(arrivalBlocked(store)(0, 0), false);
 });
 
 test('the pins of named buildings are at their building', () => {

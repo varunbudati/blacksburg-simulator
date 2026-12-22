@@ -69,6 +69,24 @@ export function paintOverview(overview, palette, pxPerMetre, bounds) {
   return canvas;
 }
 
+// Where to draw a marker that belongs at (x, y) so that it covers no pin: there if every pin centre is at least `gap`
+// away, else the nearest clear spot on rings around it, trying first straight away from the closest pin.
+export function clearSpot(x, y, pins, gap) {
+  const clear = (px, py) => pins.every(([qx, qy]) => Math.hypot(px - qx, py - qy) >= gap);
+  if (clear(x, y)) return [x, y];
+  let near = pins[0];
+  for (const p of pins) if (Math.hypot(x - p[0], y - p[1]) < Math.hypot(x - near[0], y - near[1])) near = p;
+  const away = x === near[0] && y === near[1] ? Math.PI / 2 : Math.atan2(y - near[1], x - near[0]); // on it: go below
+  for (let r = 1; r <= 4 * gap; r++) {
+    for (let k = 0; k < 32; k++) {
+      const a = away + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 16);
+      const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+      if (clear(px, py)) return [px, py];
+    }
+  }
+  return [x, y];
+}
+
 // The player's arrow, centred on (x, y) and pointing `angle` radians clockwise from up. Allocates nothing.
 export function drawArrow(ctx, x, y, angle, size, palette) {
   ctx.save();

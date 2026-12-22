@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fitTransform, worldToMap, mapToWorld } from '../../src/ui/mapdata.js';
+import { fitTransform, worldToMap, mapToWorld, clearSpot } from '../../src/ui/mapdata.js';
 
 const bounds = { minX: -1024, maxX: 1024, minZ: -768, maxZ: 1280 }; // Phase 1
 
@@ -26,4 +26,16 @@ test('fitTransform keeps the whole area in the box, north up', () => {
   // The area is centred and fills the shorter side.
   assert.deepEqual(worldToMap(t, 0, 256), [400, 300]);
   assert.ok(Math.abs(worldToMap(t, 0, bounds.minZ)[1] - 8) < 1e-9);
+});
+
+test('clearSpot moves a marker just far enough to clear every pin', () => {
+  const clearOf = (p, pins) => pins.every(([x, y]) => Math.hypot(p[0] - x, p[1] - y) >= 18);
+  assert.deepEqual(clearSpot(100, 100, [[200, 200]], 18), [100, 100]); // already clear
+  for (const pins of [[[100, 100]], [[100, 100], [100, 118], [112, 90]]]) {
+    const p = clearSpot(100, 100, pins, 18);
+    assert.ok(clearOf(p, pins), `${p} is over a pin`);
+    assert.ok(Math.hypot(p[0] - 100, p[1] - 100) <= 40, `${p} is far from where it belongs`);
+  }
+  const beside = clearSpot(105, 100, [[100, 100]], 18);
+  assert.ok(Math.abs(beside[0] - 118) < 1 && Math.abs(beside[1] - 100) < 1, `pushed straight out: ${beside}`);
 });

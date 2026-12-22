@@ -54,18 +54,20 @@
   /* The map screen stops above the map credit, and scrolls when the screen is too short for it. */
   #map { position: fixed; z-index: 26; inset: 0 0 calc(24px + env(safe-area-inset-bottom)) 0; display: flex; overflow: auto; outline: none; background: rgb(43 35 38 / .55); touch-action: pan-y; overscroll-behavior: contain;
     padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); }
-  #map .panel { --side: clamp(240px, min(100vw - 48px, 100vh - 420px), 640px); display: grid; grid-template-areas: "head" "view" "list"; grid-template-columns: var(--side); gap: 10px 14px; margin: auto; padding: 14px; border-radius: 14px; background: #f3eee6; box-shadow: 0 8px 32px rgb(0 0 0 / .35); }
+  /* The title and Close stay put; the picture and the list below them scroll when the screen is short. */
+  #map .panel { display: flex; flex-direction: column; gap: 6px; max-height: 100%; margin: auto; padding: 10px; border-radius: 14px; background: #f3eee6; box-shadow: 0 8px 32px rgb(0 0 0 / .35); }
+  #map header { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0 4px; }
+  #map-body { --side: clamp(240px, min(100vw - 48px, 100vh - 420px), 640px); display: grid; grid-template-columns: var(--side); gap: 10px 14px; align-content: start; min-height: 0; overflow: auto; padding: 4px; touch-action: pan-y; overscroll-behavior: contain; }
   @media (min-aspect-ratio: 1/1) {
-    #map .panel { --side: clamp(220px, min(100vw - 340px, 100vh - 80px), 720px); grid-template-areas: "view head" "view list"; grid-template-columns: var(--side) minmax(180px, 260px); grid-template-rows: auto 1fr; }
+    #map-body { --side: clamp(220px, min(100vw - 340px, 100vh - 130px), 720px); grid-template-columns: var(--side) minmax(180px, 260px); }
   }
-  #map header { grid-area: head; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   #map h2 { margin: 0; font-size: 18px; }
   #map-close { padding: 8px 16px; border: 0; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
-  #map .view { grid-area: view; position: relative; align-self: start; }
+  #map .view { position: relative; align-self: start; }
   #map-canvas { display: block; width: 100%; border-radius: 8px; }
   #map-pins button { position: absolute; width: 22px; height: 22px; padding: 0; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; background: #861F41; color: #fff; font: 700 11px/1 system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
   #map-me { position: absolute; width: 28px; height: 28px; transform: translate(-50%, -50%); pointer-events: none; }
-  #map-places { grid-area: list; display: grid; align-content: start; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  #map-places { display: grid; align-content: start; gap: 4px; margin: 0; padding: 0; list-style: none; }
   #map-places button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid rgb(0 0 0 / .15); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; touch-action: pan-y; }
   #map-places span { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #861F41; color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; }
   #map button:focus-visible { outline: 3px solid #E5751F; outline-offset: 1px; }
@@ -121,8 +123,10 @@
 <div id="map" tabindex="-1" hidden>
   <div class="panel" role="dialog" aria-modal="true" aria-label="Campus map">
     <header><h2>Campus map</h2><button id="map-close" type="button">Close</button></header>
-    <div class="view"><canvas id="map-canvas" aria-hidden="true"></canvas><div id="map-pins"></div><canvas id="map-me" aria-hidden="true"></canvas></div>
-    <ol id="map-places"></ol>
+    <div id="map-body">
+      <div class="view"><canvas id="map-canvas" aria-hidden="true"></canvas><div id="map-pins" aria-hidden="true"></div><canvas id="map-me" aria-hidden="true"></canvas></div>
+      <ol id="map-places"></ol>
+    </div>
   </div>
 </div>
 <div id="area-loading" role="status" hidden>Loading this area…</div>
