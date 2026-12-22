@@ -15,6 +15,7 @@ import { rayTree, rimEdges, seeded } from './rays.js';
 import { Mesh3 } from '../../src/landmarks/shared.js';
 import { relief } from '../../src/landmarks/war-memorial-relief.js';
 import { cameraPose, CAMERA } from '../../src/player/camera.js';
+import { cameraDeps } from '../../src/player/camera-deps.js';
 import { pointInRing } from '../../src/shared/poly.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
@@ -419,13 +420,7 @@ test('no two wall rings overlap', () => {
 // The camera as main.js sets it up, for a player standing at (a, b) at height y.
 function cameraAt(a, b, y, yaw, pitch) {
   const [x, z] = toWorld(a, b);
-  return cameraPose({}, { x, y, z }, { yaw, pitch }, {
-    heightAt: (cx, cz) => groundAt(cx, cz, y + MOVE.EYE, store.heightAt, store.surfacesNear(cx, cz)),
-    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az, y)),
-    clear: (cx, cz, r) => resolveCircle(cx, cz, r, store.boomWallsNear(cx, cz, y)),
-    ceilingAt: store.ceilingAt,
-    low: (cx, cz) => store.lowNear(cx, cz, y),
-  });
+  return cameraPose({}, { x, y, z }, { yaw, pitch }, cameraDeps(store, { state: { y } }));
 }
 
 test('the camera is never in a low wall, nor under its top behind it', () => {
