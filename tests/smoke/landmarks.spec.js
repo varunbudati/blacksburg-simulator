@@ -143,3 +143,86 @@ test('a jump elsewhere and back builds it again, with nothing left behind', asyn
   await page.evaluate(() => window.__sim.step(2));
   expect((await page.evaluate(() => window.__sim.stats())).glError).toBe(0);
 });
+
+// The Pylons: the memorial's own frame has a from the chapel door toward the road and b to the south-east.
+const WM = (a, b) => [141.15 + 0.775 * a + 0.632 * b, -128.25 - 0.632 * a + 0.775 * b];
+const COURT = 9.1;
+
+async function toMemorial(page) {
+  await page.evaluate(() => window.__sim.teleport('war-memorial'));
+  await page.evaluate(() => window.__sim.settled());
+}
+
+test('the War Memorial is built, within its budget, and the player arrives on its court', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await boot(page);
+  await toMemorial(page);
+  const info = (await page.evaluate(() => window.__sim.landmarks())).find(l => l.id === 'war-memorial');
+  expect(info).toMatchObject({ present: true });
+  expect(info.triangles).toBeGreaterThan(3000);
+  expect(info.triangles).toBeLessThanOrEqual(20_000);
+  expect(info.drawCalls).toBeLessThanOrEqual(3);
+  const s = await page.evaluate(() => window.__sim.state());
+  expect(Math.hypot(s.x - 156.4, s.z + 142.7)).toBeLessThan(25);
+  expect(await page.evaluate(([x, z]) => window.__sim.inside(x, z), [s.x, s.z])).toBe(false);
+  expect(s.y - await page.evaluate(([x, z]) => window.__sim.heightAt(x, z), [s.x, s.z])).toBeGreaterThanOrEqual(0.04);
+  await page.evaluate(() => window.__sim.step(2));
+  const stats = await page.evaluate(() => window.__sim.stats());
+  expect(stats.calls).toBeLessThanOrEqual(250);
+  expect(stats.triangles).toBeLessThanOrEqual(1_200_000);
+  expect(stats.glError).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('from the arrival no walk, in any of eight directions, drops over an edge', async ({ page }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  for (let k = 0; k < 8; k++) {
+    await toMemorial(page);
+    const worst = await page.evaluate(yaw => {
+      const sim = window.__sim;
+      sim.look(yaw, 0);
+      sim.setIntent({ moveZ: 1 });
+      let last = sim.state().y, worst = 0;
+      for (let i = 0; i < 900; i++) {
+        sim.step(1);
+        const y = sim.state().y;
+        worst = Math.max(worst, last - y);
+        last = y;
+      }
+      sim.setIntent(null);
+      return worst;
+    }, (k * Math.PI) / 4);
+    expect(worst, `heading ${k * 45}`).toBeLessThanOrEqual(0.2);
+  }
+});
+
+test('the side stairs lead from the lower level to the court and back', async ({ page }) => {
+  await boot(page);
+  await toMemorial(page);
+  for (const s of [1, -1]) {
+    const way = [WM(-7.5, s * 10.4), WM(-5, s * 10.4), WM(15.3, s * 12.9), WM(20.5, s * 12.3), WM(22, s * 11.5)];
+    for (const up of [true, false]) {
+      const path = up ? way : [...way].reverse();
+      await page.evaluate(([x, z]) => window.__sim.teleport(x, z), path[0]);
+      await page.evaluate(() => window.__sim.settled());
+      const { start, end } = await page.evaluate(path => {
+        const sim = window.__sim, start = sim.state();
+        sim.setIntent({ moveZ: 1 });
+        for (let next = 1, i = 0; next < path.length && i < 3600; i++) {
+          const p = sim.state(), [x, z] = path[next];
+          if (Math.hypot(x - p.x, z - p.z) < 0.25) { next++; continue; }
+          sim.look(Math.atan2(x - p.x, -(z - p.z)), 0);
+          sim.step(1);
+        }
+        sim.setIntent(null);
+        return { start, end: sim.state() };
+      }, path);
+      expect(Math.hypot(end.x - path.at(-1)[0], end.z - path.at(-1)[1])).toBeLessThan(0.6);
+      expect(up ? start.y < 4.3 : Math.abs(start.y - COURT) < 0.05).toBe(true);
+      expect(up ? Math.abs(end.y - COURT) < 0.05 : end.y < 4.3).toBe(true);
+    }
+  }
+});

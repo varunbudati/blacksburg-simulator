@@ -1,0 +1,442 @@
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { readPack } from '../../src/shared/binpack.js';
+import { makeStore } from '../../src/world/store.js';
+import { decodeBuildings } from '../../src/shared/tiledata.js';
+import { buildTileWalls, resolveCircle, segmentHit } from '../../src/shared/collide.js';
+import { stepPlayer, groundAt, MOVE } from '../../src/shared/move.js';
+import { parseKey } from '../../src/shared/tilegrid.js';
+import { landmarksLayer, LANDMARKS } from '../../src/landmarks/index.js';
+import { toWorld, toLocal, COURT, TERRACE, FORECOURT } from '../../src/landmarks/war-memorial.js';
+import { rayTree, rimEdges, seeded } from './rays.js';
+import { cameraPose, CAMERA } from '../../src/player/camera.js';
+import { pointInRing } from '../../src/shared/poly.js';
+
+const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
+const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+const ID = 'w49151374';
+
+let store, layer, mesh, env;
+before(() => {
+  const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
+  store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
+  layer = landmarksLayer({ heightAt: store.heightAt, onError: (m, e) => { throw e; } });
+  const tiles = [];
+  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+    const key = f.slice(0, -5), [tx, tz] = parseKey(key);
+    const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
+    const heights = new Int16Array(toBuffer(readFileSync(`${data}t/${key}.h.bin`)));
+    const t = { key, tx, tz, heights, json, walls: [], records: [], ready: true };
+    store.addTile(key, t);
+    t.records = decodeBuildings(json, tx, tz, store.heightAt);
+    t.walls = buildTileWalls(t.records, json, tx, tz);
+    layer.prepare(t);
+    tiles.push(t);
+  }
+  const group = layer.build(tiles.find(t => t.records.some(r => r.id === ID)));
+  group.updateMatrixWorld(true);
+  group.traverse(o => { if (o.isMesh) mesh = o; });
+  env = {
+    heightAt: store.heightAt,
+    resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
+    inside: store.inside,
+    surfaces: store.surfacesNear,
+    worldBounds: store.worldBounds,
+  };
+});
+
+// The model's own frame: a from the chapel door toward the road, b to the south-east.
+const local = s => toLocal(s.x, s.z);
+const walked = (a, b, from = Infinity) => {
+  const [x, z] = toWorld(a, b);
+  return groundAt(x, z, from, store.heightAt, store.surfacesNear(x, z));
+};
+
+// Walk from a point through the others, turning at each; returns every state on the way.
+function walk(points, seconds = 60, from = Infinity) {
+  const [x, z] = toWorld(...points[0]);
+  let s = { x, y: walked(...points[0], from), z, yaw: 0, vx: 0, vz: 0, phase: 0 };
+  const out = [s];
+  let next = 1;
+  for (let i = 0; i < seconds * 60 && next < points.length; i++) {
+    const [tx, tz] = toWorld(...points[next]);
+    if (Math.hypot(tx - s.x, tz - s.z) < 0.25) { next++; continue; }
+    const yaw = Math.atan2(tx - s.x, -(tz - s.z));
+    s = stepPlayer(s, { moveX: 0, moveZ: 1 }, yaw, 1 / 60, env);
+    out.push(s);
+  }
+  out.reached = next >= points.length;
+  return out;
+}
+const smooth = (states, what) => {
+  for (let i = 1; i < states.length; i++) {
+    const rise = states[i].y - states[i - 1].y;
+    assert.ok(Math.abs(rise) <= 0.2, `${what}: a jump of ${rise.toFixed(2)} at ${local(states[i]).map(v => v.toFixed(2))}`);
+  }
+};
+
+test('one mesh, within the landmark budget, with sound numbers', () => {
+  const info = layer.list().find(l => l.id === 'war-memorial');
+  assert.deepEqual([info.present, info.drawCalls], [true, 1]);
+  assert.ok(info.triangles > 3000 && info.triangles <= 20_000, `${info.triangles} triangles`);
+  for (const name of ['position', 'normal', 'color']) assert.ok(mesh.geometry.attributes[name].array.every(Number.isFinite), name);
+  assert.ok(LANDMARKS.find(m => m.id === 'war-memorial').osmIds.includes(ID));
+});
+
+// The first surface a ray meets, going from a point of the frame toward another.
+function hit(from, to) {
+  const [x0, z0] = toWorld(from[0], from[1]), [x1, z1] = toWorld(to[0], to[1]);
+  const o = new THREE.Vector3(x0, from[2], z0), d = new THREE.Vector3(x1, to[2], z1).sub(o);
+  const far = d.length();
+  mesh.material.side = THREE.DoubleSide;
+  return new THREE.Raycaster(o, d.normalize(), 0, far).intersectObject(mesh)[0];
+}
+const topAt = (a, b) => hit([a, b, 40], [a, b, 0])?.point.y;
+
+// The pylons, road end first: a, the inner and outer b. Both rows.
+const PYLONS = [[20.4, 8, 10.8], [15.75, 7.25, 10.05], [11.1, 6.45, 9.3], [6.45, 5.75, 8.6]];
+
+test('eight pylons stand in two rows, all one height over the court', () => {
+  for (const s of [1, -1]) {
+    for (const [a, inner, outer] of PYLONS) {
+      const at = topAt(a - 0.1, s * (inner + outer) / 2);
+      assert.ok(Math.abs(at - (COURT + 8.57)) < 0.12, `pylon at a ${a}, side ${s}: top ${at}`);
+      assert.ok(topAt(a - 0.1, s * (inner - 0.4)) < COURT + 2, `nothing tall inside the row at a ${a}`);
+    }
+  }
+});
+
+test('the reliefs are on the road faces, wider on the pylon at the road end of each row, and low on it', () => {
+  // the width of what stands out from a road face at figure height
+  const width = (s, a, inner, outer) => {
+    let n = 0;
+    for (let b = inner + 0.05; b < outer - 0.05; b += 0.05) {
+      const p = hit([a + 3, s * b, COURT + 1.5], [a - 1, s * b, COURT + 1.5]);
+      const face = a + 0.25 + (0.25 * (b - inner)) / (outer - inner);
+      if (p && toLocal(p.point.x, p.point.z)[0] > face + 0.1) n++;
+    }
+    return n * 0.05;
+  };
+  for (const s of [1, -1]) {
+    const widths = PYLONS.map(p => width(s, ...p));
+    assert.ok(widths[0] > 0.9 && widths[0] < 1.35, `road end: ${widths}`);
+    for (const w of widths.slice(1)) assert.ok(w > 0.45 && w < 0.8, `single figures: ${widths}`);
+    // and nothing on the face that looks at the Drillfield
+    for (const [a, inner, outer] of PYLONS) {
+      const p = hit([a - 3, s * (inner + 1), COURT + 1.5], [a + 1, s * (inner + 1), COURT + 1.5]);
+      assert.ok(toLocal(p.point.x, p.point.z)[0] > a - 0.55, `something stands off the back at a ${a}`);
+    }
+  }
+});
+
+test('the court, the lower terrace and the forecourt are level and clear of the ground under them', () => {
+  assert.ok(COURT >= 9.1 && COURT < 9.2 && Math.abs(COURT - TERRACE - 0.6) < 1e-9, `${COURT} ${TERRACE}`);
+  assert.ok(FORECOURT >= 4 && FORECOURT < 4.2, `${FORECOURT}`);
+  const flat = [[6.2, 24, -6.8, 6.8, COURT], [21.2, 23, -13, 13, COURT], [0.8, 4.8, -5.8, 5.8, TERRACE], [-11, -5.5, -8.5, 8.5, FORECOURT]];
+  for (const [a0, a1, b0, b1, level] of flat) {
+    for (let a = a0; a <= a1; a += 0.37) {
+      for (let b = b0; b <= b1; b += 0.41) {
+        const [x, z] = toWorld(a, b);
+        assert.ok(store.heightAt(x, z) < level - 0.02, `ground ${store.heightAt(x, z)} above the deck ${level} at ${a.toFixed(1)}, ${b.toFixed(1)}`);
+      }
+    }
+  }
+});
+
+// Every place walked on: [a from, a to, |b| from, |b| to].
+const DECKS = [[6.2, 25.6, 0, 6.8], [21.3, 23, 8, 13.4], [0.8, 4.8, 0, 5.8], [-11, -1, 0, 2.4], [20.3, 20.8, 11.4, 13]];
+
+test('on every deck and stair the feet are close to what is drawn under them, and no lawn shows through', () => {
+  mesh.material.side = THREE.DoubleSide;
+  const down = new THREE.Vector3(0, -1, 0), bad = [];
+  const check = (a, b) => {
+    const [x, z] = toWorld(a, b), ground = store.heightAt(x, z), feet = walked(a, b);
+    if (feet < ground + 0.015) return; // on the ground itself
+    const h = new THREE.Raycaster(new THREE.Vector3(x, feet + 0.6, z), down, 0, 8).intersectObject(mesh)[0];
+    if (!h || h.point.y < ground || Math.abs(h.point.y - feet) > 0.25) bad.push(`${a.toFixed(2)}, ${b.toFixed(2)}: feet ${feet.toFixed(2)}, drawn ${h?.point.y.toFixed(2)}, ground ${ground.toFixed(2)}`);
+  };
+  // the decks, away from the pylons and the cenotaph
+  for (const [a0, a1, b0, b1] of DECKS) for (const s of [1, -1]) for (let a = a0; a <= a1; a += 0.43) for (let b = b0; b <= b1; b += 0.47) if (!(a > 5.5 && a < 9.2 && b < 1.8)) check(a, s * b);
+  // the front steps and the steps at the ends of the terrace
+  for (let b = -12.8; b <= 12.8; b += 0.53) for (let a = Math.sqrt(35 ** 2 - b * b) - 9 - 0.1; a < 33; a += 0.21) check(a, b);
+  for (const s of [1, -1]) for (let a = 20.3; a < 23; a += 0.41) for (let b = 13.7; b < 17; b += 0.17) check(a, s * b);
+  // the side stairs, along their middles
+  for (const s of [1, -1]) for (let a = -4.9; a < 20.9; a += 0.19) for (const off of [-0.8, 0, 0.8]) check(a, s * (stairB(a) + off));
+  assert.deepEqual(bad.slice(0, 6), [], `${bad.length} places`);
+});
+
+// The middle of a side stair, as |b| at a.
+function stairB(a) {
+  const P = [[-5, 10.4], [15.3, 12.9], [20, 12.25], [21, 12.25]];
+  for (let i = 1; i < P.length; i++) {
+    if (a <= P[i][0]) return P[i - 1][1] + ((P[i][1] - P[i - 1][1]) * (a - P[i - 1][0])) / (P[i][0] - P[i - 1][0]);
+  }
+  return P.at(-1)[1];
+}
+const stairWay = s => [[-7.5, s * 10.4], [-5, s * 10.4], [15.3, s * 12.9], [20.5, s * 12.25], [22, s * 11.5]];
+
+test('both side stairs are walked up from the forecourt level to the court, and down again', () => {
+  for (const s of [1, -1]) {
+    const up = walk(stairWay(s), 60, FORECOURT);
+    assert.ok(up.reached, `side ${s}: stopped at ${local(up.at(-1))}`);
+    assert.ok(up[0].y < FORECOURT + 0.1, `starts below, at ${up[0].y}`);
+    assert.ok(Math.abs(up.at(-1).y - COURT) < 0.02, `ends at ${up.at(-1).y}`);
+    smooth(up, `up, side ${s}`);
+    const back = walk(stairWay(s).reverse(), 60);
+    assert.ok(back.reached, `side ${s} down: stopped at ${local(back.at(-1))}`);
+    assert.ok(Math.abs(back[0].y - COURT) < 0.02 && back.at(-1).y < FORECOURT + 0.1, `${back[0].y} to ${back.at(-1).y}`);
+    smooth(back, `down, side ${s}`);
+  }
+});
+
+test('the front steps lift the player from the apron to the court, at the middle and at both corners', () => {
+  for (const b of [-12, -6, 0, 6, 12]) {
+    const states = walk([[33, b * 1.1], [21.6, b]], 20);
+    assert.ok(states.reached, `b ${b}: stopped at ${local(states.at(-1))}`);
+    assert.ok(Math.abs(states.at(-1).y - COURT) < 0.02 && states[0].y < COURT - 0.3, `${states[0].y} to ${states.at(-1).y}`);
+    smooth(states, `front, b ${b}`);
+  }
+});
+
+test('the ends of the entrance terrace are stepped down to the ground on both sides', () => {
+  for (const s of [1, -1]) {
+    const states = walk([[22, s * 12], [22, s * 18.5]], 20);
+    assert.ok(states.reached, `side ${s}: stopped at ${local(states.at(-1))}`);
+    const end = states.at(-1);
+    assert.ok(Math.abs(end.y - store.heightAt(end.x, end.z)) < 0.02, 'on the ground');
+    smooth(states, `end, side ${s}`);
+    const back = walk([[22, s * 18.5], [22, s * 12]], 20, store.heightAt(...toWorld(22, s * 18.5)));
+    assert.ok(back.reached && Math.abs(back.at(-1).y - COURT) < 0.02, `back up: ${back.at(-1).y}`);
+  }
+});
+
+test('the court steps down to the lower terrace and back beside the cenotaph', () => {
+  for (const b of [-4, 4]) {
+    const down = walk([[10, b], [2, b]], 10);
+    assert.ok(down.reached && Math.abs(down.at(-1).y - TERRACE) < 0.02, `${down.at(-1).y}`);
+    smooth(down, 'down');
+    const up = walk([[2, b], [10, b]], 10, TERRACE);
+    assert.ok(up.reached && Math.abs(up.at(-1).y - COURT) < 0.02, `${up.at(-1).y}`);
+  }
+});
+
+test('from anywhere on the decks, walking any way, the player never drops over an edge', () => {
+  const starts = [];
+  for (const a of [7, 10, 13, 18, 21.5, 24.5]) for (const b of [-5, -2.5, 0, 2.5, 5]) if (!(a < 9.5 && Math.abs(b) < 2.6)) starts.push([a, b]);
+  for (const s of [1, -1]) {
+    starts.push([21.8, s * 12.5], [20.4, s * 12.2], [15.3, s * 12.9], [5, s * 11.7], [-1, s * 11], [8, s * 6.4], [13.4, s * 7.5]);
+    starts.push([1.5, s * 5.2], [4.5, s * 3], [-10.8, s * 8.3], [-6, s * 8.5], [-8, s * 2]);
+  }
+  const bad = [];
+  let walks = 0;
+  for (const [a, b] of starts) {
+    for (let k = 0; k < 24; k++) {
+      const yaw = (k * Math.PI) / 12;
+      const [x, z] = toWorld(a, b);
+      let s = { x, y: walked(a, b), z, yaw, vx: 0, vz: 0, phase: 0 };
+      assert.equal(store.inside(x, z), false, `starts inside at ${a}, ${b}`);
+      walks++;
+      for (let i = 0; i < 600; i++) {
+        const n = stepPlayer(s, { moveX: 0, moveZ: 1, run: true }, yaw, 1 / 60, env);
+        if (s.y - n.y > 0.2) { bad.push(`from ${a}, ${b} heading ${k * 15}: fell ${(s.y - n.y).toFixed(2)} at ${local(n).map(v => v.toFixed(2))}`); break; }
+        s = n;
+      }
+    }
+  }
+  assert.ok(walks > 1000, `${walks}`);
+  assert.deepEqual(bad.slice(0, 6), [], `${bad.length} of ${walks} walks`);
+});
+
+test('the pylons, the cenotaph and the chapel door stop the player', () => {
+  const end = (points, from) => local(walk(points, 8, from).at(-1));
+  assert.ok(end([[18.5, 9.4], [14, 9.4]])[0] > 16, 'a pylon');
+  assert.ok(end([[12, 0], [2, 0]])[0] > 9, 'the cenotaph platform, from the court');
+  assert.ok(end([[2, 0], [12, 0]], TERRACE)[0] < 5.6, 'and from the lower terrace');
+  assert.ok(end([[-8, 0], [3, 0]], FORECOURT)[0] < -0.3, 'the chapel door stays closed');
+  assert.ok(Math.abs(end([[14, 0], [14, 14]])[1]) < 8.6, 'the wall at the side of the court');
+  assert.ok(end([[-8, 4], [-16, 4]], FORECOURT)[0] > -12, 'the front wall of the forecourt');
+});
+
+test('the arrival is at the road end of the court, on its axis, facing the Drillfield', () => {
+  const spot = layer.spawn('war-memorial');
+  assert.ok(spot, 'a spawn');
+  const [a, b] = toLocal(spot.x, spot.z);
+  assert.ok(Math.abs(b) < 0.01 && a > 23 && a <= 26, `${a}, ${b}`);
+  const [fa, fb] = toLocal(spot.x + Math.sin(spot.yaw), spot.z - Math.cos(spot.yaw));
+  assert.ok(Math.abs(fb - b) < 0.01 && fa < a - 0.9, 'faces the Drillfield');
+  assert.equal(store.inside(spot.x, spot.z), false);
+  assert.ok(Math.abs(walked(a, b) - COURT) < 1e-6, 'on the court');
+  assert.ok(Math.hypot(spot.x - 156.4, spot.z + 142.7) < 25);
+  assert.equal(segmentHit(spot.x, spot.z, spot.x - Math.sin(spot.yaw) * CAMERA.DISTANCE, spot.z + Math.cos(spot.yaw) * CAMERA.DISTANCE, store.wallsNear(spot.x, spot.z)), null);
+  // the carved face of the far pylon of each row, and the cenotaph, are in clear sight from the camera
+  const eye = [a + CAMERA.DISTANCE, 0, COURT + MOVE.EYE];
+  for (const target of [[11.45, 7.3], [11.45, -7.3], [8.1, 0]]) {
+    const p = hit(eye, [target[0] - 0.6, target[1], COURT + (target[1] ? 1.6 : 0.8)]);
+    assert.ok(p && toLocal(p.point.x, p.point.z)[0] > target[0] - 0.7, `hidden: ${target}`);
+  }
+});
+
+test('no tree stands in the memorial', () => {
+  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+    const [tx, tz] = parseKey(f.slice(0, -5)), t = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8')).t;
+    for (let i = 0; i < t.length; i += 4) {
+      const [a, b] = toLocal(tx * 256 + t[i] / 10, tz * 256 + t[i + 1] / 10);
+      assert.ok(!(a > -13 && a < 33 && Math.abs(b) < 15), `a tree at ${a.toFixed(1)}, ${b.toFixed(1)}`);
+    }
+  }
+});
+
+// The rings the walls are made of.
+const rings = () => store.record(ID).solid.rings;
+
+test('what stops the player is what is drawn there, all round', () => {
+  mesh.material.side = THREE.DoubleSide;
+  const off = [];
+  for (const ring of rings()) {
+    for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+      const ax = ring[j], az = ring[j + 1], dx = ring[i] - ax, dz = ring[i + 1] - az, L = Math.hypot(dx, dz);
+      if (L < 1) continue;
+      let nx = dz / L, nz = -dx / L;
+      if (pointInRing(ring, ax + dx / 2 + nx * 0.05, az + dz / 2 + nz * 0.05)) { nx = -nx; nz = -nz; }
+      for (let t = 0.5; t <= L - 0.5; t += 0.4) {
+        const x = ax + (dx / L) * t, z = az + (dz / L) * t;
+        const fx = x + nx * 0.6, fz = z + nz * 0.6;
+        if ([0.25, 0.4, 0.6].some(far => store.inside(x + nx * far, z + nz * far))) continue; // another wall stands there
+        const [pa, pb] = toLocal(fx, fz);
+        if (pa > 0 && pa < 6 && Math.abs(pb) > 6.3) continue; // the closed pocket beside the chapel: nobody gets in
+        // seen from the ground, or the deck, just outside
+        const stand = groundAt(fx, fz, Infinity, store.heightAt, store.surfacesNear(fx, fz));
+        const gaps = [stand + 0.1, stand + 0.45].map(y => {
+          const h = new THREE.Raycaster(new THREE.Vector3(fx, y, fz), new THREE.Vector3(-nx, 0, -nz), 0, 3).intersectObject(mesh)[0];
+          return h ? h.distance - 0.6 : Infinity;
+        });
+        if (!gaps.some(g => Math.abs(g) <= 0.4)) off.push(`${toLocal(x, z).map(v => v.toFixed(1))} from ${toLocal(fx, fz).map(v => v.toFixed(1))}: ${gaps.map(g => g.toFixed(2))}`);
+      }
+    }
+  }
+  assert.deepEqual(off.slice(0, 8), [], `${off.length} places`);
+});
+
+test('no two wall rings overlap', () => {
+  const all = rings(), bad = [];
+  for (let p = 0; p < all.length; p++) {
+    for (let q = 0; q < all.length; q++) {
+      if (p === q) continue;
+      const r = all[p];
+      for (let i = 0; i < r.length; i += 2) {
+        // each corner of one, drawn a little toward its middle, is outside the other
+        let cx = 0, cz = 0;
+        for (let k = 0; k < r.length; k += 2) { cx += (r[k] * 2) / r.length; cz += (r[k + 1] * 2) / r.length; }
+        const x = r[i] + (cx - r[i]) * 0.04, z = r[i + 1] + (cz - r[i + 1]) * 0.04;
+        if (pointInRing(all[q], x, z)) bad.push(`ring ${p} into ${q} at ${toLocal(x, z).map(v => v.toFixed(2))}`);
+      }
+    }
+  }
+  assert.deepEqual(bad.slice(0, 6), [], `${bad.length}`);
+});
+
+// The camera as main.js sets it up, for a player standing at (a, b) at height y.
+function cameraAt(a, b, y, yaw, pitch) {
+  const [x, z] = toWorld(a, b);
+  return cameraPose({}, { x, y, z }, { yaw, pitch }, {
+    heightAt: (cx, cz) => groundAt(cx, cz, y + MOVE.EYE, store.heightAt, store.surfacesNear(cx, cz)),
+    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az, y)),
+    clear: (cx, cz, r) => resolveCircle(cx, cz, r, store.boomWallsNear(cx, cz, y)),
+    ceilingAt: store.ceilingAt,
+    low: (cx, cz) => store.lowNear(cx, cz, y),
+  });
+}
+
+test('the camera is never in a low wall, nor under its top behind it', () => {
+  mesh.material.side = THREE.DoubleSide;
+  const walls = rings().filter(r => r.low), bad = [];
+  assert.ok(walls.length > 10);
+  let poses = 0;
+  for (let a = -13.5; a <= 27; a += 1.45) {
+    for (let b = -15; b <= 15; b += 1.35) {
+      const [x, z] = toWorld(a, b);
+      const [nx, nz] = resolveCircle(x, z, MOVE.RADIUS, store.wallsNear(x, z));
+      if (store.inside(x, z) || Math.hypot(nx - x, nz - z) > 0.001) continue;
+      const y = walked(a, b);
+      for (let k = 0; k < 12; k++) {
+        for (const pitch of [-0.3, 0, 0.3, 0.9]) {
+          const c = cameraAt(a, b, y, (k * Math.PI) / 6, pitch);
+          poses++;
+          for (const ring of walls) {
+            let crosses = pointInRing(ring, c.x, c.z);
+            for (let i = 0, j = ring.length - 2; i < ring.length && !crosses; j = i, i += 2) {
+              crosses = segmentHit(x, z, c.x, c.z, [[ring[j], ring[j + 1], ring[i], ring[i + 1]]]) !== null;
+            }
+            if (crosses && c.y < ring.top - 0.001) bad.push(`player ${a.toFixed(2)}, ${b.toFixed(2)} yaw ${k * 30} pitch ${pitch}: camera ${toLocal(c.x, c.z).map(v => v.toFixed(2))} ${(ring.top - c.y).toFixed(2)} m under a top`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(poses > 10_000, `${poses} poses`);
+  assert.deepEqual(bad.slice(0, 5), [], `${bad.length} of ${poses} poses`);
+});
+
+// Places to look from: at eye height all round, 5 to 120 m away and on the decks, and from a ring 40 m up.
+function viewpoints() {
+  const eyes = [];
+  for (let k = 0; k < 64; k++) {
+    const t = (k * Math.PI) / 32;
+    for (const far of [1, 4, 10, 30, 90]) {
+      const a = 11 + Math.cos(t) * (24 + far), b = Math.sin(t) * (20 + far);
+      const [x, z] = toWorld(a, b);
+      if (!store.inside(x, z)) eyes.push([x, store.heightAt(x, z) + MOVE.EYE, z]);
+    }
+    const [x, z] = toWorld(11 + 50 * Math.cos(t), 45 * Math.sin(t));
+    eyes.push([x, COURT + 40, z]);
+  }
+  for (const a of [-9, -5, 2, 9, 15, 24]) {
+    for (const b of [-4, 0, 4]) {
+      const [x, z] = toWorld(a, b);
+      if (!store.inside(x, z)) eyes.push([x, walked(a, b) + MOVE.EYE, z]);
+    }
+  }
+  return eyes;
+}
+
+test('watertight: from outside, no ray gets to the back of a surface', () => {
+  const geometry = mesh.geometry, cast = rayTree(geometry), eyes = viewpoints(), random = seeded(49151374);
+  const underground = (eye, d, far) => {
+    for (let t = 0.5; t < far + 0.5; t += 0.5) {
+      const s = Math.min(t, far);
+      if (eye[1] + d[1] * s < store.heightAt(eye[0] + d[0] * s, eye[2] + d[2] * s) - 0.02) return true;
+    }
+    return false;
+  };
+  const bad = [];
+  let rays = 0;
+  const look = (eye, at) => {
+    const d = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]], far = Math.hypot(...d);
+    for (let k = 0; k < 3; k++) d[k] /= far;
+    const h = cast(eye, d);
+    rays++;
+    if (!(h.back < h.front - 0.002) || underground(eye, d, h.back)) return;
+    const point = eye.map((v, k) => v + d[k] * h.back);
+    const [a, b] = toLocal(point[0], point[2]);
+    bad.push([a, b, point[1], toLocal(eye[0], eye[2])]);
+  };
+  for (const [a, b] of rimEdges(geometry, cast)) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    for (let t = random(); t < length; t += 0.9) {
+      const at = a.map((v, k) => v + ((b[k] - v) * t) / length + (random() - 0.5) * 0.05);
+      for (let n = 0; n < 3; n++) look(eyes[Math.floor(random() * eyes.length)], at);
+    }
+  }
+  for (let i = 0; i < 20000; i++) {
+    const [x, z] = toWorld(-13 + 46 * random(), -19 + 38 * random());
+    const at = [x, 2.5 + 16 * random() * random(), z];
+    for (let n = 0; n < 4; n++) look(eyes[Math.floor(random() * eyes.length)], at);
+  }
+  const places = [...new Map(bad.map(([a, b, h, eye]) => [`${Math.round(a)},${Math.round(b)},${Math.round(h)}`, `a ${a.toFixed(2)} b ${b.toFixed(2)} h ${h.toFixed(2)} from ${eye.map(Math.round)}`])).values()];
+  if (process.env.LEAKS) console.log(`${rays} rays, ${bad.length} leaks\n${places.join('\n')}`);
+  assert.ok(rays > 100_000, `${rays} rays`);
+  assert.deepEqual(places.slice(0, 8), [], `${bad.length} of ${rays} rays got through, at ${places.length} places`);
+});

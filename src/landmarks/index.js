@@ -12,8 +12,9 @@ import { buildTileBuildings } from '../world/buildings.js';
 import { isSkipped, passageCeiling } from '../shared/tiledata.js';
 import { buildTileWalls } from '../shared/collide.js';
 import burrussHall from './burruss-hall.js';
+import warMemorial from './war-memorial.js';
 
-export const LANDMARKS = [burrussHall]; // add new modules here
+export const LANDMARKS = [burrussHall, warMemorial]; // add new modules here
 
 // The record ids the generated buildings leave out (an id with a suffix _k is left out with its relation).
 export const landmarkSkipIds = (modules = LANDMARKS) => new Set(modules.flatMap(m => m.osmIds));
