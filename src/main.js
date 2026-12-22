@@ -7,8 +7,9 @@ import { buildSky } from './world/sky.js';
 import { createPlayer, mergeIntent } from './player/player.js';
 import { createCamera, createRig, resizeCamera, updateCamera } from './player/camera.js';
 import { createInput } from './player/input.js';
+import { addTouch, createTouch } from './player/touch.js';
 import { buildAvatar } from './player/avatar.js';
-import { pixelRatio, profileFor, quality } from './quality.js';
+import { PROFILES, createScaler, pixelRatio, quality, resolveProfile } from './quality.js';
 import { loadWorld } from './world/store.js';
 import { resolveCircle, segmentHit } from './shared/collide.js';
 import { TileStreamer } from './world/streamer.js';
@@ -16,15 +17,31 @@ import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.
 import { buildingsLayer } from './world/buildings.js';
 import { treesLayer } from './world/trees.js';
 import { installDebug } from './debug.js';
-import { setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
+import { setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireQuality, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
 
 const BURRUSS = { x: -138.9, z: -157.3 };   // the player starts at the origin facing this
 const FIXED_DT = 1 / 60;
 const EDGE_MARGIN = 8;                      // the player stops this far inside the baked area
 const TOAST_QUIET_MS = 30_000;              // a failed-tile message at most this often
+const STORAGE_KEY = 'blacksburg-simulator';
+const SETTLE_SIZE_MS = 300;                 // after a rotation, some browsers report the new size late
 
 function storedChoice() {
-  try { return JSON.parse(localStorage.getItem('blacksburg-simulator') || '{}') || {}; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; } catch { return {}; }
+}
+
+// Keep a quality choice and start again with it (antialias can only be set when the renderer is made). A quality in the
+// address would overrule the stored one, so it is dropped; if storage is refused, the choice goes in the address instead.
+function chooseQuality(value) {
+  const url = new URL(location.href);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...storedChoice(), quality: value }));
+    url.searchParams.delete('quality');
+  } catch {
+    url.searchParams.set('quality', value);
+  }
+  if (url.href === location.href) location.reload();
+  else location.replace(url);
 }
 
 async function main() {
@@ -32,6 +49,14 @@ async function main() {
   wireCredits();
   const choice = readChoice(location.search, storedChoice(), STYLES.map(s => s.id));
   applyStyle(getStyle(choice.style));
+  wireQuality(choice.quality, chooseQuality);
+  const profileName = resolveProfile(choice.quality, {
+    coarsePointer: matchMedia('(pointer: coarse)').matches,
+    minScreen: Math.min(screen.width, screen.height),
+  });
+  const profile = PROFILES[profileName];
+  quality.nearRadius = profile.nearRadius;
+  quality.paintPx = profile.paintPx;
 
   const canvas = document.getElementById('game');
   if (!document.createElement('canvas').getContext('webgl2')) {
@@ -40,8 +65,7 @@ async function main() {
   }
   setProgress(0.1, 'Starting');
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(pixelRatio());
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: profile.antialias, powerPreference: 'high-performance' });
   canvas.addEventListener('webglcontextlost', e => {
     e.preventDefault();
     showError('The graphics context was lost, so the picture stopped. Reload the page to continue.');
@@ -79,19 +103,21 @@ async function main() {
     },
   });
   const input = createInput(canvas, { onNotice: toast });
+  const touch = createTouch(canvas, document.getElementById('touch'));
   wireCameraButton(() => input.requestToggleCamera());
   setCameraButton(rig.mode);
   let override = null; // held by __sim.setIntent
   let started = false;
 
+  const scaler = createScaler();
+  let renderScale = 1, wasBusy = true;
   const resize = () => {
     const w = innerWidth || 1280, h = innerHeight || 720; // a hidden pane can report 0 x 0
-    renderer.setPixelRatio(pixelRatio());
-    renderer.setSize(w, h, false);
+    renderer.setDrawingBufferSize(w, h, pixelRatio(devicePixelRatio, w, h, profile.pixelCap, renderScale));
     resizeCamera(camera, w, h);
   };
   addEventListener('resize', resize);
-  addEventListener('orientationchange', resize);
+  addEventListener('orientationchange', () => { resize(); setTimeout(resize, SETTLE_SIZE_MS); });
   resize();
 
   const camDeps = {
@@ -118,7 +144,7 @@ async function main() {
   const update = dt => {
     const s = player.state;
     streamer.update(s.x, s.z);
-    const base = input.read();
+    const base = addTouch(input.read(), touch.read());
     const intent = mergeIntent(base, override);
     switchViews(base.toggleCount, override && override.toggleCamera);
     const wants = intent.moveX !== 0 || intent.moveZ !== 0;
@@ -135,7 +161,7 @@ async function main() {
 
   let paused = false, last = performance.now();
   renderer.setAnimationLoop(t => {
-    const dt = Math.max(0, (t - last) / 1000);
+    const ms = t - last, dt = Math.max(0, ms / 1000);
     last = t;
     if (paused) return;
     if (started) update(dt);
@@ -143,6 +169,11 @@ async function main() {
       streamer.update(player.state.x, player.state.z);
       switchViews(input.read().toggleCount); // V and the button work behind the start panel too
     }
+    // This frame's length was spent on what was going on last frame, and maybe on tile work started since.
+    const busy = streamer.busy();
+    const scale = scaler.frame(ms, wasBusy || busy);
+    wasBusy = busy;
+    if (scale !== renderScale) { renderScale = scale; resize(); }
     render();
   });
 
@@ -171,7 +202,7 @@ async function main() {
     state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible }),
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },
     look: (yaw, pitch) => player.setView(yaw, pitch),
-    choice: () => ({ style: choice.style, quality: choice.quality, profile: profileFor(choice.quality) }),
+    choice: () => ({ style: choice.style, quality: choice.quality, profile: profileName }),
     step: n => {
       paused = true;
       try {
@@ -181,7 +212,7 @@ async function main() {
     },
   });
 
-  onStart(() => { started = true; input.enable(); });
+  onStart(byTouch => { started = true; input.enable({ lock: !byTouch }); });
   setProgress(0.6, 'Building the ground');
   await streamer.ensureNear(player.state.x, player.state.z); // the animation loop builds the tiles
   render();

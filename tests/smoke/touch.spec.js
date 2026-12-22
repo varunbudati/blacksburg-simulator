@@ -1,0 +1,291 @@
+import { test, expect } from '@playwright/test';
+
+function watch(page) {
+  const problems = [];
+  page.on('console', m => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
+  page.on('pageerror', e => problems.push(`page: ${e.message}`));
+  return problems;
+}
+
+async function boot(page) {
+  await page.goto('./');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.evaluate(() => window.__sim.ready);
+  await page.evaluate(() => window.__sim.settled());
+}
+
+const state = page => page.evaluate(() => window.__sim.state());
+const step = (page, n) => page.evaluate(k => { window.__sim.step(k); return window.__sim.state(); }, n);
+const size = page => page.evaluate(() => [innerWidth, innerHeight]);
+const travelled = (a, b) => Math.hypot(b.x - a.x, b.z - a.z);
+
+// Real multi-touch through the DevTools protocol (Playwright's own touchscreen can only tap). A touch event lists every
+// finger that is down, each with its id.
+async function fingers(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const down = new Map();
+  const send = type => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [...down].map(([id, [x, y]]) => ({ id, x, y })),
+  });
+  return {
+    down: (id, x, y) => { down.set(id, [x, y]); return send('touchStart'); },
+    move: (id, x, y) => { down.set(id, [x, y]); return send('touchMove'); },
+    end: () => { down.clear(); return send('touchEnd'); },
+    // Lift one finger and leave the others down.
+    lift: id => {
+      const [x, y] = down.get(id);
+      down.delete(id);
+      return cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ id, x, y }] });
+    },
+    cancel: () => { down.clear(); return send('touchCancel'); },
+  };
+}
+
+// Start the game and put a finger on the left, pushed 56 px up: a full stick.
+async function walk(page) {
+  await page.tap('#start .go');
+  await page.evaluate(() => window.__sim.look(0, 0));
+  const touch = await fingers(page);
+  const [w, h] = await size(page);
+  const x = Math.round(w * 0.2), y = Math.round(h * 0.7);
+  await touch.down(1, x, y);
+  await touch.move(1, x, y - 56);
+  return { touch, x, y, w, h };
+}
+
+test('is a phone', async ({ page }) => {
+  const problems = watch(page);
+  await boot(page);
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+  await expect(page.locator('#credit')).toBeVisible();
+  await expect(page.locator('#start .go')).toContainText('Tap to play', { useInnerText: true });
+  expect(await page.evaluate(() => window.__sim.choice().profile)).toBe('smooth');
+  const buffer = await page.evaluate(() => { const c = document.getElementById('game'); return c.width * c.height; });
+  expect(buffer).toBeLessThanOrEqual(1_200_000);
+  expect(problems).toEqual([]);
+});
+
+test('stick moves', async ({ page }) => {
+  await boot(page);
+  const before = await state(page);
+  await walk(page);
+  await expect(page.locator('#touch .stick')).toBeVisible();
+  const after = await step(page, 60);
+  expect(before.z - after.z).toBeGreaterThan(2.5); // forward is north
+  expect(Math.abs(after.x - before.x)).toBeLessThan(0.1);
+});
+
+test('a full push runs', async ({ page }) => {
+  await boot(page);
+  const { touch, x, y } = await walk(page);
+  const speed = async () => { const s = await step(page, 90); return Math.hypot(s.vx, s.vz); };
+  expect(await speed()).toBeCloseTo(3.6, 1);
+  await touch.move(1, x, y - 110);
+  expect(await speed()).toBeCloseTo(7.2, 1);
+});
+
+test('two fingers', async ({ page }) => {
+  await boot(page);
+  const { touch, w, h } = await walk(page);
+  const first = await step(page, 30);
+  await touch.down(2, w * 0.7, h * 0.5);
+  await touch.move(2, w * 0.7 + 100, h * 0.5);
+  const after = await step(page, 30);
+  expect(after.viewYaw - first.viewYaw).toBeCloseTo(0.4, 2); // 100 px at 0.004 radians
+  expect(travelled(first, after)).toBeGreaterThan(1);
+  await expect(page.locator('#touch .stick')).toHaveCount(1);
+  await touch.lift(2); // the look finger leaving does not let go of the stick
+  const still = await step(page, 30);
+  expect(travelled(after, still)).toBeGreaterThan(1);
+  await touch.lift(1);
+  const stopped = await step(page, 30);
+  expect(Math.hypot(stopped.vx, stopped.vz)).toBeLessThan(0.05);
+});
+
+test('cancel resets', async ({ page }) => {
+  await boot(page);
+  const { touch } = await walk(page);
+  await step(page, 30);
+  await touch.cancel();
+  await expect(page.locator('#touch .stick')).toBeHidden();
+  const stopped = await step(page, 30);
+  expect(Math.hypot(stopped.vx, stopped.vz)).toBeLessThan(0.05);
+  expect(travelled(stopped, await step(page, 30))).toBeLessThan(0.02);
+});
+
+test('leaving the page lets go of the stick', async ({ page }) => {
+  await boot(page);
+  const { touch, x, y } = await walk(page);
+  for (const leave of ['window.dispatchEvent(new Event("blur"))', 'document.dispatchEvent(new Event("visibilitychange"))']) {
+    await step(page, 30);
+    await page.evaluate(leave);
+    await expect(page.locator('#touch .stick')).toBeHidden();
+    const s = await step(page, 60);
+    expect(Math.hypot(s.vx, s.vz)).toBeLessThan(0.05);
+    // the finger still on the glass does nothing until it lands again
+    await touch.end();
+    await touch.down(1, x, y);
+    await touch.move(1, x, y - 56);
+    await expect(page.locator('#touch .stick')).toBeVisible();
+  }
+});
+
+test('the browser cannot zoom or open a menu over the game', async ({ page }) => {
+  await boot(page);
+  const allowed = await page.evaluate(() => {
+    const canvas = document.getElementById('game');
+    const send = (target, type) => target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+    return ['touchstart', 'touchend', 'contextmenu', 'gesturestart', 'gesturechange'].filter(type => send(canvas, type));
+  });
+  expect(allowed).toEqual([]);
+});
+
+test('rotation', async ({ page }) => {
+  await boot(page);
+  await walk(page);
+  await page.setViewportSize({ width: 915, height: 412 });
+  await expect.poll(() => page.evaluate(() => {
+    const c = document.getElementById('game');
+    return [c.clientWidth, c.clientHeight, Math.abs(c.width / c.height - 915 / 412) < 0.01];
+  })).toEqual([915, 412, true]);
+  expect((await state(page)).fov).toBe(55);
+  await expect(page.locator('#touch .stick')).toBeHidden(); // turning the phone lets go
+});
+
+test('phone ring', async ({ page }) => {
+  await boot(page);
+  const stats = await page.evaluate(() => window.__sim.stats());
+  expect(stats.nearTiles).toBe(9);
+  expect(stats.glError).toBe(0);
+});
+
+test('context lost', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => document.getElementById('game').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+  await expect(page.locator('#error')).toBeVisible();
+  await expect(page.locator('#error')).toContainText('graphics context');
+  await expect(page.locator('#reload')).toBeVisible();
+});
+
+test('camera button', async ({ page }) => {
+  await boot(page);
+  await page.tap('#start .go');
+  await page.tap('#btn-camera');
+  await expect.poll(async () => (await state(page)).mode).toBe('first');
+  await step(page, 3);
+  expect((await state(page)).mode).toBe('first'); // one tap, one switch
+  await page.tap('#btn-camera');
+  await expect.poll(async () => (await state(page)).mode).toBe('third');
+});
+
+// The middle of the view button.
+async function button(page) {
+  const b = await page.locator('#btn-camera').boundingBox();
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+// Count the writes to the button's state. Two presses in one frame write it once and leave the view as it was, so the
+// tests check the view too.
+const watchFlips = page => page.evaluate(() => {
+  window.__flips = 0;
+  new MutationObserver(() => window.__flips++).observe(document.getElementById('btn-camera'), { attributes: true, attributeFilter: ['aria-pressed'] });
+});
+const flips = async page => { await step(page, 3); return page.evaluate(() => window.__flips); };
+
+test('camera button works while the other thumb walks', async ({ page }) => {
+  await boot(page);
+  const { touch } = await walk(page);
+  await watchFlips(page);
+  const b = await button(page);
+  await touch.down(2, b.x, b.y);
+  await touch.lift(2);
+  expect(await flips(page)).toBe(1);
+  expect((await state(page)).mode).toBe('first');
+  const s = await step(page, 30);
+  expect(Math.hypot(s.vx, s.vz)).toBeGreaterThan(3); // the stick finger is still down
+});
+
+test('camera button: the stick finger lands after the button finger', async ({ page }) => {
+  await boot(page);
+  await page.tap('#start .go');
+  const touch = await fingers(page);
+  const [w, h] = await size(page);
+  await watchFlips(page);
+  const b = await button(page);
+  await touch.down(1, b.x, b.y);
+  await touch.down(2, w * 0.2, h * 0.7);
+  await touch.move(2, w * 0.2, h * 0.7 - 56);
+  await touch.lift(1);
+  expect(await flips(page)).toBe(1);
+  expect((await state(page)).mode).toBe('first');
+  await expect(page.locator('#touch .stick')).toBeVisible();
+});
+
+test('camera button: a finger that slides off changes nothing', async ({ page }) => {
+  await boot(page);
+  await page.tap('#start .go');
+  const touch = await fingers(page);
+  const [w, h] = await size(page);
+  await watchFlips(page);
+  const b = await button(page);
+  for (const withStick of [false, true]) {
+    if (withStick) await touch.down(1, w * 0.2, h * 0.7);
+    await touch.down(2, b.x, b.y);
+    await touch.move(2, b.x - 120, b.y + 150);
+    await touch.lift(2);
+    expect(await flips(page), `with the stick held: ${withStick}`).toBe(0);
+  }
+});
+
+test('camera button: a browser that sends a click for a second finger too flips once', async ({ page }) => {
+  await boot(page);
+  await watchFlips(page);
+  // What iOS may do: pointerup and then click, for a finger that is not the first.
+  await page.evaluate(() => {
+    const b = document.getElementById('btn-camera'), r = b.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', isPrimary: false, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+    b.dispatchEvent(new PointerEvent('pointerdown', at));
+    b.dispatchEvent(new PointerEvent('pointerup', at));
+    b.dispatchEvent(new PointerEvent('click', { ...at, detail: 1 }));
+  });
+  expect(await flips(page)).toBe(1);
+  expect((await state(page)).mode).toBe('first');
+  // the mouse and the keyboard still use click
+  await page.locator('#btn-camera').focus();
+  await page.keyboard.press('Enter');
+  expect(await flips(page)).toBe(2);
+  expect((await state(page)).mode).toBe('third');
+});
+
+test('starts by tap', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__lockCalls = 0;
+    HTMLCanvasElement.prototype.requestPointerLock = () => { window.__lockCalls++; return Promise.reject(new Error('refused')); };
+  });
+  await boot(page);
+  await page.tap('#start .panel h1');
+  await expect(page.locator('#start')).toBeHidden();
+  expect(await page.evaluate(() => window.__lockCalls)).toBe(0);
+  await expect(page.locator('#toast')).toBeHidden();
+});
+
+test('a finger drag scrolls the start panel on a short screen', async ({ page }) => {
+  await page.setViewportSize({ width: 740, height: 360 });
+  await boot(page);
+  const last = page.locator('#start .panel p').last();
+  const onScreen = () => last.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.top >= 0 && r.bottom <= innerHeight && node.contains(top); // and nothing lies over its middle
+  });
+  const panelFits = () => page.locator('#start .panel').evaluate(node => node.getBoundingClientRect().bottom <= innerHeight);
+  expect(await panelFits(), 'the screen is too short for the panel').toBe(false);
+  const touch = await fingers(page);
+  await touch.down(1, 370, 300);
+  for (let y = 270; y >= 60; y -= 30) await touch.move(1, 370, y);
+  await touch.end();
+  await expect.poll(() => page.evaluate(() => document.getElementById('start').scrollTop)).toBeGreaterThan(0);
+  await expect.poll(panelFits).toBe(true);
+  expect(await onScreen()).toBe(true);
+  await expect(page.locator('#start')).toBeVisible(); // scrolling is not a tap
+  await expect(page.locator('#credit')).toBeVisible();
+});

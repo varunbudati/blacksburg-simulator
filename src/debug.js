@@ -7,7 +7,7 @@
 //   __sim.state()               the player's state plus viewYaw, viewPitch, fov, mode ('third' or 'first') and avatarVisible
 //   __sim.setIntent({ moveZ: 1 })   holds intent fields until __sim.setIntent(null); merged over keyboard and touch
 //   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
-//   __sim.choice()              { style, quality, profile }
+//   __sim.choice()              { style, quality, profile }: profile is the one in use, 'smooth' or 'detailed'
 //   __sim.step(n)               runs n updates at a fixed 1/60 s with the normal loop paused, then renders once
 //   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, trees, glError
 //   __sim.settled()             resolves when no tile is downloading, queued or building

@@ -41,15 +41,29 @@ export function wireCredits() {
   addEventListener('keydown', e => { if (e.code === 'Escape') panel.hidden = true; });
 }
 
-// Call onStart once, when the start overlay is clicked or Enter is pressed.
+// The Auto / Smooth / Detailed buttons on the start overlay. Using them never starts the game.
+export function wireQuality(current, choose) {
+  const group = $('quality');
+  group.addEventListener('click', e => {
+    e.stopPropagation();
+    const b = e.target.closest('button');
+    if (b) choose(b.value);
+  });
+  for (const b of group.querySelectorAll('button')) b.setAttribute('aria-pressed', b.value === current ? 'true' : 'false');
+}
+
+// Call onStart(byTouch) once, when the start overlay is clicked or tapped, or Enter is pressed.
 export function onStart(onStart) {
   const overlay = $('start');
-  const go = () => { if (overlay.hidden) return; overlay.hidden = true; onStart(); };
-  overlay.addEventListener('click', go);
+  const go = byTouch => { if (overlay.hidden) return; overlay.hidden = true; onStart(byTouch); };
+  // Not every browser says on the click what kind of pointer made it, so note it when the press begins.
+  let pointer = '';
+  overlay.addEventListener('pointerdown', e => { pointer = e.pointerType; });
+  overlay.addEventListener('click', () => go(pointer === 'touch'));
   addEventListener('keydown', e => {
     if (e.code !== 'Enter' || overlay.hidden || !$('credits').hidden) return;
     if (e.target instanceof Element && e.target.closest('button, a')) return; // Enter on a button or link is that control's own
-    go();
+    go(false);
   });
 }
 
@@ -58,7 +72,22 @@ export function onStart(onStart) {
 // Enter does not press it again.
 export function wireCameraButton(press) {
   const b = $('btn-camera');
-  b.addEventListener('click', () => { press(); b.blur(); });
+  // A finger presses when it lifts off while still on the button. Browsers make a click for some fingers and not for
+  // others (only for the first one down, or for none when another lands meanwhile), so a finger's click is ignored.
+  // The mouse and the keyboard press by click.
+  let touched = false;
+  b.addEventListener('pointerdown', () => { touched = false; });
+  b.addEventListener('pointerup', e => {
+    if (e.pointerType !== 'touch') return;
+    touched = true;
+    if (document.elementFromPoint(e.clientX, e.clientY) === b) press(); // a finger that slid off changes nothing
+  });
+  b.addEventListener('click', e => {
+    const fromTouch = touched && e.detail !== 0; // detail 0 is a click from the keyboard
+    touched = false;
+    if (!fromTouch) press();
+    b.blur();
+  });
 }
 
 // The label stays "First-person view" and aria-pressed says whether it is on. The "(V)" hint is left off on a touch screen.

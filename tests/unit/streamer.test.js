@@ -62,3 +62,12 @@ test('a neighbour arriving refreshes a tile whose terrain is built but whose lat
   await new Promise(r => setTimeout(r, 5));
   assert.equal(refreshed, 1, 'the half-built neighbour had its edge normals redone');
 });
+
+test('busy from the first download until the last tile is built', async () => {
+  const streamer = new TileStreamer({ store: makeWorld(), scene, quality: { nearRadius: 1 }, layers: [{ name: 'ok', build: () => new THREE.Object3D(), dispose() {} }] });
+  assert.equal(streamer.busy(), false);
+  const ready = streamer.ensureNear(10, 10);
+  assert.equal(streamer.busy(), true);
+  assert.ok(await run(streamer, ready));
+  assert.equal(streamer.busy(), false);
+});
