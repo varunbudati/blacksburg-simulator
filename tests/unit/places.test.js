@@ -33,9 +33,9 @@ test('`back` on a place shortens the walk', () => {
   assert.equal(PLACES.find(p => p.id === 'duck-pond').back, 6);
 });
 
-test('a second obstacle 15 m past the first: the arrival stops 2 m short of it', () => {
+test('a second obstacle 15 m past the first: the arrival stops 5.5 m short of it', () => {
   const a = arrivalPoint(at(100, 0), projector, (x, z) => square(x, z) || (x <= 75 && x >= 60));
-  assert.ok(a.x - 75 >= 2 && a.x - 75 <= 2.25, `${a.x - 75} m short`);
+  assert.ok(a.x - 75 >= 5.5 && a.x - 75 <= 5.75, `${a.x - 75} m short`);
 });
 
 test('a slit of 3 m between two walls is passed over', () => {

@@ -15,7 +15,7 @@ export const PLACES = [
 const STEP = 0.75;   // metres per step from the place toward the world origin
 const FINE = 0.25;   // and past the first open point, so the next obstacle is found closely
 const BACK = 30;     // how far past the first open point the player stands, so the building can be seen (`back` on a place)
-const SHORT = 2;     // and how far short of the next obstacle
+const SHORT = 5.5;   // and how far short of the next obstacle: the camera, 4.5 m behind, needs the room
 const SLIT = 6;      // less open ground than this is a slit between two walls: the search goes on past it
 const MAX = 3000;    // the search always ends
 

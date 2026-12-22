@@ -7,6 +7,7 @@ import { makeStore } from '../../src/world/store.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
 import { buildTileWalls, segmentHit } from '../../src/shared/collide.js';
 import { MOVE } from '../../src/shared/move.js';
+import { CAMERA } from '../../src/player/camera.js';
 import { pointInRings } from '../../src/shared/poly.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { makeProjector } from '../../src/shared/geo.js';
@@ -83,6 +84,17 @@ test('every arrival is outside buildings and water and clear of every wall', () 
     const d = wallDistance(a.x, a.z);
     assert.ok(d >= MOVE.RADIUS, `${place.id}: ${d.toFixed(2)} m from a wall`);
   }
+});
+
+test('the camera has its full length behind every arrival', () => {
+  assert.equal(CAMERA.DISTANCE, 4.5);
+  const short = [];
+  for (const place of PLACES) {
+    const a = arrive(place.id); // the view looks along (sin yaw, -cos yaw), and the camera sits the other way
+    const hit = segmentHit(a.x, a.z, a.x - Math.sin(a.yaw) * CAMERA.DISTANCE, a.z + Math.cos(a.yaw) * CAMERA.DISTANCE, store.wallsNear(a.x, a.z));
+    if (hit !== null) short.push(`${place.id}: a wall ${(hit * CAMERA.DISTANCE).toFixed(2)} m behind`);
+  }
+  assert.deepEqual(short, []);
 });
 
 function wallDistance(x, z) {
