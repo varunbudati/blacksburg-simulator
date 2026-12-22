@@ -5,9 +5,10 @@ const MAX_PIXEL_RATIO = 2;
 
 // pixelCap limits the drawing buffer. nearRadius is how many tiles around the player are full detail: 2 gives 5 x 5.
 // paintPx is the side of a tile's ground-paint canvas in pixels, without its bleed.
+// mapPx is the map picture's pixels per metre, for the minimap and the map screen.
 export const PROFILES = {
-  smooth: { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, antialias: false },
-  detailed: { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, antialias: true },
+  smooth: { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, antialias: false },
+  detailed: { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, antialias: true },
 };
 
 // Settings the world reads. main.js copies the profile's values here before the world is built.

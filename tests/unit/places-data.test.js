@@ -1,0 +1,126 @@
+import { test, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { readPack } from '../../src/shared/binpack.js';
+import { makeStore } from '../../src/world/store.js';
+import { decodeBuildings } from '../../src/shared/tiledata.js';
+import { buildTileWalls, segmentHit } from '../../src/shared/collide.js';
+import { MOVE } from '../../src/shared/move.js';
+import { pointInRings } from '../../src/shared/poly.js';
+import { parseKey } from '../../src/shared/tilegrid.js';
+import { makeProjector } from '../../src/shared/geo.js';
+import { PLACES, arrivalPoint } from '../../src/ui/places.js';
+
+const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
+const projector = makeProjector(JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8')));
+const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+
+let store, records;
+before(() => {
+  const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
+  store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
+  records = [];
+  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+    const key = f.slice(0, -5), [tx, tz] = parseKey(key);
+    const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
+    const heights = new Int16Array(toBuffer(readFileSync(`${data}t/${key}.h.bin`)));
+    const t = { key, tx, tz, heights, json, walls: [], records: [], ready: true };
+    store.addTile(key, t);
+    t.records = decodeBuildings(json, tx, tz, store.heightAt);
+    t.walls = buildTileWalls(t.records, json, tx, tz);
+    records.push(...t.records);
+  }
+});
+
+const blocked = (x, z) => store.inside(x, z) || store.inOutline(x, z);
+const arrive = id => arrivalPoint(PLACES.find(p => p.id === id), projector, blocked);
+
+const outlineDistance = (rings, x, z) => {
+  if (pointInRings(rings, x, z)) return 0;
+  let best = Infinity;
+  for (const f of rings) {
+    for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) {
+      const dx = f[i] - f[j], dz = f[i + 1] - f[j + 1], l2 = dx * dx + dz * dz;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - f[j]) * dx + (z - f[j + 1]) * dz) / l2)) : 0;
+      best = Math.min(best, Math.hypot(x - f[j] - dx * t, z - f[j + 1] - dz * t));
+    }
+  }
+  return best;
+};
+
+test('a courtyard counts as inside the outline', () => {
+  const rec = records.find(r => r.rings.length > 1);
+  assert.ok(rec, 'a building with a courtyard');
+  // Just inside the courtyard's first edge: not in the footprint, but within the outer ring.
+  const f = rec.rings[1];
+  const mx = (f[0] + f[2]) / 2, mz = (f[1] + f[3]) / 2, L = Math.hypot(f[2] - f[0], f[3] - f[1]);
+  const nx = (f[3] - f[1]) / L * 0.2, nz = -(f[2] - f[0]) / L * 0.2;
+  const [px, pz] = pointInRings([rec.rings[1]], mx + nx, mz + nz) ? [mx + nx, mz + nz] : [mx - nx, mz - nz];
+  assert.equal(pointInRings(rec.rings, px, pz), false);
+  assert.equal(store.inOutline(px, pz), true);
+  assert.equal(store.inOutline(0, 0), false);
+});
+
+test('the pins of named buildings are at their building', () => {
+  const names = { burruss: 'Burruss Hall', newman: 'Newman Library', torgersen: 'Torgersen Hall', squires: 'Squires Student Center', cassell: 'Cassell Coliseum' };
+  for (const [id, name] of Object.entries(names)) {
+    const place = PLACES.find(p => p.id === id);
+    const [x, z] = projector.toWorld(place.lat, place.lon);
+    const own = records.filter(r => r.name === name);
+    assert.ok(own.length > 0, `${name} is in the data`);
+    const d = Math.min(...own.map(r => outlineDistance(r.rings, x, z)));
+    assert.ok(d <= 15, `${id}: ${d.toFixed(1)} m from ${name}`);
+  }
+});
+
+test('every arrival is outside buildings and water and clear of every wall', () => {
+  for (const place of PLACES) {
+    const a = arrive(place.id);
+    assert.equal(store.inside(a.x, a.z), false, `${place.id} inside`);
+    assert.equal(store.inOutline(a.x, a.z), false, `${place.id} within an outline`);
+    assert.notEqual(store.coverAt(a.x, a.z), 'water', `${place.id} in water`);
+    const d = wallDistance(a.x, a.z);
+    assert.ok(d >= MOVE.RADIUS, `${place.id}: ${d.toFixed(2)} m from a wall`);
+  }
+});
+
+function wallDistance(x, z) {
+  let best = Infinity;
+  for (const w of store.wallsNear(x, z)) {
+    for (let i = 0; i < w.length; i += 4) {
+      const dx = w[i + 2] - w[i], dz = w[i + 3] - w[i + 1], l2 = dx * dx + dz * dz;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - w[i]) * dx + (z - w[i + 1]) * dz) / l2)) : 0;
+      best = Math.min(best, Math.hypot(x - w[i] - dx * t, z - w[i + 1] - dz * t));
+    }
+  }
+  return best;
+}
+
+// A walk on a 1 m grid from the point: how far from it the walk gets, up to `goal`.
+function reach(x0, z0, goal) {
+  const seen = new Set(['0,0']), queue = [[0, 0]];
+  let far = 0;
+  for (let head = 0; head < queue.length; head++) {
+    const [i, j] = queue[head];
+    far = Math.max(far, Math.hypot(i, j));
+    if (far >= goal) break;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ni = i + di, nj = j + dj, k = `${ni},${nj}`;
+      if (seen.has(k)) continue;
+      const x = x0 + ni, z = z0 + nj;
+      if (store.inside(x, z) || wallDistance(x, z) < MOVE.RADIUS || segmentHit(x0 + i, z0 + j, x, z, store.wallsNear(x, z)) !== null) continue;
+      seen.add(k);
+      queue.push([ni, nj]);
+    }
+  }
+  return far;
+}
+
+test('no arrival is closed in: a walk from it reaches 150 m away', () => {
+  for (const place of PLACES) {
+    const a = arrive(place.id);
+    const far = reach(a.x, a.z, 150);
+    assert.ok(far >= 150, `${place.id}: only ${far.toFixed(0)} m from the arrival point`);
+  }
+});

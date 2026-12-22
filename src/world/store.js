@@ -158,6 +158,15 @@ export function makeStore(manifest, farPack) {
     return null;
   };
 
+  // True anywhere within a building's outer ring, courtyards and passages included: nobody is sent there by the map.
+  const inOutline = (x, z) => {
+    const a = nearTiles(x, z);
+    for (let i = 0; i < a.tiles.length; i++) {
+      for (const rec of a.tiles[i].records || []) if (pointInRings([rec.rings[0]], x, z)) return true;
+    }
+    return false;
+  };
+
   const record = id => {
     for (const t of tiles.values()) for (const rec of t.records || []) if (rec.id === id) return rec;
     return null;
@@ -198,7 +207,7 @@ export function makeStore(manifest, farPack) {
   };
 
   return {
-    manifest, worldBounds, coverAt, wallsNear, inside, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
+    manifest, worldBounds, coverAt, wallsNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt,
     far: { h: far, n: farN, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },
