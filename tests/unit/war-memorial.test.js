@@ -282,13 +282,13 @@ test('the pylons, the cenotaph and the chapel door stop the player', () => {
   assert.ok(end([[-8, 4], [-16, 4]], FORECOURT)[0] > -12, 'the front wall of the forecourt');
 });
 
-// The carved forms: pylon by pylon, a few points on the front of each.
+// The carved forms: pylon by pylon, a few points on the front of each, 0.16 m out from the face.
 const CARVINGS = [1, -1].flatMap(s => PYLONS.map(([a, inner, outer], i) => {
   const wide = i === 0 ? 1.12 : 0.6, points = [];
   for (const t of [0.15, 0.5, 0.85]) {
     for (const h of [1.3, 2, 2.5]) {
       const b = inner + 0.24 + wide * t;
-      points.push([a + 0.25 + (0.25 * (b - inner)) / (outer - inner) + 0.12, s * b, COURT + h]);
+      points.push([a + 0.25 + (0.25 * (b - inner)) / (outer - inner) + 0.16, s * b, COURT + h]);
     }
   }
   return points;
@@ -312,7 +312,8 @@ function view(aspect) {
     if (Math.abs(on.x) > 0.98 || Math.abs(on.y) > 0.98 || on.z > 1) return false;
     const d = [x - from[0], h - from[1], z - from[2]], far = Math.hypot(...d);
     const hit = tree(from, d.map(v => v / far));
-    return Math.min(hit.front, hit.back) > far - 0.3;
+    // something is drawn there, and nothing in front of it: with the thing left out, the ray would go on to what is behind
+    return Math.abs(Math.min(hit.front, hit.back) - far) < 0.13;
   };
   // does the line to a point pass through the figure, a post 0.6 m across and 1.8 m high?
   const covered = ([pa, pb, h]) => {
