@@ -123,7 +123,7 @@ test('the front steps lift the player to the sill and stop at the door', () => {
   }
 });
 
-// The ramps of Burruss Hall's own tile: the store's list round a point reaches into the tile next door.
+// Every ramp of Burruss Hall's tile: surfacesNear gives only those over one point.
 const ownDecks = () => store.tile('-1_-1').surfaces;
 
 test('the steps meet the ground all round: no edge of a ramp stands higher than a step', () => {

@@ -153,7 +153,7 @@ async function toMemorial(page) {
   await page.evaluate(() => window.__sim.settled());
 }
 
-test('the War Memorial is built, within its budget, and the player arrives on its court', async ({ page }) => {
+test('the War Memorial is built, within its budget, and the player arrives at the foot of its court', async ({ page }) => {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -183,7 +183,7 @@ const QUICK = '?quality=smooth';
 
 test('on a narrow screen the arrival is further back, so the rows still show', async ({ page }) => {
   await page.setViewportSize({ width: 412, height: 839 });
-  await boot(page);
+  await boot(page, QUICK);
   await toMemorial(page);
   const s = await page.evaluate(() => window.__sim.state());
   // a, from the chapel door toward the road: the wide arrival is under 29
@@ -229,11 +229,11 @@ test('the side stairs lead from the lower level to the court and back', async ({
       const { start, end } = await page.evaluate(path => {
         const sim = window.__sim, start = sim.state();
         sim.setIntent({ moveZ: 1 });
-        for (let next = 1, i = 0; next < path.length && i < 3600; i++) {
+        for (let next = 1, i = 0; next < path.length && i < 1200; i++) {
           const p = sim.state(), [x, z] = path[next];
           if (Math.hypot(x - p.x, z - p.z) < 0.25) { next++; continue; }
           sim.look(Math.atan2(x - p.x, -(z - p.z)), 0);
-          sim.step(1);
+          sim.step(3); // about 0.18 m, under the 0.25 m that counts as reached
         }
         sim.setIntent(null);
         return { start, end: sim.state() };

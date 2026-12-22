@@ -1,6 +1,6 @@
 // war-memorial.js: the Pylons, the Memorial Court and the War Memorial Chapel under it, at the east end of the
 // Drillfield. A memorial to people who died in service, modelled plainly: no names, words, dates, seals or lettering,
-// and the carved figures are only simple stepped blocks. An original low-poly model, one vertex-coloured mesh in the
+// and the carved figures are only calm, plain standing forms (war-memorial-relief.js). An original low-poly model, one vertex-coloured mesh in the
 // shared material, with colours that are palette roles or mixes of them.
 //
 // It is modelled in its own frame, in world heights:
