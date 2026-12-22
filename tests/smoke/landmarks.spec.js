@@ -1,0 +1,145 @@
+import { test, expect } from '@playwright/test';
+
+async function boot(page) {
+  await page.goto('./');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.evaluate(() => window.__sim.ready);
+  await page.evaluate(() => window.__sim.settled());
+}
+
+async function toBurruss(page) {
+  await page.evaluate(() => window.__sim.teleport('burruss'));
+  await page.evaluate(() => window.__sim.settled());
+}
+
+// The building's own frame: u along the front toward the north-east, d back from the tower's face.
+const W = (u, d) => [-102.956 + 0.729 * u - 0.6845 * d, -119.525 - 0.6845 * u - 0.729 * d];
+const UD = (x, z) => [0.729 * (x + 102.956) - 0.6845 * (z + 119.525), -0.6845 * (x + 102.956) - 0.729 * (z + 119.525)];
+const SILL = 9.12;
+
+// Put the player at (u, d), aim at (u1, d1) and walk for `frames` frames of 1/60 s.
+async function walk(page, from, to, frames) {
+  await page.evaluate(([x, z]) => window.__sim.teleport(x, z), W(...from));
+  await page.evaluate(() => window.__sim.settled());
+  const [x1, z1] = W(...to);
+  return page.evaluate(([x1, z1, frames]) => {
+    const sim = window.__sim, s = sim.state();
+    sim.look(Math.atan2(x1 - s.x, -(z1 - s.z)), 0);
+    sim.setIntent({ moveZ: 1 });
+    sim.step(frames);
+    sim.setIntent(null);
+    return { start: s, end: sim.state() };
+  }, [x1, z1, frames]);
+}
+
+test('Burruss Hall is built, within its budget, and solid', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await boot(page);
+  await toBurruss(page);
+  const info = (await page.evaluate(() => window.__sim.landmarks())).find(l => l.id === 'burruss-hall');
+  expect(info.present).toBe(true);
+  expect(info.triangles).toBeGreaterThan(8000);
+  expect(info.triangles).toBeLessThanOrEqual(20_000);
+  expect(info.drawCalls).toBeLessThanOrEqual(3);
+  const p = await page.evaluate(() => window.__sim.pointInside('r1074686'));
+  expect(p).not.toBeNull();
+  expect(await page.evaluate(([x, z]) => window.__sim.inside(x, z), p)).toBe(true);
+  // the arrival is out on the front axis, facing the tower
+  const s = await page.evaluate(() => window.__sim.state());
+  const [u, d] = UD(s.x, s.z);
+  expect(Math.abs(u)).toBeLessThan(0.1);
+  expect(d).toBeLessThan(-55);
+  expect(d).toBeGreaterThan(-65);
+  await page.evaluate(() => window.__sim.step(2));
+  const stats = await page.evaluate(() => window.__sim.stats());
+  expect(stats.calls).toBeLessThanOrEqual(250);
+  expect(stats.triangles).toBeLessThanOrEqual(1_200_000);
+  expect(stats.glError).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('the tunnel can be walked from end to end', async ({ page }) => {
+  await boot(page);
+  await toBurruss(page);
+  const { end } = await walk(page, [-42, 24.6], [42, 24.15], 25 * 60);
+  const [u, d] = UD(end.x, end.z);
+  expect(u).toBeGreaterThan(38);
+  expect(Math.abs(d - 24.4)).toBeLessThan(1.6);
+});
+
+test('the front steps lift the player to the sill, and the door stops them', async ({ page }) => {
+  await boot(page);
+  await toBurruss(page);
+  const { start, end } = await walk(page, [0, -29], [0, 0], 12 * 60);
+  expect(start.y).toBeLessThan(SILL - 2);
+  expect(Math.abs(end.y - SILL)).toBeLessThan(0.02);
+  const [u, d] = UD(end.x, end.z);
+  expect(Math.abs(u)).toBeLessThan(0.2);
+  expect(d).toBeGreaterThan(-0.8);
+  expect(d).toBeLessThan(-0.5);
+});
+
+test('the camera stays on top of the steps, not on the ground under them', async ({ page }) => {
+  await boot(page);
+  await toBurruss(page);
+  // Near the foot of the steps, back to the door and looking well up: the camera would drop under the floor behind.
+  const cases = [];
+  for (const [u, d] of [[0, -22], [0, -23], [0, -19], [0, -13], [3, -17], [-3, -14]]) {
+    await page.evaluate(([x, z]) => window.__sim.teleport(x, z), W(u, d));
+    await page.evaluate(() => window.__sim.settled());
+    const [ax, az] = W(u, d - 5);
+    cases.push(await page.evaluate(([ax, az]) => {
+      const sim = window.__sim, s = sim.state();
+      sim.look(Math.atan2(ax - s.x, -(az - s.z)), 0.8);
+      sim.step(1);
+      const { camera: [x, y, z] } = sim.state();
+      return { above: y - sim.surfaceAt(x, z), lift: sim.surfaceAt(x, z) - sim.heightAt(x, z) };
+    }, [ax, az]));
+  }
+  // The camera keeps 0.3 m above what is walked on. Somewhere here the steps stand at least 0.08 m over the lawn, so a
+  // camera that only knew the lawn would be at most 0.22 m above them.
+  expect(Math.min(...cases.map(c => c.above))).toBeGreaterThan(0.27);
+  expect(Math.max(...cases.map(c => c.lift))).toBeGreaterThan(0.08);
+});
+
+test('the camera does not sink into or behind the low walls', async ({ page }) => {
+  await boot(page);
+  await toBurruss(page);
+  // [player u, d, view yaw in degrees (null: looking at the building, away from the wall), pitch, wall as |u| and d ranges]
+  for (const [u, d, yaw, pitch, us, ds] of [
+    [-8.95, -12.6, 210, 0.2, [4.5, 5.1], [-21, -9]],
+    [6.5, 0, null, 1.0, [5.1, 13], [-2.7, -2.2]],
+    [9, -3.6, 'away', 0.3, [5.1, 13], [-2.7, -2.2]],
+  ]) {
+    await page.evaluate(([x, z]) => window.__sim.teleport(x, z), W(u, d));
+    await page.evaluate(() => window.__sim.settled());
+    const forward = W(u, d + (yaw === 'away' ? -5 : 5));
+    const out = await page.evaluate(([yaw, pitch, fx, fz]) => {
+      const sim = window.__sim, s = sim.state();
+      sim.look(typeof yaw === 'number' ? (yaw * Math.PI) / 180 : Math.atan2(fx - s.x, -(fz - s.z)), pitch);
+      sim.step(1);
+      const { camera: [x, y, z] } = sim.state();
+      return { x, z, above: y - sim.heightAt(x, z) };
+    }, [yaw, pitch, ...forward]);
+    const [cu, cd] = UD(out.x, out.z);
+    const near = Math.abs(cu) > us[0] - 0.3 && Math.abs(cu) < us[1] + 0.3 && cd > ds[0] - 0.3 && cd < ds[1] + 0.3;
+    // the walls stand at least 0.6 m over the lawn, and the camera keeps 0.3 m over their tops
+    if (near || yaw !== 210) expect(out.above, `player ${u}, ${d}: camera at ${cu}, ${cd}`).toBeGreaterThan(0.85);
+  }
+});
+
+test('a jump elsewhere and back builds it again, with nothing left behind', async ({ page }) => {
+  await boot(page);
+  await toBurruss(page);
+  const present = () => page.evaluate(() => window.__sim.landmarks()[0].present);
+  expect(await present()).toBe(true);
+  await page.evaluate(() => window.__sim.teleport('lane'));
+  await page.evaluate(() => window.__sim.settled());
+  expect(await present()).toBe(false);
+  await toBurruss(page);
+  expect(await present()).toBe(true);
+  await page.evaluate(() => window.__sim.step(2));
+  expect((await page.evaluate(() => window.__sim.stats())).glError).toBe(0);
+});

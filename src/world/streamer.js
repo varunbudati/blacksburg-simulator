@@ -2,7 +2,8 @@
 //
 // A tile moves queued -> downloading -> building -> ready, or to failed. Within `nearRadius` tiles of the player it is
 // wanted; once it is more than nearRadius + 1 away it is released: its meshes are disposed, its heights leave the store
-// and its coarse mesh comes back. At most two tiles download at once. Building is one job per layer, run within a
+// and its coarse mesh comes back. At most two tiles download at once. Building is one job per layer (terrain, ground paint,
+// buildings, trees, landmarks), run within a
 // 4 ms budget a frame. The first load of a tile is tried 4 times (pauses of 1, 2 and 4 s, during which it holds no
 // download slot), then the tile is failed. A failed tile gets one single attempt every 10 s while it is wanted, and
 // stays failed until one succeeds. The player stands on the coarse ground while a tile is failed. A layer that throws
@@ -20,7 +21,8 @@ const PAUSES = [1000, 2000, 4000];
 const RETRY_MS = 10_000;
 
 export class TileStreamer {
-  // `layers` is [{ name, build(tileData) -> Object3D, dispose(object), refresh?(object) }]. refresh is called when a
+  // `layers` is [{ name, build(tileData) -> Object3D, dispose(object), refresh?(object), prepare?(tileData) }]. prepare is
+  // called as soon as a tile's records and walls exist, so collision can be changed before anyone walks there. refresh is called when a
   // neighbouring tile's heights were added or removed. `onTileFailed(key)` is optional.
   constructor({ store, scene, quality, layers, onTileReady = () => {}, onTileFailed = () => {} }) {
     this.store = store; this.scene = scene; this.quality = quality; this.layers = layers;
@@ -158,6 +160,7 @@ export class TileStreamer {
       this.store.addTile(e.key, e.data);
       e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
       e.data.walls = buildTileWalls(e.data.records, json, e.tx, e.tz);
+      for (const layer of this.layers) layer.prepare?.(e.data);
       this._refreshAround(e.tx, e.tz);
       e.state = 'building';
       e.objects = [];

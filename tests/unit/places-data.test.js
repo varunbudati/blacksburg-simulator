@@ -12,16 +12,18 @@ import { pointInRings } from '../../src/shared/poly.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { makeProjector } from '../../src/shared/geo.js';
 import { PLACES, arrivalPoint, arrivalBlocked } from '../../src/ui/places.js';
+import { landmarksLayer } from '../../src/landmarks/index.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const projector = makeProjector(JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8')));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 
-let store, records;
+let store, records, landmarks;
 before(() => {
   const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
   records = [];
+  landmarks = landmarksLayer({ heightAt: store.heightAt });
   for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
     const key = f.slice(0, -5), [tx, tz] = parseKey(key);
     const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
@@ -30,11 +32,16 @@ before(() => {
     store.addTile(key, t);
     t.records = decodeBuildings(json, tx, tz, store.heightAt);
     t.walls = buildTileWalls(t.records, json, tx, tz);
+    landmarks.prepare(t); // landmarks have their own walls, and their own arrival points
     records.push(...t.records);
   }
 });
 
-const arrive = id => arrivalPoint(PLACES.find(p => p.id === id), projector, arrivalBlocked(store));
+// As the game does it: a landmark says where to stand, the map works it out for every other place.
+const arrive = id => {
+  const place = PLACES.find(p => p.id === id);
+  return (place.landmark && landmarks.spawn(place.landmark)) || arrivalPoint(place, projector, arrivalBlocked(store));
+};
 
 const outlineDistance = (rings, x, z) => {
   if (pointInRings(rings, x, z)) return 0;
@@ -72,6 +79,24 @@ test('the pins of named buildings are at their building', () => {
     assert.ok(own.length > 0, `${name} is in the data`);
     const d = Math.min(...own.map(r => outlineDistance(r.rings, x, z)));
     assert.ok(d <= 15, `${id}: ${d.toFixed(1)} m from ${name}`);
+  }
+});
+
+test('a place with a landmark is arrived at where that landmark says', () => {
+  const place = PLACES.find(p => p.id === 'burruss');
+  assert.equal(place.landmark, 'burruss-hall');
+  assert.ok(landmarks.spawn(place.landmark), 'the module gives a spawn');
+  for (const p of PLACES) if (p.landmark) assert.ok(landmarks.spawn(p.landmark), `${p.id} names a landmark that has a spawn`);
+});
+
+test('no tree trunk stands on or just ahead of a landmark arrival', () => {
+  const spot = landmarks.spawn('burruss-hall');
+  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+    const [tx, tz] = parseKey(f.slice(0, -5)), t = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8')).t;
+    for (let i = 0; i < t.length; i += 4) {
+      const x = tx * 256 + t[i] / 10, z = tz * 256 + t[i + 1] / 10;
+      assert.ok(Math.hypot(x - spot.x, z - spot.z) > 3, `a tree at ${x}, ${z}`);
+    }
   }
 });
 

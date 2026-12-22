@@ -4,7 +4,7 @@
 // public build on purpose, so the production site can be tested too.
 //
 //   await __sim.ready           resolves when the first frame has been drawn
-//   __sim.state()               the player's state plus viewYaw, viewPitch, fov, mode ('third' or 'first') and avatarVisible
+//   __sim.state()               the player's state plus viewYaw, viewPitch, fov, mode ('third' or 'first'), avatarVisible and camera [x, y, z]
 //   __sim.setIntent({ moveZ: 1 })   holds intent fields until __sim.setIntent(null); merged over keyboard and touch
 //   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
 //   __sim.choice()              { style, quality, profile }: profile is the one in use, 'smooth' or 'detailed'
@@ -14,21 +14,23 @@
 //   __sim.teleport(x, z)        waits for the area, then puts the player on the ground there
 //   __sim.teleport(placeId)     goes to a place on the map screen, as choosing it there does
 //   __sim.heightAt(x, z)        ground height in metres
+//   __sim.surfaceAt(x, z)       the height walked on: the ground, or the highest deck or ramp over it
 //   __sim.coverAt(x, z)         the land-cover kind at a point: grass, wood, water, pitch, paving, parking or building
 //   __sim.tileLod(key)          { detail, farTerrain, farBoxes } for a tile; farBoxes is true whenever the tile is drawn coarse
 //   __sim.inside(x, z)          true inside a building footprint (not a passage) or water
 //   __sim.pointInside(id)       a point inside that building's footprint, outside its passages; null if its tile is not loaded
 //   __sim.passages(id)          that building's passages as [{ ax, az, bx, bz, w }]; null if its tile is not loaded
+//   __sim.landmarks()           [{ id, present, triangles, drawCalls }] for every hand-built landmark
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
 // stats().trees is the number of tree instances in the full-detail tiles that are built right now.
-export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages }) {
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
 
   window.__sim = {
-    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, coverAt, tileLod, inside, pointInside, passages,
+    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks,
     stats() {
       const { render: r, memory: m } = renderer.info;
       return {
