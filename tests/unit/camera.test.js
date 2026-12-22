@@ -131,3 +131,46 @@ test('two presses on consecutive frames give two flips', () => {
   rig.press(); rig.press(); rig.press();
   assert.equal(rig.mode, 'first');
 });
+
+// ---- low walls: waist-high, seen over rather than pulled in from. The camera looks up, so it wants to be near the ground.
+const wall = (x0, x1, z0, z1, top) => Object.assign([x0, z0, x1, z0, x1, z1, x0, z1], { low: true, top });
+const lookingUp = { yaw: 0, pitch: 0.9 }; // the camera drops behind, to the south; its boom is 2.8 m long on the ground
+const withWall = (...walls) => ({ ...flat, low: () => walls });
+
+test('low wall: a boom that crosses it keeps the camera 0.3 m over its top', () => {
+  cameraPose(pose, state, lookingUp, flat);
+  assert.ok(Math.abs(pose.y - 0.3) < 1e-9, `without the wall ${pose.y}`);
+  cameraPose(pose, state, lookingUp, withWall(wall(-1, 1, 1.2, 1.7, 1.1)));
+  assert.ok(Math.abs(pose.y - 1.4) < 1e-9, `y ${pose.y}`);
+});
+
+test('low wall: a boom that ends over it, or within 0.3 m of it, does too', () => {
+  for (const z0 of [2.6, 3.05]) {
+    cameraPose(pose, state, lookingUp, withWall(wall(-1, 1, z0, z0 + 0.5, 1.1)));
+    assert.ok(Math.abs(pose.y - 1.4) < 1e-9, `wall from z ${z0}: y ${pose.y}`);
+  }
+});
+
+test('low wall: neither crossed nor near, or with the boom leading away from it, changes nothing', () => {
+  for (const w of [wall(5, 6, 1.2, 1.7, 1.1), wall(-1, 1, -0.85, -0.35, 1.1), wall(0.35, 0.85, -3, 0.2, 1.1)]) {
+    cameraPose(pose, state, lookingUp, withWall(w));
+    assert.ok(Math.abs(pose.y - 0.3) < 1e-9, `wall ${w}: y ${pose.y}`);
+  }
+});
+
+test('low wall: the lift comes in by degrees as the boom nears it', () => {
+  const at = gap => { cameraPose(pose, state, lookingUp, withWall(wall(gap, gap + 1, 1.2, 1.7, 1.1))); return pose.y; };
+  let last = at(2);
+  assert.ok(Math.abs(last - 0.3) < 1e-9);
+  for (let gap = 2; gap >= 0; gap -= 0.05) {
+    const y = at(gap);
+    assert.ok(y >= last - 1e-9 && y - last < 0.08, `at ${gap}: ${last} to ${y}`);
+    last = y;
+  }
+  assert.ok(Math.abs(last - 1.4) < 1e-9);
+});
+
+test('low wall: a passage ceiling wins over it', () => {
+  cameraPose(pose, state, lookingUp, { ...withWall(wall(-1, 1, 1.2, 1.7, 1.1)), ceilingAt: () => 1.5 });
+  assert.ok(Math.abs(pose.y - 1.2) < 1e-9, `y ${pose.y}`);
+});

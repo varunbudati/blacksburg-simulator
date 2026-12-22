@@ -35,8 +35,7 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
 
   // Set the walls, surfaces and passage heights of every working module whose records are in the tile.
   function prepare(tileData) {
-    const surfaces = [];
-    let low = false;
+    const surfaces = [], low = [];
     for (const rec of tileData.records || []) { // back to what the map says first
       delete rec.solid;
       for (const g of rec.gaps) if (g.mapCeil !== undefined) { g.ceil = g.mapCeil; delete g.mapCeil; }
@@ -53,8 +52,8 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
           for (const rec of records.slice(1)) rec.solid = { rings: [], gaps: [] };
         }
         if (decks) surfaces.push(...decks);
-        if (rings?.some(r => r.low)) low = true;
-        if (module.passageClear) {
+        if (rings) low.push(...rings.filter(r => r.low));
+        if (module.passageClear) { // this raises the camera's ceiling; collision only uses where the passage is
           for (const rec of records) {
             for (const g of rec.gaps) {
               g.mapCeil = g.ceil;
@@ -66,7 +65,8 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
     }
     tileData.surfaces = surfaces;
     tileData.walls = buildTileWalls(tileData.records, tileData.json, tileData.tx, tileData.tz);
-    tileData.boomWalls = low ? buildTileWalls(tileData.records, tileData.json, tileData.tx, tileData.tz, { boom: true }) : null;
+    tileData.low = low;
+    tileData.boomWalls = low.length ? buildTileWalls(tileData.records, tileData.json, tileData.tx, tileData.tz, { boom: true }) : null;
   }
 
   return {

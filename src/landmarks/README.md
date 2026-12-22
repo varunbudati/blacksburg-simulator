@@ -32,10 +32,12 @@ rebuilt when a neighbouring tile arrives, so keep a landmark's ground work withi
 - `collision` returns rings (`[x, z, x, z, ...]`, world metres) that replace the footprint, for walls and for "is this
   point inside a building". Without it the footprint and its passages are used. Rings must not overlap each other. If the
   building has a passage, leave it out of the rings. A wall from these rings is full height: it stops the player and
-  also pulls the third-person camera in. Mark a waist-high wall `low: true` (a property of the ring's array) and it
-  stops the player only.
-- `passageClear` (metres) raises the clear height of the record's passages above the ground. The camera's ceiling
-  follows.
+  also pulls the third-person camera in. Mark a waist-high wall `low: true` and give it `top`, the world y of its
+  highest point (both properties of the ring's array): it stops the player but not the camera, which stays 0.3 m above
+  `top` where it looks across the wall or stands over it. A wall on a slope is best given as several short rings, each
+  with its own `top`.
+- `passageClear` (metres) raises the camera's ceiling in the record's passages to that height above the ground.
+  Collision only uses where a passage runs, not how high it is.
 - `surfaces` returns decks and ramps the player can walk on: `{ ring, plane: [a, b, c] }`, with the height
   `a * x + b * z + c`. The player steps onto a surface no more than 0.45 m above their feet (`MOVE.STEP_UP`).
 - `spawn` is where a teleport to a place with `landmark: '<id>'` (see `src/ui/places.js`) puts the player.

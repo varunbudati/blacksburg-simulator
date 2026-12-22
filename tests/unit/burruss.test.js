@@ -12,6 +12,8 @@ import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
 import { toWorld, toLocal, SILL } from '../../src/landmarks/burruss-hall.js';
 import { rayTree, rimEdges, seeded } from './rays.js';
+import { cameraPose } from '../../src/player/camera.js';
+import { pointInRing } from '../../src/shared/poly.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
@@ -157,8 +159,8 @@ test('the walls hold: the wings, the tower, the low walls in front and the basti
     const end = local(walk(from, to, 8).at(-1));
     assert.ok(Math.abs(end[axis] - value) < 0.1, `from ${from}: stopped at ${end}, not ${value}`);
   };
-  stops([-17.8, 3], [-17.8, 20], 1, 8.7 - MOVE.RADIUS);
-  stops([9, 3], [9, 20], 1, 7.7 - MOVE.RADIUS);
+  stops([-17.8, 3], [-17.8, 20], 1, 8.4 - MOVE.RADIUS);  // the wings are solid along their buttress faces
+  stops([9, 3], [9, 20], 1, 7.44 - MOVE.RADIUS);
   stops([-9, -6], [-9, 8], 1, -2.7 - MOVE.RADIUS);   // the terrace wall
   stops([0, -40], [0, -10], 1, -31.6 - MOVE.RADIUS); // the bastion
   stops([9, -12], [0, -12], 0, 5.1 + MOVE.RADIUS);   // the wall beside the steps
@@ -369,4 +371,99 @@ test('watertight: from outside, no ray gets to the back of a surface', () => {
   if (process.env.LEAKS) console.log(`${rays} rays, ${bad.length} leaks\n${places.join('\n')}`);
   assert.ok(rays > 100_000, `${rays} rays`);
   assert.deepEqual(places.slice(0, 6), [], `${bad.length} of ${rays} rays got through, at ${places.length} places`);
+});
+
+// The camera as main.js sets it up, for a player at (u, d) on the ground or the steps.
+function cameraAt(u, d, yaw, pitch, lows = true) {
+  const [x, z] = toWorld(u, d), y = groundAt(x, z, Infinity, store.heightAt, store.surfacesNear(x, z));
+  return cameraPose({}, { x, y, z }, { yaw, pitch }, {
+    heightAt: (cx, cz) => groundAt(cx, cz, y + MOVE.EYE, store.heightAt, store.surfacesNear(cx, cz)),
+    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az)),
+    clear: (cx, cz, r) => resolveCircle(cx, cz, r, store.boomWallsNear(cx, cz)),
+    ceilingAt: store.ceilingAt,
+    low: lows ? store.lowNear : undefined,
+  });
+}
+// The low walls with their tops as drawn: the highest point of the mesh over each one's footprint.
+function lowWalls() {
+  mesh.material.side = THREE.DoubleSide;
+  return store.record('r1074686').solid.rings.filter(r => r.low).map(ring => {
+    let top = -Infinity;
+    const [ax, az, bx, bz, cx, cz] = ring;
+    for (let i = 0.02; i < 1; i += 0.096) {
+      for (let j = 0.02; j < 1; j += 0.096) {
+        const x = ax + (bx - ax) * i + (cx - bx) * j, z = az + (bz - az) * i + (cz - bz) * j;
+        const hit = caster(new THREE.Vector3(x, 30, z), new THREE.Vector3(0, -1, 0), 60).intersectObject(mesh)[0];
+        top = Math.max(top, hit.point.y);
+      }
+    }
+    return { ring, top };
+  });
+}
+const free = (u, d) => {
+  const [x, z] = toWorld(u, d);
+  const [nx, nz] = resolveCircle(x, z, MOVE.RADIUS, store.wallsNear(x, z));
+  return !store.inside(x, z) && Math.hypot(nx - x, nz - z) < 0.001;
+};
+
+test('round the steps, terrace walls and bastion the camera is never in a low wall, nor under its top behind it', () => {
+  const walls = lowWalls(), bad = [];
+  let poses = 0;
+  const places = [[-8.95, -12.6], [6.5, 0], [9, -3.6]];
+  for (let u = -14; u <= 14; u += 0.9) for (let d = -34; d <= 0.3; d += 0.9) places.push([u, d]);
+  for (const [u, d] of places) {
+    if (!free(u, d)) continue;
+    const [x, z] = toWorld(u, d);
+    for (let k = 0; k < 24; k++) {
+      for (const pitch of [-0.3, 0, 0.2, 0.3, 0.6, 0.9]) {
+        const c = cameraAt(u, d, (k * Math.PI) / 12, pitch);
+        poses++;
+        for (const { ring, top } of walls) {
+          let crosses = pointInRing(ring, c.x, c.z);
+          for (let i = 0, j = ring.length - 2; i < ring.length && !crosses; j = i, i += 2) {
+            crosses = segmentHit(x, z, c.x, c.z, [[ring[j], ring[j + 1], ring[i], ring[i + 1]]]) !== null;
+          }
+          if (crosses && c.y < top - 0.001) bad.push(`player ${u.toFixed(2)}, ${d.toFixed(2)} yaw ${k * 15} pitch ${pitch}: camera ${toLocal(c.x, c.z).map(v => v.toFixed(2))} ${(top - c.y).toFixed(2)} m under a top`);
+        }
+      }
+    }
+  }
+  assert.ok(poses > 50_000, `${poses} poses`);
+  assert.deepEqual(bad.slice(0, 5), [], `${bad.length} of ${poses} poses`);
+});
+
+test('walking past the ends of the low walls, their lift changes by little in one frame', () => {
+  const most = {};
+  for (const [name, speed] of [['walk', MOVE.WALK], ['run', MOVE.RUN]]) {
+    let worst = 0;
+    for (const [from, to] of [[[16, -4], [3, -4]], [[16, -1], [3, -1]], [[14, -6], [14, 2]], [[5.8, -23], [5.8, -6]], [[3, -24], [3, -6]],
+      [[9, -30], [-9, -30]], [[9, -33], [-9, -33]], [[6, -28], [6, -36]], [[-8.95, -23], [-8.95, -6]]]) {
+      const length = Math.hypot(to[0] - from[0], to[1] - from[1]), steps = Math.ceil(length / (speed / 60));
+      for (let k = 0; k < 16; k++) {
+        for (const pitch of [0.2, 0.5, 0.9]) {
+          let last = null;
+          for (let i = 0; i <= steps; i++) {
+            const u = from[0] + ((to[0] - from[0]) * i) / steps, d = from[1] + ((to[1] - from[1]) * i) / steps;
+            const lift = cameraAt(u, d, (k * Math.PI) / 8, pitch).y - cameraAt(u, d, (k * Math.PI) / 8, pitch, false).y;
+            if (last !== null && free(u, d)) worst = Math.max(worst, Math.abs(lift - last));
+            last = lift;
+          }
+        }
+      }
+    }
+    most[name] = worst;
+  }
+  if (process.env.JUMPS) console.log('largest change of the lift in one frame', most);
+  // the lift is a glide, not a jump: up to about 1.1 m comes in over the last part of the way to the wall
+  assert.ok(most.walk < 0.2 && most.run < 0.4, JSON.stringify(most));
+});
+
+test('walking into the wing fronts at an angle slides on past the buttresses', () => {
+  for (const s of [-1, 1]) {
+    for (const degrees of [8, 30, 60, 75, 80]) {
+      const a = (degrees * Math.PI) / 180;
+      const end = local(walk([s * 27, 8], [s * (27 - 10 * Math.cos(a)), 8 + 10 * Math.sin(a)], 24).at(-1));
+      assert.ok(Math.abs(end[0]) < 16, `side ${s}, ${degrees} degrees: stopped at u ${end[0]}`);
+    }
+  }
 });

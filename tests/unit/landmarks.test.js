@@ -176,12 +176,13 @@ test('a module that fails gives the passage its map height back', () => {
 
 test('a low ring stops the player but not the camera', () => {
   const { store, data } = world();
-  const low = Object.assign([10, 40, 30, 40, 30, 41, 10, 41], { low: true });
+  const low = Object.assign([10, 40, 30, 40, 30, 41, 10, 41], { low: true, top: 1.1 });
   landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ collision: () => [[10, 10, 30, 10, 30, 30, 10, 30], low] })] }).prepare(data);
   const count = sets => sets.reduce((n, w) => n + w.length / 4, 0);
   assert.equal(count(store.wallsNear(20, 40)), 8, 'both rings stop the player');
   assert.equal(count(store.boomWallsNear(20, 40)), 4, 'the camera sees only the tall one');
   assert.equal(store.inside(20, 40.5), true);
+  assert.deepEqual(store.lowNear(20, 40), [low], 'the camera is told of it, with its top');
 });
 
 test('without a low ring the camera meets the same walls as the player', () => {

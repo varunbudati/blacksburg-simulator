@@ -75,7 +75,17 @@ function profileAt(profile, d) {
 }
 
 const rect = (u0, u1, d0, d1) => [[u0, d0], [u1, d0], [u1, d1], [u0, d1]].flatMap(([u, d]) => toWorld(u, d));
-const low = ring => Object.assign(ring, { low: true }); // waist high: the camera looks over it
+// Waist high: the camera looks over it, from above its `top` (world y).
+const low = (ring, top) => Object.assign(ring, { low: true, top });
+
+// The heights of the low walls, above the sill: the drawing and the camera use the same.
+const CHEEK_PIECE = 2, CAP = 0.16;                  // the walls beside the steps are built in pieces this long
+const groundOf = heightAt => (u, d) => heightAt(...toWorld(u, d)) - SILL;
+const cheekTop = (ground, profile, u, d) => Math.max(profileAt(profile, d), ground(u, d)) + 0.6;
+const terraceBase = (ground, s) => ground((s * (TERRACE.from + TERRACE.to)) / 2, TERRACE.d0);
+const bastionHead = ground => ground(0, BASTION.d1) + BASTION.high;
+
+
 
 // A wall face at depth d as [u, d] points, stepping out to `out` for each [u0, u1] in `bumps`.
 const bumpy = (d, out, bumps) => bumps.sort((a, b) => a[0] - b[0]).flatMap(([u0, u1]) => [[u0, d], [u0, out], [u1, out], [u1, d]]);
@@ -83,24 +93,30 @@ const bumpy = (d, out, bumps) => bumps.sort((a, b) => a[0] - b[0]).flatMap(([u0,
 const span = (s, at, half) => [s * at - half, s * at + half];
 
 // Walls and "inside": the model's own outline, split where the tunnel runs through, and the low walls in front.
-function collision({ records }) {
+function collision({ records, heightAt }) {
   const line = tunnelLine(records[0]);
-  const wing = s => bumpy(WING_D, WING_D - WING_BUTTRESS.proud, WING_BUTTRESS.at.map(at => span(s, at, WING_BUTTRESS.half)));
-  const link = s => bumpy(PAVILION_D, PAVILION_D - LINK_BUTTRESS.proud, [span(s, LINK_BUTTRESS.at, LINK_BUTTRESS.half)]);
+  // The wing and link fronts are solid along the faces of their buttresses, straight from end to end: with each corner
+  // taken off, down to nothing, there is none for a walker to catch on. Between buttresses that stops them 0.3 m short.
+  const wingD = WING_D - WING_BUTTRESS.proud, linkD = PAVILION_D - LINK_BUTTRESS.proud;
   const shafts = bumpy(FRONT_D, FRONT_D - SHAFTS.proud, [-1, 1].flatMap(s => SHAFTS.at.map(([at, width]) => span(s, at, width / 2))));
   const front = [
-    meets(line, uSW, -1), [uSW(PAVILION_D), PAVILION_D], [-27.4, PAVILION_D], [-27.4, WING_D], ...wing(-1), [-11.4, WING_D],
-    [-11.4, PAVILION_D], ...link(-1), [-6.35, PAVILION_D], [-6.35, 0], [-5.6, 0], [-5.6, FRONT_D], ...shafts,
-    [5.6, FRONT_D], [5.6, 0], [6.35, 0], [6.35, PAVILION_D], ...link(1), [11.4, PAVILION_D], [11.4, WING_D], ...wing(1),
-    [27.4, WING_D], [27.4, PAVILION_D], [uNE(PAVILION_D), PAVILION_D], meets(line, uNE, -1),
+    meets(line, uSW, -1), [uSW(PAVILION_D), PAVILION_D], [-27.4, PAVILION_D], [-27.4, wingD], [-11.4, wingD],
+    [-11.4, linkD], [-6.35, linkD], [-6.35, 0], [-5.6, 0], [-5.6, FRONT_D], ...shafts,
+    [5.6, FRONT_D], [5.6, 0], [6.35, 0], [6.35, linkD], [11.4, linkD], [11.4, wingD],
+    [27.4, wingD], [27.4, PAVILION_D], [uNE(PAVILION_D), PAVILION_D], meets(line, uNE, -1),
   ];
   const back = [meets(line, uSW, 1), ...REAR, meets(line, uNE, 1)];
   const rings = [front, back].map(r => r.flatMap(([u, d]) => toWorld(u, d)));
+  const ground = groundOf(heightAt), profile = stepProfile(heightAt);
   for (const s of [-1, 1]) {
-    rings.push(low(rect(s * STEPS.half, s * (STEPS.half + STEPS.cheek), STEPS.foot, STEPS.head)));
-    rings.push(low(rect(s * TERRACE.from, s * TERRACE.to, TERRACE.d0, TERRACE.d1)));
+    const u0 = s * STEPS.half, u1 = s * (STEPS.half + STEPS.cheek);
+    for (let a = STEPS.head; a > STEPS.foot; a -= CHEEK_PIECE) {
+      const b = a - CHEEK_PIECE;
+      rings.push(low(rect(u0, u1, b, a), SILL + Math.max(cheekTop(ground, profile, u1, a), cheekTop(ground, profile, u1, b))));
+    }
+    rings.push(low(rect(s * TERRACE.from, s * TERRACE.to, TERRACE.d0, TERRACE.d1), SILL + terraceBase(ground, s) + TERRACE.high + CAP));
   }
-  rings.push(low(rect(-BASTION.half, BASTION.half, BASTION.d0, BASTION.d1)));
+  rings.push(low(rect(-BASTION.half, BASTION.half, BASTION.d0, BASTION.d1), SILL + bastionHead(ground) + CAP));
   return rings;
 }
 
@@ -814,7 +830,7 @@ function tunnel(M, C, line, ceil, heightAt) {
 
 function grounds(M, C, heightAt) {
   const profile = stepProfile(heightAt);
-  const ground = (u, d) => heightAt(...toWorld(u, d)) - SILL;
+  const ground = groundOf(heightAt);
   const UP = [0, 1, 0], { half, cheek, landing, head, foot, toe } = STEPS;
 
   // The steps: flat treads, each one height from side to side, following the ramp walked on and clear of the lawn.
@@ -834,13 +850,12 @@ function grounds(M, C, heightAt) {
   flight(foot, toe, 3);
 
   // the sloping stone walls beside the lower flight, in two courses, with caps
-  const length = 2; // of one piece along d
   for (const s of [-1, 1]) {
     const u0 = s * half, u1 = s * (half + cheek);
-    const top = d => Math.max(profileAt(profile, d), ground(u1, d)) + 0.6;
+    const top = d => cheekTop(ground, profile, u1, d);
     const base = d => ground(u1, d) - 0.4;
-    for (let i = 0; head - length * i > foot; i++) {
-      const a = head - length * i, b = a - length;
+    for (let i = 0; head - CHEEK_PIECE * i > foot; i++) {
+      const a = head - CHEEK_PIECE * i, b = a - CHEEK_PIECE;
       for (let j = 0; j < 3; j++) {
         const h = (d, k) => lerp(base(d), top(d), k / 3);
         const tone = [C.stone, C.blue, C.tan][Math.floor(hash(i, j, s + 5) * 3)].clone().multiplyScalar(0.88 + 0.22 * hash(j, i, 7));
@@ -853,12 +868,13 @@ function grounds(M, C, heightAt) {
 
   // low rough-stone walls out from the head of the steps
   const { from, to, d0, d1, high } = TERRACE;
+  // (lowWall adds its cap, CAP thick, on top of h1)
   for (const s of [-1, 1]) {
     const [a, b] = s < 0 ? [-to, -from] : [from, to];
-    lowWall(M, C, a, b, d0, d1, ground((a + b) / 2, d0) - 0.5, ground((a + b) / 2, d0) + high);
+    lowWall(M, C, a, b, d0, d1, terraceBase(ground, s) - 0.5, terraceBase(ground, s) + high);
   }
   // the middle bastion below
-  lowWall(M, C, -BASTION.half, BASTION.half, BASTION.d0, BASTION.d1, ground(0, BASTION.d0) - 0.6, ground(0, BASTION.d1) + BASTION.high);
+  lowWall(M, C, -BASTION.half, BASTION.half, BASTION.d0, BASTION.d1, ground(0, BASTION.d0) - 0.6, bastionHead(ground));
 }
 
 function lowWall(M, C, u0, u1, d0, d1, h0, h1) {
@@ -866,7 +882,7 @@ function lowWall(M, C, u0, u1, d0, d1, h0, h1) {
   stone(M, C, front(d0), u0, u1, h0, h1, small);
   stone(M, C, rear(d1), u0, u1, h0, h1, small);
   for (const [u, way] of [[u0, -1], [u1, 1]]) stone(M, C, side(u, way), d0, d1, h0, h1, small);
-  M.block(front(d0), u0 - 0.08, u1 + 0.08, h1, h1 + 0.16, -(d1 - d0) - 0.08, 0.08, C.cap);
+  M.block(front(d0), u0 - 0.08, u1 + 0.08, h1, h1 + CAP, -(d1 - d0) - 0.08, 0.08, C.cap);
 }
 
 // ---- The module -----------------------------------------------------------------------------------------------------

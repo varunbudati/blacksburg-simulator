@@ -213,6 +213,7 @@ async function main() {
     // The camera stays above a deck or ramp too, one that is within reach of the player's head.
     heightAt: (x, z) => groundAt(x, z, player.state.y + MOVE.EYE, store.heightAt, store.surfacesNear(x, z)),
     hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az)), // low walls are looked over
+    low: store.lowNear,                                                              // from at least 0.3 m above them
     ceilingAt: store.ceilingAt,
     clear: (x, z, r) => resolveCircle(x, z, r, store.boomWallsNear(x, z)),
   };
@@ -277,6 +278,7 @@ async function main() {
     tileStats: () => ({ ...streamer.stats(), trees: trees.count() }),
     settled: () => streamer.settled(),
     heightAt: store.heightAt,
+    surfaceAt: (x, z) => groundAt(x, z, Infinity, store.heightAt, store.surfacesNear(x, z)),
     coverAt: store.coverAt,
     inside: store.inside,
     pointInside: id => store.pointInside(id),

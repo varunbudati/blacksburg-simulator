@@ -84,9 +84,9 @@ test('the front steps lift the player to the sill, and the door stops them', asy
 test('the camera stays on top of the steps, not on the ground under them', async ({ page }) => {
   await boot(page);
   await toBurruss(page);
-  // Part way down the steps, back to the door and looking well up: the camera would drop under the floor behind.
+  // Near the foot of the steps, back to the door and looking well up: the camera would drop under the floor behind.
   const cases = [];
-  for (const [u, d] of [[0, -10], [-3, -9], [3, -12], [-3, -14], [3, -17], [0, -19]]) {
+  for (const [u, d] of [[0, -22], [0, -23], [0, -19], [0, -13], [3, -17], [-3, -14]]) {
     await page.evaluate(([x, z]) => window.__sim.teleport(x, z), W(u, d));
     await page.evaluate(() => window.__sim.settled());
     const [ax, az] = W(u, d - 5);
@@ -94,13 +94,40 @@ test('the camera stays on top of the steps, not on the ground under them', async
       const sim = window.__sim, s = sim.state();
       sim.look(Math.atan2(ax - s.x, -(az - s.z)), 0.8);
       sim.step(1);
-      const { camera } = sim.state();
-      return { above: camera[1] - sim.heightAt(camera[0], camera[2]) };
+      const { camera: [x, y, z] } = sim.state();
+      return { above: y - sim.surfaceAt(x, z), lift: sim.surfaceAt(x, z) - sim.heightAt(x, z) };
     }, [ax, az]));
   }
-  // It keeps 0.3 m above what it stands over. Where a step stands higher than the lawn under it, that shows.
-  for (const c of cases) expect(c.above).toBeGreaterThan(0.3 - 0.001);
-  expect(Math.max(...cases.map(c => c.above))).toBeGreaterThan(0.4);
+  // The camera keeps 0.3 m above what is walked on. Somewhere here the steps stand at least 0.08 m over the lawn, so a
+  // camera that only knew the lawn would be at most 0.22 m above them.
+  expect(Math.min(...cases.map(c => c.above))).toBeGreaterThan(0.27);
+  expect(Math.max(...cases.map(c => c.lift))).toBeGreaterThan(0.08);
+});
+
+test('the camera does not sink into or behind the low walls', async ({ page }) => {
+  await boot(page);
+  await toBurruss(page);
+  // [player u, d, view yaw in degrees (null: looking at the building, away from the wall), pitch, wall as |u| and d ranges]
+  for (const [u, d, yaw, pitch, us, ds] of [
+    [-8.95, -12.6, 210, 0.2, [4.5, 5.1], [-21, -9]],
+    [6.5, 0, null, 1.0, [5.1, 13], [-2.7, -2.2]],
+    [9, -3.6, 'away', 0.3, [5.1, 13], [-2.7, -2.2]],
+  ]) {
+    await page.evaluate(([x, z]) => window.__sim.teleport(x, z), W(u, d));
+    await page.evaluate(() => window.__sim.settled());
+    const forward = W(u, d + (yaw === 'away' ? -5 : 5));
+    const out = await page.evaluate(([yaw, pitch, fx, fz]) => {
+      const sim = window.__sim, s = sim.state();
+      sim.look(typeof yaw === 'number' ? (yaw * Math.PI) / 180 : Math.atan2(fx - s.x, -(fz - s.z)), pitch);
+      sim.step(1);
+      const { camera: [x, y, z] } = sim.state();
+      return { x, z, above: y - sim.heightAt(x, z) };
+    }, [yaw, pitch, ...forward]);
+    const [cu, cd] = UD(out.x, out.z);
+    const near = Math.abs(cu) > us[0] - 0.3 && Math.abs(cu) < us[1] + 0.3 && cd > ds[0] - 0.3 && cd < ds[1] + 0.3;
+    // the walls stand at least 0.6 m over the lawn, and the camera keeps 0.3 m over their tops
+    if (near || yaw !== 210) expect(out.above, `player ${u}, ${d}: camera at ${cu}, ${cd}`).toBeGreaterThan(0.85);
+  }
 });
 
 test('a jump elsewhere and back builds it again, with nothing left behind', async ({ page }) => {
