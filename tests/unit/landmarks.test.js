@@ -185,6 +185,19 @@ test('a low ring stops the player but not the camera', () => {
   assert.deepEqual(store.lowNear(20, 40), [low], 'the camera is told of it, with its top');
 });
 
+test('a low ring with `from` is looked over only from that height: below it, it is a wall to the camera too', () => {
+  const { store, data } = world();
+  const low = Object.assign([10, 40, 30, 40, 30, 41, 10, 41], { low: true, top: 3.5, from: 2 });
+  landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ collision: () => [[10, 10, 30, 10, 30, 30, 10, 30], low] })] }).prepare(data);
+  const count = sets => sets.reduce((n, w) => n + w.length / 4, 0);
+  assert.equal(count(store.wallsNear(20, 40)), 8, 'it stops the player at any height');
+  assert.equal(count(store.boomWallsNear(20, 40, 2.5)), 4, 'from the upper level the camera looks over it');
+  assert.equal(count(store.boomWallsNear(20, 40, 0)), 8, 'from below it pulls the camera in');
+  assert.deepEqual(store.lowNear(20, 40, 2.5), [low]);
+  assert.deepEqual(store.lowNear(20, 40, 0), [], 'and the camera is not lifted over it');
+  assert.equal(count(store.boomWallsNear(20, 40)), 4, 'with no height given it is low');
+});
+
 test('without a low ring the camera meets the same walls as the player', () => {
   const { store, data } = world();
   assert.deepEqual(store.boomWallsNear(20, 20), store.wallsNear(20, 20));

@@ -212,10 +212,10 @@ async function main() {
   const camDeps = {
     // The camera stays above a deck or ramp too, one that is within reach of the player's head.
     heightAt: (x, z) => groundAt(x, z, player.state.y + MOVE.EYE, store.heightAt, store.surfacesNear(x, z)),
-    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az)), // low walls are looked over
-    low: store.lowNear,                                                              // from at least 0.3 m above them
+    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az, player.state.y)), // low walls are looked over
+    low: (x, z) => store.lowNear(x, z, player.state.y),                              // from at least 0.3 m above them
     ceilingAt: store.ceilingAt,
-    clear: (x, z, r) => resolveCircle(x, z, r, store.boomWallsNear(x, z)),
+    clear: (x, z, r) => resolveCircle(x, z, r, store.boomWallsNear(x, z, player.state.y)),
   };
   const switchView = () => { setCameraButton(rig.mode); avatar.object.visible = rig.mode === 'third'; };
   // Every press of V or the button flips the view (even two on consecutive frames); a held debug flag flips it once.

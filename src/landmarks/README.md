@@ -35,7 +35,8 @@ rebuilt when a neighbouring tile arrives, so keep a landmark's ground work withi
   also pulls the third-person camera in. Mark a waist-high wall `low: true` and give it `top`, the world y of its
   highest point (both properties of the ring's array): it stops the player but not the camera, which stays 0.3 m above
   `top` where it looks across the wall or stands over it. A wall on a slope is best given as several short rings, each
-  with its own `top`.
+  with its own `top`. A wall that is waist high from one level and tall from below (a parapet, the edge of a deck) also
+  takes `from`, the lowest height of the player's feet from which it is low; below that it is a full wall to the camera.
 - `passageClear` (metres) raises the camera's ceiling in the record's passages to that height above the ground.
   Collision only uses where a passage runs, not how high it is.
 - `surfaces` returns decks and ramps the player can walk on: `{ ring, plane: [a, b, c] }`, with the height

@@ -67,6 +67,9 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
     tileData.walls = buildTileWalls(tileData.records, tileData.json, tileData.tx, tileData.tz);
     tileData.low = low;
     tileData.boomWalls = low.length ? buildTileWalls(tileData.records, tileData.json, tileData.tx, tileData.tz, { boom: true }) : null;
+    // the low walls that are full walls to a camera from below, each with its own segments
+    tileData.fromWalls = low.filter(r => r.from !== undefined)
+      .map(r => ({ from: r.from, walls: buildTileWalls([{ rings: [r], gaps: [] }], null, tileData.tx, tileData.tz) }));
   }
 
   return {
