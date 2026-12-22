@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
-async function boot(page) {
-  await page.goto('./');
+async function boot(page, query = '') {
+  await page.goto(`./${query}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
   await page.evaluate(() => window.__sim.settled());
@@ -176,21 +176,30 @@ test('the War Memorial is built, within its budget, and the player arrives on it
   expect(errors).toEqual([]);
 });
 
+// Walks that are read back frame by frame render every frame: a small view and the Smooth setting keep software
+// rendering quick.
+const SMALL = { width: 320, height: 180 };
+const QUICK = '?quality=smooth';
+
 test('from the arrival no walk, in any of eight directions, drops over an edge', async ({ page }) => {
-  test.setTimeout(240_000);
-  await boot(page);
+  test.setTimeout(300_000);
+  await page.setViewportSize(SMALL);
+  await boot(page, QUICK);
   for (let k = 0; k < 8; k++) {
     await toMemorial(page);
     const worst = await page.evaluate(yaw => {
       const sim = window.__sim;
       sim.look(yaw, 0);
       sim.setIntent({ moveZ: 1 });
-      let last = sim.state().y, worst = 0;
+      let last = sim.state().y, worst = 0, still = 0;
       for (let i = 0; i < 900; i++) {
         sim.step(1);
-        const y = sim.state().y;
+        const { x, y, z, vx, vz } = sim.state();
         worst = Math.max(worst, last - y);
         last = y;
+        // nothing is left to see once the walk is stopped by a wall, or is out on the lawn well clear of the memorial
+        still = Math.hypot(vx, vz) < 0.05 ? still + 1 : 0;
+        if (still > 20 || Math.hypot(x - 156.4, z + 142.7) > 36) break;
       }
       sim.setIntent(null);
       return worst;
@@ -200,7 +209,9 @@ test('from the arrival no walk, in any of eight directions, drops over an edge',
 });
 
 test('the side stairs lead from the lower level to the court and back', async ({ page }) => {
-  await boot(page);
+  test.setTimeout(240_000);
+  await page.setViewportSize(SMALL);
+  await boot(page, QUICK);
   await toMemorial(page);
   for (const s of [1, -1]) {
     const way = [WM(-7.5, s * 10.4), WM(-5, s * 10.4), WM(15.3, s * 12.9), WM(20.5, s * 12.3), WM(22, s * 11.5)];
