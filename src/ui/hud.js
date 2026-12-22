@@ -41,15 +41,29 @@ export function wireCredits() {
   addEventListener('keydown', e => { if (e.code === 'Escape') panel.hidden = true; });
 }
 
-// Call onStart once, when the start overlay is clicked or Enter is pressed.
+// The Auto / Smooth / Detailed buttons on the start overlay. Using them never starts the game.
+export function wireQuality(current, choose) {
+  const group = $('quality');
+  group.addEventListener('click', e => {
+    e.stopPropagation();
+    const b = e.target.closest('button');
+    if (b) choose(b.value);
+  });
+  for (const b of group.querySelectorAll('button')) b.setAttribute('aria-pressed', b.value === current ? 'true' : 'false');
+}
+
+// Call onStart(byTouch) once, when the start overlay is clicked or tapped, or Enter is pressed.
 export function onStart(onStart) {
   const overlay = $('start');
-  const go = () => { if (overlay.hidden) return; overlay.hidden = true; onStart(); };
-  overlay.addEventListener('click', go);
+  const go = byTouch => { if (overlay.hidden) return; overlay.hidden = true; onStart(byTouch); };
+  // Not every browser says on the click what kind of pointer made it, so note it when the press begins.
+  let pointer = '';
+  overlay.addEventListener('pointerdown', e => { pointer = e.pointerType; });
+  overlay.addEventListener('click', () => go(pointer === 'touch'));
   addEventListener('keydown', e => {
     if (e.code !== 'Enter' || overlay.hidden || !$('credits').hidden) return;
     if (e.target instanceof Element && e.target.closest('button, a')) return; // Enter on a button or link is that control's own
-    go();
+    go(false);
   });
 }
 
@@ -59,6 +73,8 @@ export function onStart(onStart) {
 export function wireCameraButton(press) {
   const b = $('btn-camera');
   b.addEventListener('click', () => { press(); b.blur(); });
+  // A second finger, tapping while the first holds the stick, makes no click of its own.
+  b.addEventListener('pointerup', e => { if (e.pointerType === 'touch' && !e.isPrimary) press(); });
 }
 
 // The label stays "First-person view" and aria-pressed says whether it is on. The "(V)" hint is left off on a touch screen.

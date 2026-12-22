@@ -66,8 +66,8 @@ export function createInput(canvas, { onNotice = () => {} } = {}) {
   return {
     // Ask for the view to switch on the next frame, as the V key does (the on-screen button calls this).
     requestToggleCamera() { toggles++; },
-    // Turn input on (after the start overlay) and try to capture the pointer.
-    enable() { enabled = true; requestLock(); },
+    // Turn input on (after the start overlay) and, unless it was started by touch, try to capture the pointer.
+    enable({ lock = true } = {}) { enabled = true; if (lock) requestLock(); },
     // The intent for this frame. The look amounts are consumed.
     read() {
       const intent = {

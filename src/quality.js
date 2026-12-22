@@ -1,17 +1,97 @@
-// quality.js: how hard the device is asked to work.
+// quality.js: how hard the device is asked to work: the Smooth and Detailed profiles, and the render scale that follows the
+// frame rate. Pure: no DOM, no three.js.
 
 const MAX_PIXEL_RATIO = 2;
 
-// Settings the world reads. nearRadius is how many tiles around the player are full detail: 2 gives 5 x 5. paintPx is the
-// side of a tile's ground-paint canvas in pixels, without its bleed. Task 11 sets nearRadius 1 and paintPx 256 on Smooth.
-export const quality = { nearRadius: 2, paintPx: 512 };
+// pixelCap limits the drawing buffer. nearRadius is how many tiles around the player are full detail: 2 gives 5 x 5.
+// paintPx is the side of a tile's ground-paint canvas in pixels, without its bleed.
+export const PROFILES = {
+  smooth: { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, antialias: false },
+  detailed: { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, antialias: true },
+};
 
-// The device pixel ratio, capped at 2 so a very dense phone screen does not draw four times the pixels.
-export function pixelRatio() {
-  return Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+// Settings the world reads. main.js copies the profile's values here before the world is built.
+export const quality = { nearRadius: PROFILES.detailed.nearRadius, paintPx: PROFILES.detailed.paintPx };
+
+// A phone: a finger for a pointer, and a short screen side under 900 px (a tablet's is longer).
+export function pickProfile({ coarsePointer, minScreen }) {
+  return coarsePointer && minScreen < 900 ? 'smooth' : 'detailed';
 }
 
-// The profile in use for a quality choice. Until the two profiles exist, everything runs as 'detailed'.
-export function profileFor(/* quality */) {
-  return 'detailed';
+// The profile in use for a quality choice ('auto', 'smooth' or 'detailed').
+export function resolveProfile(choice, device) {
+  return choice === 'auto' ? pickProfile(device) : choice;
+}
+
+// Drawing-buffer pixels per CSS pixel: the device's ratio, capped at 2 and by the profile's pixel cap, times the render
+// scale.
+export function pixelRatio(deviceRatio, width, height, pixelCap, scale = 1) {
+  return Math.min(deviceRatio || 1, MAX_PIXEL_RATIO, Math.sqrt(pixelCap / (width * height))) * scale;
+}
+
+const MIN_SCALE = 0.6;
+const DROP_ABOVE_MS = 22, RISE_BELOW_MS = 15;
+
+// The render scale to use after frames that took frameMs on average.
+export function nextRenderScale(scale, frameMs) {
+  let next = scale;
+  if (frameMs > DROP_ABOVE_MS) next = Math.max(MIN_SCALE, scale - 0.1);
+  else if (frameMs < RISE_BELOW_MS) next = Math.min(1, scale + 0.05);
+  return Math.round(next * 100) / 100;
+}
+
+const DECIDE_MS = 1000;       // decide at most this often
+const HIDDEN_MS = 250;        // a longer frame means the tab was hidden
+const EASY_MS = 18;           // frames this quick for a while earn a try one step up
+const TRY_AFTER_MS = 10_000;  // that while
+const MAX_WAIT_MS = 160_000;  // it doubles with each try taken back, up to this
+const TRIAL_MS = 5000;        // a step up that lasts this long is kept
+
+// Decides when to apply nextRenderScale. frame(ms, busy) takes each frame's length, and whether tiles were loading or
+// building during it, and returns the scale to draw at.
+//
+// A 60 Hz screen never shows a frame under 16.7 ms, so the rise rule alone would never bring the scale back after a slow
+// spell: after TRY_AFTER_MS of easy frames it also tries one step up. A step up, of either kind, that turns out slow is
+// undone, and the wait before the next one doubles.
+export function createScaler() {
+  let scale = 1;
+  let sum = 0, count = 0;   // the frames since the last decision
+  let easy = 0;             // ms of easy frames since the scale last changed
+  let wait = TRY_AFTER_MS;
+  let since = Infinity;     // ms of counted frames since a step up was last taken back
+  let trial = 0, before = 1; // ms a step up is still on trial for, and the scale it came from
+
+  return {
+    frame(ms, busy) {
+      if (busy || !(ms > 0) || ms > HIDDEN_MS) return scale;
+      sum += ms; count++;
+      if (sum < DECIDE_MS) return scale;
+      const mean = sum / count, spent = sum;
+      sum = 0; count = 0;
+      since += spent;
+      easy = mean <= EASY_MS ? easy + spent : 0;
+      const onTrial = trial > 0;
+      if (onTrial) {
+        trial -= spent;
+        if (trial <= 0 && mean <= DROP_ABOVE_MS) wait = TRY_AFTER_MS; // kept
+      }
+      let next = nextRenderScale(scale, mean);
+      if (next < scale && onTrial) {
+        next = before;
+        wait = Math.min(MAX_WAIT_MS, wait * 2);
+        since = 0;
+      } else if (next > scale && since < wait) {
+        next = scale; // a step up was just taken back: hold here for now
+      } else if (next === scale && scale < 1 && easy >= wait) {
+        next = Math.round(Math.min(1, scale + 0.05) * 100) / 100;
+      }
+      if (next !== scale) {
+        trial = next > scale ? TRIAL_MS : 0;
+        before = scale;
+        scale = next;
+        easy = 0;
+      }
+      return scale;
+    },
+  };
 }

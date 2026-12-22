@@ -1,4 +1,4 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 
 // Set SMOKE_URL to test an already-running address (for example the published site); no local server starts then.
 const external = process.env.SMOKE_URL;
@@ -19,9 +19,17 @@ export default defineConfig({
   },
   projects: [{
     name: 'desktop',
+    testIgnore: 'touch.spec.js',
     use: {
       browserName: 'chromium',
       viewport: { width: 1280, height: 720 },
+      launchOptions: { args: ['--enable-unsafe-swiftshader'] },
+    },
+  }, {
+    name: 'phone',
+    testMatch: ['touch.spec.js', 'map.spec.js'],
+    use: {
+      ...devices['Pixel 7'],
       launchOptions: { args: ['--enable-unsafe-swiftshader'] },
     },
   }],

@@ -275,6 +275,9 @@ export class TileStreamer {
     return { detail: !!e && e.state === 'ready', farTerrain: !!far && far.visible, farBoxes: boxes ? boxes.visible : !!far && far.visible };
   }
 
+  // True while a tile is queued, downloading or building. No allocation.
+  busy() { return this.queue.length + this.downloading + this.building.length > 0; }
+
   stats() {
     let nearTiles = 0, failedTiles = 0;
     for (const e of this.entries.values()) {
