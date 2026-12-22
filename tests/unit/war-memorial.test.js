@@ -630,3 +630,20 @@ test('the steps at the ends of the terrace are level treads on one line, then pa
   }
   assert.deepEqual(bad.slice(0, 6), [], `${bad.length} places`);
 });
+
+test('the planting beside the chapel door is low and broken into clumps', () => {
+  for (const s of [1, -1]) {
+    // along the foot of the chapel, 0.8 m out from it
+    const heights = [];
+    for (let b = 3.3; b < 8.9; b += 0.05) {
+      const [x, z] = toWorld(-0.8, s * b);
+      heights.push(drawnUnder(x, 20, z));
+    }
+    const soil = Math.min(...heights), tallest = Math.max(...heights) - soil;
+    assert.ok(tallest > 0.3 && tallest <= 0.46, `side ${s}: ${tallest.toFixed(2)} over the soil`);
+    const clumps = heights.filter((h, i) => h > soil + 0.2 && !(heights[i - 1] > soil + 0.2)).length;
+    assert.ok(clumps >= 3, `side ${s}: ${clumps} clumps`);
+    // chamfered: the tops are not flat from edge to edge
+    assert.ok(heights.some(h => h - soil > 0.2 && h - soil < 0.3), `side ${s}: a sloping shoulder`);
+  }
+});

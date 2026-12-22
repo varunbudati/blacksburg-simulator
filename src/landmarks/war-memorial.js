@@ -224,6 +224,12 @@ const bed = s => {
   const front = BED_FRONT[s > 0 ? 0 : 1], out = a => stairB(a) - STAIR_HALF - KERB - 0.02;
   return [[front, s * 3.2], [front, s * out(front)], [0, s * out(0)], [0, s * 3.2]];
 };
+// The height of the earth in a bed, over the paving and over the ground.
+const soilOf = (L, plan) => Math.max(FORECOURT, L.sample(plan, Math.max)) + 0.12;
+// The clumps of planting on a bed: along a from and to, across |b| from and to, and how high over the soil. The first
+// three stand against the chapel; the two in front are lower.
+const CLUMPS = [[-1.5, -0.12, 3.35, 4.95, 0.45], [-1.35, -0.12, 5.3, 7.2, 0.37], [-1.6, -0.12, 7.55, 8.8, 0.43],
+  [null, -2, 3.55, 5.4, 0.2], [null, -2.3, 6.1, 8.3, 0.16]]; // null: a little back from the bed's front
 const rect = (a0, a1, b0, b1) => [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
 const PLATFORM = rect(5.6, 9, -1.7, 1.7);
 // The landings at the feet of the stairs: from and to along a, where their ramps reach the walk, and across |b|.
@@ -273,7 +279,7 @@ function collision({ heightAt }) {
     for (const p of PYLONS) rings.push(ringOf(pylonPlan(s, p)));
     for (let i = 0; i < 3; i++) rings.push(low(ringOf(courtWall(s, i)), COURT + 0.8, COURT - 1.2));
     rings.push(low(ringOf(returnWall(s)), PARAPET, TERRACE - 1));
-    rings.push(low(ringOf(bed(s)), FORECOURT + 1.3));
+    rings.push(low(ringOf(bed(s)), soilOf(L, bed(s)) + 0.5));
     for (const { plan, top } of END_BACK(s, L.G)) rings.push(low(ringOf(plan), top, top - 2.4));
     rings.push(low(ringOf(LANDING_KERB(s)), FORECOURT + 0.3));
   }
@@ -631,6 +637,20 @@ function chapel(M, C, L) {
   }
 }
 
+// A clump of clipped planting over a plan: upright sides, chamfered shoulders and a flat crown.
+function clump(M, plan, h0, h1, colour) {
+  const cut = Math.min(0.16, (h1 - h0) * 0.55), crown = grown(plan, -cut), [ca, cb] = middle(plan);
+  plan.forEach((p, i) => {
+    const j = (i + 1) % plan.length, q = plan[j];
+    let na = q[1] - p[1], nb = p[0] - q[0];
+    const l = Math.hypot(na, nb), sign = na * (p[0] - ca) + nb * (p[1] - cb) < 0 ? -1 : 1;
+    na *= sign / l; nb *= sign / l;
+    M.poly([at(p, h0), at(q, h0), at(q, h1 - cut), at(p, h1 - cut)], way(na, nb), colour);
+    M.poly([at(p, h1 - cut), at(q, h1 - cut), at(crown[j], h1), at(crown[i], h1)], way(na * Math.SQRT1_2, nb * Math.SQRT1_2, Math.SQRT1_2), colour.clone().multiplyScalar(1.12));
+  });
+  M.poly(crown.map(p => at(p, h1)), UP, colour.clone().multiplyScalar(1.2));
+}
+
 // The paving before the door, the beds beside it, the two benches and the low wall toward the Drillfield.
 function forecourt(M, C, L) {
   const F = FORECOURT, SIZE = 1.5;
@@ -660,14 +680,17 @@ function forecourt(M, C, L) {
     const kerb = LANDING_KERB(s);
     wall(M, C, kerb, L.sample(kerb, Math.min) - 0.3, F + 0.3, C.dark, 0);
   }
-  // the beds against the chapel: earth held by a low edge, and clipped dark hedges against the block
+  // the beds against the chapel: earth held by a low edge, and on it uneven clumps of clipped planting
   for (const s of [-1, 1]) {
     const plan = bed(s), front = plan[0][0];
-    const h0 = L.sample(plan, Math.min) - 0.2, soil = Math.max(F, L.sample(plan, Math.max)) + 0.12;
-    // clipped low: its sides are dark hedge, not a wall
-    solid(M, plan, h0, soil, { tones: [C.hedge], course: 0.4, length: 0.8, spread: 0.22, cap: C.soil });
-    block(M, rect(-1.5, -0.1, s * 3.35, s * 8.9), soil, soil + 0.75, C.hedge);
-    block(M, rect(front + 0.25, -1.7, s * 3.45, s * 8.5), soil, soil + 0.2, C.hedge);
+    const soil = soilOf(L, plan);
+    solid(M, plan, L.sample(plan, Math.min) - 0.2, soil, { tones: [C.hedge], course: 0.4, length: 0.8, spread: 0.22, cap: C.soil });
+    CLUMPS.forEach(([a0, a1, b0, b1, high], i) => {
+      const from = a0 === null ? front + 0.25 : a0, tone = shaded(C.hedge, 0.3, hash(i, s + 2, 31));
+      // no two of its corners quite square
+      const skew = k => 0.22 * hash(i, k, s + 5);
+      clump(M, [[from + skew(0), s * (b0 + skew(1))], [a1, s * (b0 + skew(2) / 2)], [a1, s * (b1 - skew(3) / 2)], [from + skew(4), s * (b1 - skew(5))]], soil, soil + high, tone);
+    });
   }
   for (const plan of BENCHES) {
     const [a, b] = middle(plan);
