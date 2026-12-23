@@ -13,7 +13,7 @@ import { groundAt, MOVE } from '../../src/shared/move.js';
 const json = () => ({ v: 1, b: [{ id: 'w1', h: 8, y: 0, y0: 0, r: [[100, 100, 300, 100, 300, 300, 100, 300]] }], p: [], a: [], t: [] });
 const manifest = { tileSize: 256, nearStep: 4, farStep: 16, tileRange: { tx0: 0, tz0: 0, tx1: 0, tz1: 0 }, bakedAt: 't' };
 function world() {
-  const store = makeStore(manifest, { meta: { n: 17, x0: 0, z0: 0 }, arrays: { h: new Int16Array(17 * 17) } });
+  const store = makeStore(manifest, { meta: { nx: 17, nz: 17, x0: 0, z0: 0 }, arrays: { h: new Int16Array(17 * 17) } });
   const data = { key: '0_0', tx: 0, tz: 0, heights: new Int16Array(65 * 65), json: json(), walls: [], records: [] };
   store.addTile('0_0', data);
   data.records = decodeBuildings(data.json, 0, 0, store.heightAt);

@@ -1,4 +1,6 @@
 // The building-height rule is adapted from the Campus toolkit's fetch_campus.py (MIT licence, see CREDITS.md).
+import { pointInRings } from '../../src/shared/poly.js';
+
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const num = (s) => {
   if (s === undefined || s === null) return NaN;
@@ -6,13 +8,34 @@ const num = (s) => {
   return Number.isFinite(v) ? v : NaN;
 };
 
+// A length in metres from a tag, or NaN. The map data means metres unless the value says feet or inches (16'4", 10 ft),
+// so reading the bare number would draw a 16 foot road 16 m wide. Counts (levels, lanes) stay with num.
+export function metres(value) {
+  const v = num(value);
+  if (Number.isNaN(v)) return NaN;
+  const s = String(value);
+  const feet = /^\s*[\d.,]+\s*(?:['′’]|(?:feet|foot|ft)(?![a-z]))\s*([\d.,]+)?/i.exec(s);
+  if (feet) return v * 0.3048 + (num(feet[1]) || 0) * 0.0254;
+  return /^\s*[\d.,]+\s*(?:"|in\b)/.test(s) ? v * 0.0254 : v;
+}
+
+// True when every point of a line lies inside one of the rings of ground that is kept plain. A path that only crosses
+// or touches such ground is not one of them, so it stays whole.
+export function keepsPlain(pts, plainGround) {
+  if (!plainGround?.length || !pts.length) return false;
+  for (let i = 0; i < pts.length; i += 2) {
+    if (!plainGround.some((ring) => pointInRings([ring], pts[i], pts[i + 1]))) return false;
+  }
+  return true;
+}
+
 const HOUSE = new Set(['house', 'detached', 'residential']);
 const SMALL = new Set(['shed', 'garage', 'garages', 'kiosk', 'carport', 'hut']);
 
 // Height rules, in order: override, height tag above 1, levels, building kind, footprint area.
 export function buildingHeight(tags, area, override) {
   let h, source;
-  const height = num(tags.height);
+  const height = metres(tags.height);
   const levels = num(tags['building:levels']);
   const kind = tags.building;
   // An override is a height in metres, or { h, source } where source says where the number comes from.
@@ -43,7 +66,7 @@ export function pathKind(tags) {
     if (type === 'footway' && tags.footway === 'crossing') return null;
     k = 'walk'; w = WALK[type];
   } else return null;
-  const width = num(tags.width);
+  const width = metres(tags.width);
   const lanes = num(tags.lanes);
   if (width > 0) w = width;
   else if (lanes > 0) w = Math.round(lanes * 3.3 * 10) / 10;
@@ -68,5 +91,5 @@ export function skipBuilding(tags, isPart = !tags.building) {
   const value = isPart ? tags['building:part'] : tags.building;
   if (value === 'bridge') return true;
   if (!isPart && (value === 'roof' || value === 'construction')) return true;
-  return num(tags.min_height) > 0 || num(tags['building:min_level']) > 0;
+  return metres(tags.min_height) > 0 || num(tags['building:min_level']) > 0;
 }

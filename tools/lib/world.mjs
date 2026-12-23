@@ -6,7 +6,7 @@ import { ringArea, ringCentroid, pointInRings, simplifyDP } from '../../src/shar
 import { tileOf } from '../../src/shared/tilegrid.js';
 import { DATA, G, ROOT, config, loadGrid, originElevation, toCm } from './terrain.mjs';
 import { loadOsm } from './overpass.mjs';
-import { areaKind, buildingHeight, pathKind, skipBuilding } from './classify.mjs';
+import { areaKind, buildingHeight, keepsPlain, pathKind, skipBuilding } from './classify.mjs';
 import { passageThrough } from './passages.mjs';
 import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
@@ -77,12 +77,12 @@ function walk(f, step, closed) {
 function groundSampler(grid) {
   const originElevM = originElevation(grid);
   const step = config.nearStep;
-  const n = (G.maxX - G.minX) / step + 1;
-  const cm = new Int16Array(n * n);
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) cm[j * n + i] = toCm(grid[j * G.stride * G.width + i * G.stride], originElevM);
+  const nx = (G.maxX - G.minX) / step + 1, nz = (G.maxZ - G.minZ) / step + 1;
+  const cm = new Int16Array(nx * nz);
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) cm[j * nx + i] = toCm(grid[j * G.stride * G.width + i * G.stride], originElevM);
   }
-  return { originElevM, at: (x, z) => latticeHeight(cm, n, step, x - G.minX, z - G.minZ) };
+  return { originElevM, at: (x, z) => latticeHeight(cm, nx, step, x - G.minX, z - G.minZ, nz) };
 }
 
 // -- the model ------------------------------------------------------------------------------
@@ -235,7 +235,8 @@ export function buildModel() {
     const kind = pathKind(tags);
     if (!kind) continue;
     const pts = dedupe(simplifyDP(dedupe(wayFlat(w)), 0.6, false));
-    if (pts.length >= 4) paths.push({ id: `w${w.id}`, k: kind.k, w: round(kind.w, 1), pts });
+    // lawns named in the config stay plain: a path that lies wholly on one is not drawn
+    if (pts.length >= 4 && !keepsPlain(pts, config.plainGround)) paths.push({ id: `w${w.id}`, k: kind.k, w: round(kind.w, 1), pts });
   }
 
   // areas -----------------------------------------------------------------------------------

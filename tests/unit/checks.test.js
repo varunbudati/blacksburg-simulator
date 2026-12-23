@@ -83,11 +83,39 @@ test('check:data fails when the far boxes lose their angle or the cover is one c
   fails('check-data.mjs', [FAR], (f) => pack(f, (a) => a.cover.fill(0)), /cover is all one class/);
 });
 
+test('check:data fails when far.bin has another width or depth than the area', () => {
+  for (const key of ['nx', 'nz']) {
+    fails('check-data.mjs', [FAR], (f) => {
+      const { meta, arrays } = readPack(readFileSync(f));
+      writeFileSync(f, new Uint8Array(writePack({ ...meta, [key]: meta[key] - 1 }, arrays)));
+    }, /far\.bin h has the wrong size/);
+  }
+});
+
+test('check:data takes its expected ranges from world.config.json', () => {
+  const cases = [
+    [(e) => { e.buildings = [1, 2]; }, /buildings, expected 1 to 2/],
+    [(e) => { e.named = 1e6; }, /named buildings, expected at least/],
+    [(e) => { e.heights = [-1, 1]; }, /heights outside -1 m to 1 m/],
+    [(e) => { e.paths = 1e6; }, /path pieces, expected at least/],
+    [(e) => { e.areas = 1e6; }, /area pieces, expected at least/],
+    [(e) => { e.trees = [1, 2]; }, /trees, expected 1 to 2/],
+    [(e) => { e.overviewPaths = 1e6; }, /overview\.json has \d+ paths/],
+    [(e) => { e.overviewAreas = 1e6; }, /overview\.json has \d+ areas/],
+  ];
+  for (const [change, message] of cases) fails('check-data.mjs', ['world.config.json'], (f) => json(f, (c) => change(c.expect)), message);
+});
+
 test('check:data fails on a path that is not a list of points', () => {
   for (const pts of ['abcd', [1, 2], [1, 2, 3], [1, 2, null, 4]]) {
     fails('check-data.mjs', ['public/data/t/0_0.json'], (f) => json(f, (t) => { t.p[0].pts = pts; }), /0_0\.json path 0/);
   }
   fails('check-data.mjs', [OVERVIEW], (f) => json(f, (v) => { v.p[0].pts = 'abcd'; }), /overview\.json path 0/);
+});
+
+test('check:data fails when a path is put back on the plain lawn', () => {
+  // tile -1_-1, a few metres of walk well inside the lawn in front of Burruss Hall
+  fails('check-data.mjs', ['public/data/t/-1_-1.json'], (f) => json(f, (t) => { t.p.push({ k: 'walk', w: 1.8, pts: [1900, 1800, 1920, 1820] }); }), /-1_-1\.json path \d+ is on the plain ground/);
 });
 
 test('check:data fails on a stray tile file', () => {

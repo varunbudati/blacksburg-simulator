@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { makeStore, loadWorld } from '../../src/world/store.js';
-import { writePack } from '../../src/shared/binpack.js';
+import { readPack, writePack } from '../../src/shared/binpack.js';
 import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
 import { stepPlayer, MOVE } from '../../src/shared/move.js';
 import { createPlayer } from '../../src/player/player.js';
@@ -16,7 +17,7 @@ const farPlane = (i, j) => 100 + 3 * i + 5 * j;
 function farPack() {
   const h = new Int16Array(FAR_N * FAR_N);
   for (let j = 0; j < FAR_N; j++) for (let i = 0; i < FAR_N; i++) h[j * FAR_N + i] = farPlane(i, j);
-  return { meta: { n: FAR_N, x0: -256, z0: -256, farStep: 16 }, arrays: { h } };
+  return { meta: { nx: FAR_N, nz: FAR_N, x0: -256, z0: -256, farStep: 16 }, arrays: { h } };
 }
 
 // A near tile: the same plane sampled every 4 m, plus a bump of +200 cm at the centre so it differs from the far grid.
@@ -112,6 +113,26 @@ test('coverAt: with no tile loaded the far class is returned', () => {
   assert.equal(s.coverAt(1, 1), 'building');
   assert.equal(s.coverAt(100, 100), 'grass');
   assert.equal(s.coverAt(-1e6, 1e6), 'grass'); // outside the area: the nearest edge sample
+});
+
+test('a pack wider than it is tall: the last column and the last row are their own nodes', () => {
+  for (const [NX, NZ] of [[33, 17], [17, 33]]) {
+    const h = new Int16Array(NX * NZ), cover = new Uint8Array(NX * NZ);
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) h[j * NX + i] = farPlane(i, j);
+    const at = (i, j) => j * NX + i;
+    cover[at(NX - 1, 4)] = 2; // water in the last column
+    cover[at(4, NZ - 1)] = 4; // paving in the last row
+    const tileRange = { tx0: 0, tz0: 0, tx1: (NX - 1) / 16 - 1, tz1: (NZ - 1) / 16 - 1 };
+    const store = makeStore({ ...manifest, tileRange }, { meta: { nx: NX, nz: NZ, x0: 0, z0: 0, farStep: 16 }, arrays: { h, cover } });
+    const x = (NX - 1) * 16, z = (NZ - 1) * 16;
+    assert.equal(store.farHeightAt(x, 64), farPlane(NX - 1, 4) / 100);
+    assert.equal(store.farHeightAt(64, z), farPlane(4, NZ - 1) / 100);
+    assert.equal(store.farHeightAt(1e6, 1e6), farPlane(NX - 1, NZ - 1) / 100);
+    assert.equal(store.coverAt(x, 64), 'water');
+    assert.equal(store.coverAt(64, z), 'paving');
+    assert.equal(store.coverAt(1e6, 64), 'water');
+    assert.equal(store.coverAt(64, 1e6), 'paving');
+  }
 });
 
 // ---- Collision (Task 8)
@@ -267,7 +288,7 @@ test('a tile without walls does not break wallsNear', () => {
 
 const bytes = data => new Response(data).arrayBuffer();
 const realManifest = JSON.stringify(manifest);
-const farBin = () => writePack(farPack().meta, farPack().arrays);
+const farBin = (meta = {}) => writePack({ v: 2, ...farPack().meta, ...meta }, farPack().arrays);
 const aborted = () => new DOMException('aborted', 'AbortError');
 const onAbort = (signal, stop) => { if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop); };
 const stall = signal => new Promise((_, reject) => onAbort(signal, () => reject(aborted())));
@@ -317,6 +338,20 @@ test('loadWorld reads the manifest, the coarse pack and a tile, with or without 
       assert.equal((await tile(store)).heights.length, NEAR_N * NEAR_N);
     }, { streams });
   }
+});
+
+// A page can be served from the browser's cache after the data has changed under it, or the other way round.
+test('loadWorld asks for a reload when far.bin is not the format this page reads', async () => {
+  for (const meta of [{ v: 1 }, { v: 3 }, { nx: FAR_N - 1 }, { nz: undefined }]) {
+    await withNetwork({ ...files(), 'far.bin': farBin(meta) }, () => assert.rejects(loadWorld('/'),
+      e => e.stale === true && e.message === 'The map has been updated. Reload the page.', JSON.stringify(meta)));
+  }
+});
+
+// The first published page reads the side of the coarse grid as `n` and does not look at the version.
+test('the shipped far.bin still gives its side as n while the area is square', () => {
+  const { meta } = readPack(readFileSync(new URL('../../public/data/far.bin', import.meta.url)));
+  assert.equal(meta.n, meta.nx === meta.nz ? meta.nx : undefined);
 });
 
 test('loadWorld refuses a truncated far.bin', async () => {

@@ -22,7 +22,17 @@ test('gridFromConfig gives the plan\'s numbers for today\'s config', () => {
   assert.equal(g.tileBytes, 8450);
   assert.equal(g.tileCount, 64);
   assert.equal(g.farStride, 8);
-  assert.equal(g.farN, 129);
+  assert.equal(g.farNx, 129);
+  assert.equal(g.farNz, 129);
+});
+
+test('a tile range need not be square', () => {
+  const g = gridFromConfig({ ...config, tileRange: { tx0: -2, tz0: -1, tx1: 3, tz1: 1 } });
+  assert.equal(g.farNx, 97);
+  assert.equal(g.farNz, 49);
+  assert.equal(g.width, 769);
+  assert.equal(g.height, 385);
+  assert.equal(g.tileCount, 18);
 });
 
 test('the request URL is the one in the plan', () => {
