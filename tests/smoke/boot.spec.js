@@ -1,4 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { PLACES } from '../../src/ui/places.js';
+import { makeProjector } from '../../src/shared/geo.js';
+
+const projector = makeProjector(JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8')));
 
 // Collect console errors and page errors for the whole test.
 function watch(page) {
@@ -104,4 +109,40 @@ test('unknown style', async ({ page }) => {
   const choice = await page.evaluate(() => window.__sim.choice());
   expect(choice.style).toBe('classic');
   expect(problems).toEqual([]);
+});
+
+// Every place on the map screen, in one game: arrive, walk, and hold the Detailed budgets there.
+test('whole tour', async ({ page }) => {
+  test.setTimeout(240_000); // about half a minute on a laptop's CPU; CI's is several times slower
+  const problems = watch(page);
+  await boot(page, './?quality=detailed');
+  expect((await page.evaluate(() => window.__sim.choice())).profile).toBe('detailed');
+  for (const place of PLACES) {
+    const { id } = place;
+    const from = await page.evaluate(async id => {
+      await window.__sim.teleport(id);
+      await window.__sim.settled();
+      return window.__sim.state();
+    }, id);
+    // A jump that did nothing would leave the player at the place before, free to walk on.
+    const [px, pz] = projector.toWorld(place.lat, place.lon);
+    expect(Math.hypot(from.x - px, from.z - pz), `${id}: distance from the place on arrival`).toBeLessThan(150);
+    const r = await page.evaluate(async () => {
+      const sim = window.__sim;
+      sim.setIntent({ moveZ: 1 });
+      sim.step(120);
+      sim.setIntent(null);
+      await sim.settled(); // count the tiles the walk asked for too
+      sim.step(1);
+      const s = sim.state();
+      return { x: s.x, z: s.z, inside: sim.inside(s.x, s.z), stats: sim.stats() };
+    });
+    expect(Math.hypot(r.x - from.x, r.z - from.z), `${id}: metres walked`).toBeGreaterThan(5);
+    expect(r.inside, `${id}: inside a building or water`).toBe(false);
+    expect(r.stats.glError, `${id}: glError`).toBe(0);
+    expect(r.stats.failedTiles, `${id}: failed tiles`).toBe(0);
+    expect(r.stats.calls, `${id}: draw calls`).toBeLessThanOrEqual(250);
+    expect(r.stats.triangles, `${id}: triangles`).toBeLessThanOrEqual(1_200_000);
+    expect(problems, `${id}: console and page errors`).toEqual([]);
+  }
 });
