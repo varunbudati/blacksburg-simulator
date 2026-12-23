@@ -148,6 +148,19 @@ test('the lowest roof over a passage\'s band', () => {
   assert.equal(lowestRoofOver(b, { ax: 50, az: 0, bx: 50, bz: 10, w: 4 }), null);
 });
 
+test('a dent in a sloped face does not lower the roof over a passage', () => {
+  // a U that slopes down to the east, round a flat part that fills its notch from the north side
+  const rings = [[0, 0, 50, 0, 150, 0, 200, 0, 200, 100, 0, 100]];
+  const u = V([0, 0, 900], [50, 0, 800], [50, 70, 800], [150, 70, 600], [150, 0, 600], [200, 0, 500], [200, 100, 500], [0, 100, 900]);
+  const notch = V([50, 0, 900], [150, 0, 900], [150, 70, 900], [50, 70, 900]);
+  const f = { v: [...u, ...notch], f: [[0, 1, 2, 3, 4, 5, 6, 7], [8, 9, 10, 11]] };
+  assert.deepEqual(roofProblems(rings, f, 0, 0), []);
+  const roof = decodeRoof(f, 0, 0, 0, rings);
+  // the band ends in the flat part, so its lowest roof is the U's at the notch's west side: 8 m
+  near(lowestRoofOver(roof, { ax: 8.5, az: 1.25, bx: 2, bz: 1.25, w: 3.5 }), 8, 'one way');
+  near(lowestRoofOver(roof, { ax: 2, az: 1.25, bx: 8.5, bz: 1.25, w: 3.5 }), 8, 'the other way');
+});
+
 // -- each rule, broken ----------------------------------------------------------------------
 
 const copy = (r) => structuredClone(r);

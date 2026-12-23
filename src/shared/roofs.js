@@ -162,6 +162,17 @@ export function meanRoofHeight(roof) {
   return sum / area;
 }
 
+// True when (x, z), in metres, is inside the ring or on its edge.
+function onFace(ring, x, z) {
+  if (pointInRing(ring, x, z)) return true;
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const dx = ring[i] - ring[j], dz = ring[i + 1] - ring[j + 1], px = x - ring[j], pz = z - ring[j + 1];
+    const t = Math.max(0, Math.min(1, (px * dx + pz * dz) / (dx * dx + dz * dz)));
+    if (Math.hypot(px - t * dx, pz - t * dz) < 1e-6) return true;
+  }
+  return false;
+}
+
 // The lowest roof over the band of a passage ({ ax, az, bx, bz, w }, world metres); null where the band misses the roof.
 export function lowestRoofOver(roof, gap) {
   const { ax, az, bx, bz } = passageReach(gap), L = Math.hypot(bx - ax, bz - az);
@@ -173,6 +184,8 @@ export function lowestRoofOver(roof, gap) {
     const under = clipRing(face.xz, band);
     if (!under || Math.abs(ringArea(under)) < 0.01) continue; // a face that only touches the band is not over it
     for (let i = 0; i < under.length; i += 2) {
+      // clipping a face with a dent leaves points outside it, where its plane says nothing about the roof
+      if (!onFace(face.xz, under[i], under[i + 1])) continue;
       const h = heightOn(face, under[i], under[i + 1]);
       if (low === null || h < low) low = h;
     }
