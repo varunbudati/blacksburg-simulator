@@ -29,7 +29,8 @@ npm run test:smoke
 ```
 
 `npm test` runs the unit tests. The second command downloads the test browser and is needed only once. The last one
-builds the site and plays it in that browser, on port 4173. Without a graphics card it takes several minutes or more.
+builds the site and plays it in that browser, on port 4173. The browser tests draw on the processor, even if you have a
+graphics card, so the full run can take 15 minutes or more.
 
 The baked map data is in the repository, in `public/data/`, so you don't need to bake anything. To bake it again, for
 example after changing `tools/overrides.json`:
