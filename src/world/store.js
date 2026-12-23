@@ -2,7 +2,8 @@
 //
 // makeStore(manifest, farPack) builds the store from the parsed manifest and the coarse pack. loadWorld(baseUrl) is the
 // thin wrapper that fetches both and adds fetchTile(key, signal), which the streamer uses to download tile heights, and
-// fetchOverview() for the map. Every request has a time limit, and one that fails carries `download: true`.
+// fetchOverview() for the map. A request that stops sending bytes is given up: every failed one carries `download: true`,
+// and one given up for that reason `stalled: true` too.
 import { readPack } from '../shared/binpack.js';
 import { latticeHeight } from '../shared/heightfield.js';
 import { pointInRings, pointInside } from '../shared/poly.js';
@@ -10,7 +11,7 @@ import { ceilingAt, BAND_REACH } from '../shared/tiledata.js';
 import { tileOf, tileKey, tileOrigin, TILE_SIZE } from '../shared/tilegrid.js';
 
 const NEAR_N = 65; // heights per side of a tile: 64 cells of 4 m, plus the shared edge
-const REQUEST_TIMEOUT_MS = 30_000; // for one attempt at one file, headers and body
+const IDLE_LIMIT_MS = 20_000; // how long a request may go without a byte: a slow connection may take longer in all
 
 // Land-cover kinds by the class number in far.bin's `cover` array.
 export const COVER_KINDS = ['grass', 'wood', 'water', 'pitch', 'paving', 'parking', 'building'];
@@ -278,20 +279,40 @@ export function makeStore(manifest, farPack) {
 }
 
 // The whole body of one file. A plain controller and timer: some phones with WebGL 2 lack AbortSignal.any and .timeout.
-async function getBytes(url, what, timeoutMs, { signal, ...options } = {}) {
+// The timer starts again whenever bytes arrive. A browser without response streams cannot tell, so there it limits the
+// whole request.
+async function getBytes(url, what, idleMs, { signal, ...options } = {}) {
   const request = new AbortController();
   const stop = () => request.abort();
   if (signal?.aborted) stop();
   else signal?.addEventListener('abort', stop);
-  let late = false;
-  const timer = setTimeout(() => { late = true; stop(); }, timeoutMs);
+  let stalled = false, timer;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { stalled = true; stop(); }, idleMs);
+  };
+  wait();
   try {
     const res = await fetch(url, { ...options, signal: request.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.arrayBuffer(); // still under the limit: a body can stop half-way
+    if (!res.body?.getReader) return await res.arrayBuffer();
+    const reader = res.body.getReader(), chunks = [];
+    let length = 0;
+    for (;;) {
+      wait();
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      length += value.length;
+    }
+    const all = new Uint8Array(length);
+    let at = 0;
+    for (const chunk of chunks) { all.set(chunk, at); at += chunk.length; }
+    return all.buffer;
   } catch (cause) {
-    const e = new Error(`${what}: ${late ? `no answer within ${timeoutMs / 1000} s` : cause.message}`, { cause });
+    const e = new Error(`${what}: ${stalled ? `no data for ${idleMs / 1000} s` : cause.message}`, { cause });
     e.download = true;
+    if (stalled) e.stalled = true;
     throw e;
   } finally {
     clearTimeout(timer);
@@ -311,18 +332,18 @@ function packSize(bytes) {
   return end;
 }
 
-// `timeoutMs` is the time limit per request; the store keeps it as requestTimeoutMs, which can be changed later.
-export async function loadWorld(baseUrl, { timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+// `idleLimitMs` is how long a request may go without a byte; the store keeps it, and it can be changed later.
+export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
   const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
   const data = `${base}data/`;
-  const manifest = JSON.parse(new TextDecoder().decode(await getBytes(`${data}manifest.json`, 'manifest', timeoutMs, { cache: 'no-cache' })));
+  const manifest = JSON.parse(new TextDecoder().decode(await getBytes(`${data}manifest.json`, 'manifest', idleLimitMs, { cache: 'no-cache' })));
   const v = `?v=${encodeURIComponent(manifest.bakedAt)}`;
-  const farBytes = await getBytes(`${data}far.bin${v}`, 'far.bin', timeoutMs);
+  const farBytes = await getBytes(`${data}far.bin${v}`, 'far.bin', idleLimitMs);
   // readPack does no bounds checks, so a truncated download is refused here.
   if (packSize(farBytes) < 0 || farBytes.byteLength < packSize(farBytes)) throw new Error('far.bin is incomplete');
   const store = makeStore(manifest, readPack(farBytes));
-  store.requestTimeoutMs = timeoutMs;
-  const get = (path, what, options) => getBytes(`${data}${path}${v}`, what, store.requestTimeoutMs, options);
+  store.idleLimitMs = idleLimitMs;
+  const get = (path, what, options) => getBytes(`${data}${path}${v}`, what, store.idleLimitMs, options);
   // The simplified map of the whole area, for the minimap and the map screen.
   store.fetchOverview = async () => {
     const json = JSON.parse(new TextDecoder().decode(await get('overview.json', 'overview.json')));

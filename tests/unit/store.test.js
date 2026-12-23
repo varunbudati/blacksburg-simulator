@@ -268,36 +268,55 @@ test('a tile without walls does not break wallsNear', () => {
 const bytes = data => new Response(data).arrayBuffer();
 const realManifest = JSON.stringify(manifest);
 const farBin = () => writePack(farPack().meta, farPack().arrays);
-// What each file answers; a value of 'never' never answers, 'half' sends headers and then stops.
-async function withNetwork(files, run) {
+const aborted = () => new DOMException('aborted', 'AbortError');
+const onAbort = (signal, stop) => { if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop); };
+const stall = signal => new Promise((_, reject) => onAbort(signal, () => reject(aborted())));
+// A body in `parts` pieces, one every `every` ms; after `stopAt` pieces no more bytes come and it never ends.
+const body = (data, signal, { parts = 1, every = 0, stopAt = Infinity }) => new ReadableStream({
+  async start(out) {
+    const whole = new Uint8Array(await bytes(data)), size = Math.ceil(whole.length / parts);
+    let gone = false, timer;
+    onAbort(signal, () => { gone = true; clearTimeout(timer); out.error(aborted()); });
+    for (let i = 0; i < parts && i < stopAt && !gone; i++) {
+      if (every) await new Promise(r => { timer = setTimeout(r, every); });
+      if (!gone) out.enqueue(whole.slice(i * size, (i + 1) * size));
+    }
+    if (!gone && stopAt >= parts) out.close();
+  },
+});
+// What each file answers: its data, or { never: true } (no answer), { half: true } (headers, some bytes, then nothing) or
+// { slow: true, data } (the data, a piece at a time). Undefined is a 404. With `streams` false the answers have no
+// `body`, as in older browsers.
+async function withNetwork(files, run, { streams = true } = {}) {
   const real = globalThis.fetch, asked = [];
   globalThis.fetch = (url, { signal } = {}) => {
     const name = url.split('?')[0].replace('/data/', '');
-    const body = files[name];
+    let file = files[name];
     asked.push({ name, signal });
-    const stall = () => new Promise((_, reject) => {
-      const stop = () => reject(new DOMException('aborted', 'AbortError'));
-      if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop);
-    });
-    if (body === 'never') return stall();
-    if (body === 'half') return Promise.resolve({ ok: true, status: 200, arrayBuffer: stall });
-    if (body === undefined) return Promise.resolve({ ok: false, status: 404 });
-    return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => bytes(body) });
+    if (file?.never) return stall(signal);
+    if (file === undefined) return Promise.resolve({ ok: false, status: 404 });
+    const how = file.half ? { parts: 4, stopAt: 2 } : file.slow ? { parts: 12, every: 40 } : {};
+    const data = file.half ? new Uint8Array(400) : file.slow ? file.data : file;
+    if (streams) return Promise.resolve({ ok: true, status: 200, body: body(data, signal, how) });
+    return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => (file.half ? stall(signal) : bytes(data)) });
   };
   try { return await run(asked); } finally { globalThis.fetch = real; }
 }
 const files = () => ({
-  'manifest.json': realManifest, 'far.bin': farBin(),
+  'manifest.json': realManifest, 'far.bin': farBin(), 'overview.json': JSON.stringify({ b: [], p: [], a: [] }),
   't/0_0.h.bin': new Int16Array(NEAR_N * NEAR_N), 't/0_0.json': JSON.stringify({ a: [], p: [] }),
 });
 const download = e => e.download === true;
+const tile = (store, signal = new AbortController().signal) => store.fetchTile('0_0', signal);
 
-test('loadWorld reads the manifest, the coarse pack and a tile', async () => {
-  await withNetwork(files(), async () => {
-    const store = await loadWorld('/');
-    assert.equal(store.requestTimeoutMs, 30_000);
-    assert.equal((await store.fetchTile('0_0', new AbortController().signal)).heights.length, NEAR_N * NEAR_N);
-  });
+test('loadWorld reads the manifest, the coarse pack and a tile, with or without response streams', async () => {
+  for (const streams of [true, false]) {
+    await withNetwork(files(), async () => {
+      const store = await loadWorld('/');
+      assert.equal(store.idleLimitMs, 20_000);
+      assert.equal((await tile(store)).heights.length, NEAR_N * NEAR_N);
+    }, { streams });
+  }
 });
 
 test('loadWorld refuses a truncated far.bin', async () => {
@@ -307,36 +326,54 @@ test('loadWorld refuses a truncated far.bin', async () => {
   }
 });
 
-test('a missing file is marked as a download that failed', async () => {
+test('a missing file is marked as a download that failed, not as one that stalled', async () => {
   for (const name of ['manifest.json', 'far.bin']) {
-    await withNetwork({ ...files(), [name]: undefined }, () => assert.rejects(loadWorld('/'), download, name));
+    await withNetwork({ ...files(), [name]: undefined }, () => assert.rejects(loadWorld('/'), e => download(e) && !e.stalled, name));
   }
 });
 
-test('a request that stalls, before the headers or half-way through the body, fails after the time limit', async () => {
-  for (const how of ['never', 'half']) {
-    for (const name of ['manifest.json', 'far.bin']) {
-      await withNetwork({ ...files(), [name]: how }, () => assert.rejects(loadWorld('/', { timeoutMs: 20 }), download, `${name} ${how}`));
-    }
-    for (const name of ['t/0_0.h.bin', 't/0_0.json', 'overview.json']) {
-      await withNetwork({ ...files(), [name]: how }, async () => {
-        const store = await loadWorld('/', { timeoutMs: 20 });
-        const asked = name === 'overview.json' ? store.fetchOverview() : store.fetchTile('0_0', new AbortController().signal);
-        await assert.rejects(asked, /no answer/, `${name} ${how}`);
-      });
-    }
-  }
-});
-
-test('a tile let go while loading stops at once', async () => {
-  await withNetwork({ ...files(), 't/0_0.h.bin': 'never', 't/0_0.json': 'half' }, async asked => {
-    const store = await loadWorld('/'), release = new AbortController();
+test('a file whose bytes keep coming loads, however long it takes in all', { timeout: 20_000 }, async () => {
+  const all = files(), slow = name => ({ slow: true, data: all[name] });
+  await withNetwork(Object.fromEntries(Object.keys(all).map(name => [name, slow(name)])), async () => {
     const started = performance.now();
-    const tile = store.fetchTile('0_0', release.signal);
+    const store = await loadWorld('/', { idleLimitMs: 250 });
+    assert.ok(performance.now() - started > 750, 'manifest and far.bin each took longer than the limit');
+    assert.equal((await tile(store)).heights.length, NEAR_N * NEAR_N);
+    assert.deepEqual(await store.fetchOverview(), { b: [], p: [], a: [] });
+  });
+});
+
+test('a request with no bytes for the idle limit, before the headers or half-way through the body, fails', { timeout: 10_000 }, async () => {
+  const stalled = e => download(e) && e.stalled === true && /no data for 0\.05 s/.test(e.message);
+  for (const how of [{ never: true }, { half: true }]) {
+    for (const streams of [true, false]) {
+      const what = name => `${name} ${JSON.stringify(how)}, streams ${streams}`;
+      for (const name of ['manifest.json', 'far.bin']) {
+        await withNetwork({ ...files(), [name]: how }, () => assert.rejects(loadWorld('/', { idleLimitMs: 50 }), stalled, what(name)), { streams });
+      }
+      for (const name of ['t/0_0.h.bin', 't/0_0.json', 'overview.json']) {
+        await withNetwork({ ...files(), [name]: how }, async () => {
+          const store = await loadWorld('/', { idleLimitMs: 50 });
+          await assert.rejects(name === 'overview.json' ? store.fetchOverview() : tile(store), stalled, what(name));
+        }, { streams });
+      }
+    }
+  }
+});
+
+test('a tile let go while loading stops at once', { timeout: 10_000 }, async () => {
+  await withNetwork({ ...files(), 't/0_0.h.bin': { never: true }, 't/0_0.json': { half: true } }, async asked => {
+    const store = await loadWorld('/'), release = new AbortController();
+    const atOnce = async (promise, what) => {
+      const started = performance.now();
+      await assert.rejects(promise, e => !e.stalled, what);
+      assert.ok(performance.now() - started < 1000, what);
+    };
+    const loading = tile(store, release.signal);
+    await new Promise(r => setTimeout(r, 20)); // the headers and first bytes of one file are in
     release.abort();
-    await assert.rejects(tile);
-    assert.ok(performance.now() - started < 1000);
+    await atOnce(loading, 'let go half-way');
     assert.ok(asked.filter(a => a.name.startsWith('t/')).every(a => a.signal.aborted));
-    await assert.rejects(store.fetchTile('0_0', release.signal), 'and one asked for after that');
+    await atOnce(tile(store, release.signal), 'asked for after that');
   });
 });

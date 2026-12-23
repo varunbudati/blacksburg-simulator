@@ -168,7 +168,7 @@ test('a jump into a tile that never answers gives up and says so', async ({ page
   await boot(page);
   await settled(page);
   await recordToasts(page);
-  await page.evaluate(() => window.__sim.setDataTimeout(1000)); // 4 attempts and 7 s of pauses
+  await page.evaluate(() => window.__sim.setIdleLimit(1000)); // one attempt: a stall is not retried at once
   await page.route('**/data/t/1_3.h.bin*', never);
   const before = await page.evaluate(() => window.__sim.state());
   await page.evaluate(() => window.__sim.teleport('lane'));
@@ -187,6 +187,7 @@ test('walking into a tile that is still on its way waits for it', async ({ page 
   const held = new Promise(r => { arrive = r; });
   await page.route('**/data/t/2_1.*', async route => { await held; await route.continue(); });
   await page.click('#start');
+  await page.evaluate(() => window.__sim.setIdleLimit(80_000)); // a slow machine's walk must not give the held tile up
   await page.evaluate(() => window.__sim.teleport(250, 300)); // open ground all the way east from here
   const walk = n => page.evaluate(k => {
     window.__sim.look(Math.PI / 2, 0);

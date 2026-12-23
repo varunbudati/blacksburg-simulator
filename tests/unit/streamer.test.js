@@ -92,3 +92,21 @@ for (const [what, spoil] of [
     } finally { console.error = errors; }
   });
 }
+
+test('a download that stalled fails its tile at once; another failure is tried again first', async () => {
+  const store = makeWorld(), attempts = { '0_0': 0, '1_0': 0 }, failed = [];
+  store.fetchTile = async key => {
+    attempts[key]++;
+    throw Object.assign(new Error('no'), key === '1_0' ? { stalled: true } : {});
+  };
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers: [], onTileFailed: k => failed.push(k) });
+  streamer.update(10, 10);
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(failed, ['1_0']);
+  assert.equal(streamer.tileState(300, 10), 'failed');
+  assert.equal(streamer.tileState(10, 10), 'loading', 'waiting for its quick retry');
+  await new Promise(r => setTimeout(r, 1200)); // past the first pause
+  streamer.update(10, 10);
+  assert.deepEqual(attempts, { '0_0': 2, '1_0': 1 });
+  streamer.update(5000, 5000); // let both go, so that no retry is left pending
+});

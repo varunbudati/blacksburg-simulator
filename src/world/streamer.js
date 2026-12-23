@@ -5,7 +5,8 @@
 // and its coarse mesh comes back. At most two tiles download at once. Building is one job per layer (terrain, ground paint,
 // buildings, trees, landmarks), run within a
 // 4 ms budget a frame. The first load of a tile is tried 4 times (pauses of 1, 2 and 4 s, during which it holds no
-// download slot), then the tile is failed. A failed tile gets one single attempt every 10 s while it is wanted, and
+// download slot), then the tile is failed. An attempt that stalled (its error says `stalled`) is not repeated like that:
+// the tile is failed at once, so that nobody waits out four of them. A failed tile gets one single attempt every 10 s while it is wanted, and
 // stays failed until one succeeds. The player stands on the coarse ground while a tile is failed. A layer that throws
 // fails its tile the same way.
 import * as THREE from 'three';
@@ -147,11 +148,11 @@ export class TileStreamer {
     e.state = 'downloading';
     this.downloading++;
     e.abort = new AbortController();
-    let heights = null, json = null;
+    let heights = null, json = null, stalled = false;
     try {
       const got = await this.store.fetchTile(e.key, e.abort.signal); // { heights, json }
       ({ heights, json = null } = got);
-    } catch { /* handled below */ }
+    } catch (err) { stalled = err?.stalled === true; } // handled below
     if (e.dead) return; // released meanwhile; _release already corrected the counts
     this.downloading--;
     e.abort = null;
@@ -162,8 +163,8 @@ export class TileStreamer {
       e.group = new THREE.Group();
       e.job = 0;
       this.building.push(e);
-    } else if (heights) {
-      this._fail(e); // the same files would give the same error: no quick retries
+    } else if (heights || stalled) {
+      this._fail(e); // no quick retries: the same files would give the same error, and a stall has taken long enough
     } else if (!e.failedOnce && e.attempt < PAUSES.length) {
       e.state = 'waiting';
       this.waiting++;

@@ -301,7 +301,7 @@ async function main() {
       player.recover();
     },
     state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible, camera: camera.position.toArray(), swing: avatar.swing() }),
-    setDataTimeout: ms => { store.requestTimeoutMs = ms; },
+    setIdleLimit: ms => { store.idleLimitMs = ms; },
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },
     look: (yaw, pitch) => player.setView(yaw, pitch),
     choice: () => ({ style: choice.style, quality: choice.quality, profile: profileName }),
