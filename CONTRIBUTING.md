@@ -43,6 +43,25 @@ npm run check:data
 **A new bake downloads today's OpenStreetMap data, so it changes more than your edit.** The downloads are kept in
 `tools/cache/` and used again by later bakes. Add `--refresh` to download again, or `--offline` to download nothing.
 
+## Roof shapes
+
+`tools/roofs.json` holds the height and shape of each building's roof. It is committed, so you only need this part if
+you want to change how roofs are made. The tool in `tools/roofs/` fits flat, shed, gable and hip roofs to a public laser
+scan of the area, flown in January 2018. It needs Python 3.12 or newer; the site, `npm install`, `npm run bake` and the
+checks on GitHub don't.
+
+```
+node tools/bake.mjs --stage=outlines --offline
+python -m pip install -r tools/roofs/requirements.txt
+python tools/roofs/make.py
+```
+
+The first command writes the building outlines the tool reads. It needs the downloads of an earlier bake in
+`tools/cache/`, so in a fresh copy run `npm run bake -- --stage=all` once before it. The first run of the tool downloads about 250 MB of the scan into a folder outside the project
+(`blacksburg-simulator/scan` under `%LOCALAPPDATA%` on Windows or `~/.cache` elsewhere; set `BLACKSBURG_SCAN` or pass
+`--scan` for another). `--only=w123,w456` remakes just those buildings, and `--report=report.json` says how close each
+roof is to the scan. To test the tool, run `python -m unittest` in `tools/roofs/`.
+
 ## Pull requests
 
 1. Fork the repo and create a branch from `main` (for example `add-burruss-hall`).

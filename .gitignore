@@ -23,3 +23,6 @@ CLAUDE.local.md
 tools/cache/
 test-results/
 playwright-report/
+
+# Python
+__pycache__/
