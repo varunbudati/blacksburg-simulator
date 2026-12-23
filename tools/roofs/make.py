@@ -109,8 +109,7 @@ def meets(m):
 def fitted(building, outline, cells, cell):
     """The roof from the scan and how close it is, or None."""
     x, z, y = cells
-    tries = [fit.fit_parts(outline, x, z, y, cell)]
-    best = entry_of(building, tries[0], 'scan')
+    best = entry_of(building, fit.fit_parts(outline, x, z, y, cell), 'scan')
     measured = measure(best, cells) if best else {}
     area = building['area']
     if best is None or area < RULE_LIMIT:
@@ -198,7 +197,7 @@ def main():
         if out.exists():
             roofs = json.loads(out.read_text())['buildings']
     Path(args.scan).mkdir(parents=True, exist_ok=True)
-    print(f'reading the scan for {len(buildings)} buildings', flush=True)
+    print(f'reading the scan, buildings: {len(buildings)}', flush=True)
     jobs = list(zip(buildings, scan.points_of(args.scan, args.cache, data, buildings, args.jobs)))
     jobs.sort(key=lambda j: -j[0]['area'])     # the slow ones first
     print(f'fitting ({time.time() - started:.0f} s so far)', flush=True)

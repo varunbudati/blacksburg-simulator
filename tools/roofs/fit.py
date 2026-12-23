@@ -330,18 +330,19 @@ def rectangles_of_misfit(cells, leaves, cell, off):
             count, edge = np.histogram(cells.y[left], bins=np.arange(cells.y[left].min(), cells.y[left].max() + 1.2, 0.6))
             mode = edge[np.argmax(count)] + 0.3
             near = np.abs(cells.y[left] - mode) < 0.6
-            level_, left = left[near], left[~near]
+            layer, left = left[near], left[~near]
             grid = np.zeros((iv.max() + 1, iu.max() + 1), bool)
-            grid[iv[level_], iu[level_]] = True
+            grid[iv[layer], iu[layer]] = True
             grid = binary_opening(binary_closing(np.pad(grid, 2), np.ones((3, 3))), np.ones((2, 2)))[2:-2, 2:-2]
             labels, n = label(grid)
             for c in range(1, n + 1):
-                part_ = level_[labels[iv[level_], iu[level_]] == c]
-                if len(part_) >= 20:
-                    yield from rectangle(part_, labels == c)
+                block = layer[labels[iv[layer], iu[layer]] == c]
+                if len(block) >= 20:
+                    yield from rectangle(block, labels == c)
 
 
 def raise_blocks(cells, poly, leaves, cell, rounds=45):
+    """Gives each such place a piece of its own where a plain roof explains its returns well, one at a time."""
     if len(cells.u) < 20:
         return leaves
     corners = np.array(poly.exterior.coords)
@@ -521,8 +522,7 @@ def wings(outline):
             return [poly]
         return [r for q in best[2] for r in cut(q, depth + 1)]
 
-    found = cut(outline, 0)
-    return found if off_length(list(sides(outline)), direction(list(sides(outline)))) > 0.1 * total else [outline]
+    return cut(outline, 0)
 
 
 # ---------- a building in its own frame ----------
