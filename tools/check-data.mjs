@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readPack } from '../src/shared/binpack.js';
 import { obb, pointInRing, ringArea } from '../src/shared/poly.js';
+import { decodeRoof, meanRoofHeight, roofProblems } from '../src/shared/roofs.js';
 import { buildingHeight } from './lib/classify.mjs';
 import { tileKey } from '../src/shared/tilegrid.js';
 import { G, config } from './lib/terrain.mjs';
@@ -114,6 +115,10 @@ const jsonTiles = new Map();
 let allBuildings = 0, namedCount = 0, treeCount = 0, pathCount = 0, areaCount = 0;
 const buildingsById = new Map();
 const sourceCounts = { tag: 0, levels: 0, kind: 0, area: 0 };
+// the tiles do not say where a roof came from: the file the bake read does
+const roofsFile = fileURLToPath(new URL('./roofs.json', import.meta.url));
+const roofsMade = existsSync(roofsFile) ? JSON.parse(readFileSync(roofsFile, 'utf8')).buildings : {};
+const roofCounts = { scan: 0, rule: 0, unlisted: 0 };
 const areaBuilt = [];
 const boxesFromJson = [];
 const near = (a, b, e) => Math.abs(a - b) <= e;
@@ -151,6 +156,23 @@ for (const k of keys) {
       else if (ring[0] === ring[ring.length - 2] && ring[1] === ring[ring.length - 1]) fail(`building ${b.id} ring ${r} repeats its first point: rings are stored open, so the last point must not repeat the first`);
       else if (r === 0 && Math.abs(ringArea(ring)) / 100 < 12) fail(`building ${b.id} has a footprint of ${(Math.abs(ringArea(ring)) / 100).toFixed(1)} m2`);
     }
+    if (!(b.y0 <= b.y)) fail(`building ${b.id} has y0 ${b.y0} above y ${b.y}`);
+    const world = b.r[0].map((v, i) => v / 10 + (i % 2 ? tz : tx) * config.tileSize);
+    const box = obb(world);
+    // a far box ends at the top, under a shaped roof at the roof's mean height
+    let boxTop = b.y + b.h;
+    if (b.f) {
+      roofCounts[roofsMade[b.id]?.from ?? 'unlisted']++;
+      const wrong = roofProblems(b.r, b.f, b.y, b.y0);
+      for (const p of wrong) fail(`building ${b.id} roof: ${p}`);
+      if (!wrong.length) {
+        const highest = Math.max(...b.f.f.flat().map((i) => b.f.v[3 * i + 2])) / 100;
+        if (!near(b.h, highest, 0.006)) fail(`building ${b.id} has h ${b.h} but its roof reaches ${highest}`);
+        boxTop = meanRoofHeight(decodeRoof(b.f, tx * config.tileSize, tz * config.tileSize, b.y, b.r));
+      }
+    }
+    boxesHere.push([box.cx, box.cz, box.halfW, box.halfD, b.y0, boxTop, box.angle]);
+    if (b.f) continue; // its h is the roof's highest point, which says nothing about the map's height
     const outer = b.r[0].map((v) => v / 10);
     const area = Math.abs(ringArea(outer));
     const lvH = b.lv !== undefined ? Math.min(65, Math.max(2.6, b.lv * 3.6 + 1.5)) : null;
@@ -160,15 +182,14 @@ for (const k of keys) {
     else if (near(b.h, buildingHeight({}, area).h, 0.011)) source = 'area';
     sourceCounts[source]++;
     if (source === 'area') areaBuilt.push({ id: b.id, n: b.n, area, h: b.h });
-    if (!(b.y0 <= b.y)) fail(`building ${b.id} has y0 ${b.y0} above y ${b.y}`);
-    const world = b.r[0].map((v, i) => v / 10 + (i % 2 ? tz : tx) * config.tileSize);
-    const box = obb(world);
-    boxesHere.push([box.cx, box.cz, box.halfW, box.halfD, b.y0, b.y + b.h, box.angle]);
   }
   boxesFromJson.push(boxesHere);
 }
 const [fewest, most] = expect.buildings;
 if (allBuildings < fewest || allBuildings > most) fail(`${allBuildings} buildings, expected ${count(fewest)} to ${count(most)}`);
+const [fewestRoofs, mostRoofs] = expect.roofs;
+const roofCount = roofCounts.scan + roofCounts.rule + roofCounts.unlisted;
+if (roofCount < fewestRoofs || roofCount > mostRoofs) fail(`${roofCount} roofs, expected ${count(fewestRoofs)} to ${count(mostRoofs)}`);
 if (namedCount < expect.named) fail(`${namedCount} named buildings, expected at least ${count(expect.named)}`);
 const burruss = buildingsById.get('r1074686');
 if (!burruss) fail('r1074686 (Burruss Hall) is missing');
@@ -231,7 +252,8 @@ console.log(`maximum: ${max / 100} m relative (${abs(max)} m above sea level)`);
 console.log(`relief: ${((max - min) / 100).toFixed(2)} m over ${tiles.size} tiles`);
 console.log(`map data (OpenStreetMap base ${manifest.osmBase}):`);
 console.log(`  buildings ${allBuildings}, named ${namedCount}, path pieces ${pathCount}, area pieces ${areaCount}, trees ${treeCount}`);
-console.log(`  buildings by height source (inferred from h, lv, k and footprint; "tag" also holds overrides and raised heights): ${JSON.stringify(sourceCounts)}`);
+console.log(`  roofs: ${roofCount} (${roofCounts.scan} from the scan, ${roofCounts.rule} by rule${roofCounts.unlisted ? `, ${roofCounts.unlisted} not in tools/roofs.json` : ''})`);
+console.log(`  buildings without a roof by height source (inferred from h, lv, k and footprint; "tag" also holds overrides and raised heights): ${JSON.stringify(sourceCounts)}`);
 console.log('  ten largest buildings whose height came from area:');
 for (const b of areaBuilt.sort((a, c) => c.area - a.area || (a.id < c.id ? -1 : 1)).slice(0, 10)) {
   console.log(`    ${b.id.padEnd(12)} ${b.area.toFixed(0).padStart(6)} m2  h ${String(b.h).padStart(5)}  ${b.n || '(no name)'}`);

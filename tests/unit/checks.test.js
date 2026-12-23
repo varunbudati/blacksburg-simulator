@@ -8,12 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPack, writePack } from '../../src/shared/binpack.js';
+import { ringArea } from '../../src/shared/poly.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const copy = mkdtempSync(join(tmpdir(), 'bs-checks-'));
 after(() => rmSync(copy, { recursive: true, force: true }));
 for (const p of ['tools/lib', 'tools/check-data.mjs', 'tools/check-budget.mjs', 'tools/check-dist.mjs', 'tools/overrides.json',
-  'src/shared', 'world.config.json', 'package.json', 'public/data']) cpSync(join(root, p), join(copy, p), { recursive: true });
+  'src/shared', 'world.config.json', 'package.json', 'public/data', 'tools/roofs.json']
+  .filter((f) => existsSync(join(root, f)))) cpSync(join(root, p), join(copy, p), { recursive: true });
 cpSync(join(root, 'public/data'), join(copy, 'dist/data'), { recursive: true });
 writeFileSync(join(copy, 'dist/index.html'), '<!doctype html>');
 writeFileSync(join(copy, 'dist/licenses.txt'), 'notices');
@@ -130,4 +132,67 @@ test('check:budget fails when a file of the first load is missing from the build
 
 test('check:dist fails when licenses.txt is missing from the build', () => {
   fails('check-dist.mjs', ['dist/licenses.txt'], (p) => rmSync(p), /licenses\.txt/);
+});
+
+// -- roofs ----------------------------------------------------------------------------------
+
+const TILE = 'public/data/t/-1_-1.json';
+
+// A building of tile -1_-1 with four corners and no dent, and where its box is in far.bin.
+function quad() {
+  const t = JSON.parse(readFileSync(join(copy, TILE), 'utf8'));
+  const convex = (r) => [0, 2, 4, 6].every((i) => ringArea([0, 2, 4].flatMap((k) => [r[(i + k) % 8], r[(i + k) % 8 + 1]])) > 0);
+  const index = t.b.findIndex((b) => b.r.length === 1 && b.r[0].length === 8 && convex(b.r[0]) && b.y0 <= b.y);
+  assert.ok(index >= 0, 'the tile has a plain four-cornered building');
+  const { meta, arrays } = readPack(readFileSync(join(copy, FAR)));
+  const { tx0, tz0, tx1 } = meta.tileRange;
+  return { index, box: arrays.tileStart[(-1 - tz0) * (tx1 - tx0 + 1) + (-1 - tx0)] + index };
+}
+
+// Gives that building a roof in two flat halves, cut corner to corner: the first at 6 m, the second at 4 m. The far box
+// ends at the mean of the two, or at `top` metres above the pad.
+function roofed(tileFile, farFile, change = () => {}, top) {
+  const { index, box } = quad();
+  let end;
+  json(tileFile, (t) => {
+    const b = t.b[index], r = b.r[0];
+    const corner = (i, y) => [r[2 * i], r[2 * i + 1], y];
+    const halves = [[0, 1, 2], [0, 2, 3]];
+    b.f = { v: halves.flatMap((h, n) => h.flatMap((i) => corner(i, n ? 400 : 600))), f: [[0, 1, 2], [3, 4, 5]] };
+    b.h = 6;
+    const [a0, a1] = halves.map((h) => ringArea(h.flatMap((i) => [r[2 * i], r[2 * i + 1]])));
+    end = b.y + (top ?? (6 * a0 + 4 * a1) / (a0 + a1));
+    change(b);
+  });
+  pack(farFile, (a) => { a.boxes[box * 7 + 6] = end; });
+}
+
+test('check:data accepts a good roof and counts it', () => {
+  const saved = [TILE, FAR].map((f) => readFileSync(join(copy, f)));
+  try {
+    roofed(join(copy, TILE), join(copy, FAR));
+    const r = run('check-data.mjs');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /roofs: 1 /);
+  } finally {
+    [TILE, FAR].forEach((f, i) => writeFileSync(join(copy, f), saved[i]));
+  }
+});
+
+test('check:data fails for a roof with a missing face, another outline or a wrong height', () => {
+  const cases = [
+    [(b) => { b.f.f.pop(); }, /roof: rule 3:/],
+    [(b) => { b.f.v[0] += 30; }, /roof: rule \d:/],
+    [(b) => { b.r[0][0] += 30; }, /roof: rule 3:/],
+    [(b) => { b.h = 9; }, /has h 9 but its roof reaches 6/],
+  ];
+  for (const [change, message] of cases) fails('check-data.mjs', [TILE, FAR], (t, f) => roofed(t, f, change), message);
+});
+
+test('check:data fails when a far box does not end at the roof\'s mean height', () => {
+  fails('check-data.mjs', [TILE, FAR], (t, f) => roofed(t, f, undefined, 6), /far\.bin boxes/);
+});
+
+test('check:data fails when there are too few roofs', () => {
+  fails('check-data.mjs', ['world.config.json'], (f) => json(f, (c) => { c.expect.roofs = [2000, 3000]; }), /roofs, expected 2,000 to 3,000/);
 });
