@@ -97,7 +97,7 @@ Most buildings are generated from their outlines. A few are built by hand:
 
 ## The map
 
-A round minimap at the top left shows 300 m around the player, turned so that the way they look is up. The map screen shows the whole area with north up. Choosing a place there, by its pin or its name, takes the player to it. It lists nine places:
+A round minimap at the top left is 300 m across, with the player in the middle, turned so that the way they look is up. The map screen shows the whole area with north up. Choosing a place there, by its pin or its name, takes the player to it. It lists nine places:
 
 1. Drillfield
 2. Burruss Hall
@@ -134,8 +134,10 @@ The player is seen from behind (third person) or through their eyes (first perso
 | Shift | Run |
 | Mouse | Look around (the pointer is captured; if the browser refuses, drag to look instead) |
 | V, or the view button | Switch between third and first person |
-| M, or the Map button | Open or close the map |
-| Escape | Close the map or the credits panel |
+| M | Open or close the map |
+| Map button | Open the map |
+| Click a pin or a place's name on the map | Go there |
+| Close button, or Escape | Close the map or the credits panel |
 
 ### Touch
 
@@ -144,11 +146,14 @@ The player is seen from behind (third person) or through their eyes (first perso
 | Tap | Start |
 | Thumb on the left of the screen | A stick appears under it: push to walk, push further to run |
 | Drag anywhere else | Look around |
-| View and Map buttons | As above |
+| View button | Switch between third and first person |
+| Map button | Open the map |
+| Tap a pin or a place's name on the map | Go there |
+| Close button | Close the map or the credits panel |
 
 ## Rules
 
 - "© OpenStreetMap contributors" is visible on screen at all times.
 - No official Virginia Tech logos, wordmarks or mascot art. The character and interface use original art in maroon and orange.
 - The start screen says the project is unofficial.
-- All links in the built site are relative, so it works from a sub-path such as GitHub Pages.
+- Links to the site's own files are relative, so it works from a sub-path such as GitHub Pages.

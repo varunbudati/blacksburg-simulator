@@ -1,7 +1,8 @@
 // classic.js: the first style. Clean and stylised, with simple shapes that read well on a phone, in a clear
 // early-autumn afternoon: warm sun from the south-west, cool soft-edged shade, pale haze toward the hills.
 // Hokie Stone greys with warm tan and pink variation, slate roofs, pale limestone trim, green lawns, mostly green
-// trees with some orange and red. Maroon and orange appear only on the character and the interface.
+// trees with some orange and red. Maroon and orange as they are appear only on the character and the interface; on the
+// world they are only mixed into a few small details of the hand-built landmarks, such as door wood and lamps.
 // The same values are written out in docs/DESIGN.md.
 export default {
   id: 'classic',
