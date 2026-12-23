@@ -2,10 +2,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { absoluteUrls } from './lib/absolute-urls.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');
-const patterns = ['src="/', 'href="/', 'url(/', '"/data/'];
 
 if (!existsSync(dist)) {
   console.error('dist/ does not exist. Run "npm run build" first.');
@@ -34,11 +34,9 @@ for (const file of files) {
     continue;
   }
   const text = readFileSync(file, 'utf8');
-  for (const pattern of patterns) {
-    if (text.includes(pattern)) {
-      console.error(`${file}: contains ${pattern}`);
-      bad++;
-    }
+  for (const found of absoluteUrls(text)) {
+    console.error(`${file}: contains ${found}`);
+    bad++;
   }
 }
 
