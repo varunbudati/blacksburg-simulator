@@ -150,6 +150,8 @@ def outline_problems(rings, outer):
         loop = next((q for q in loops if corners[0] in q), None)
         if loop is None:
             return [f'a corner of the outline ring {k} is on no loop']
+        if any(c not in loop for c in corners):
+            return [f'a corner of the outline ring {k} is not on its loop']
         start = loop.index(corners[0])
         loop = loop[start:] + loop[:start]
         at = 0
