@@ -47,7 +47,7 @@ npm run check:data
 
 `tools/roofs.json` holds the height and shape of each building's roof. It is committed, so you only need this part if
 you want to change how roofs are made. The tool in `tools/roofs/` fits flat, shed, gable and hip roofs to a public laser
-scan of the area, flown in January 2018. It needs Python 3.11 or newer; the site, `npm install`, `npm run bake` and the
+scan of the area, flown in January 2018. It needs Python 3.12 or newer; the site, `npm install`, `npm run bake` and the
 checks on GitHub don't.
 
 ```
