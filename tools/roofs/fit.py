@@ -428,7 +428,7 @@ def fit_piece(cells, poly, cell):
     that is closer for its number of parts wins."""
     if len(cells.u) == 0:
         return []
-    most = int(poly.area / 35) + 1 if poly.area >= 400 else int(poly.area / 60) + 1
+    most = int(poly.area / 35) + 1
     budget = [max(1, min(48, most))]
     cut = [Piece(cells, p, i) for q in without_holes(poly) for p, i in cut_tree(cells, q, cells.inside(q), budget)]
     found = [finish(cells, poly, cut, cell)]
