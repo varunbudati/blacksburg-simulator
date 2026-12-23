@@ -92,33 +92,45 @@ export function makeStore(manifest, farPack) {
     return a.walls;
   };
 
-  // The same without the low walls, which the camera looks over. The list is reused: read it before the next call.
-  const boomWallsNear = (x, z) => {
+  // The same without the low walls, which the camera looks over. A low wall with `from` is only low to a player at that
+  // height `y` or above: from further below it is in this list too. The list is reused: read it before the next call.
+  const boomWallsNear = (x, z, y) => {
     const a = nearTiles(x, z);
     boomWalls.length = a.tiles.length;
     for (let i = 0; i < a.tiles.length; i++) boomWalls[i] = a.tiles[i].boomWalls || a.tiles[i].walls || EMPTY;
+    for (let i = 0; i < a.tiles.length; i++) {
+      const list = a.tiles[i].fromWalls;
+      if (list) for (let k = 0; k < list.length; k++) if (y < list[k].from) boomWalls.push(list[k].walls);
+    }
     return boomWalls;
   };
 
-  // The low wall rings of the 3 x 3 tiles around a point, each with its `top`. The list is reused.
-  const lowNear = (x, z) => {
+  // The low wall rings of the 3 x 3 tiles around a point, each with its `top`, without those that are not low from the
+  // height `y`. The list is reused.
+  const lowNear = (x, z, y) => {
     const a = nearTiles(x, z);
     low.length = 0;
     for (let i = 0; i < a.tiles.length; i++) {
       const list = a.tiles[i].low;
-      if (list) for (let k = 0; k < list.length; k++) low.push(list[k]);
+      if (list) for (let k = 0; k < list.length; k++) if (!(y < list[k].from)) low.push(list[k]);
     }
     return low;
   };
 
-  // The walkable decks and ramps of the 3 x 3 tiles around a point (landmarks put them there). The list is reused: read
+  // The walkable decks and ramps under or over a point, from the 3 x 3 tiles around it (landmarks put them there). One
+  // that carries its `box` ([minX, minZ, maxX, maxZ]) is left out when the point is outside it. The list is reused: read
   // it before the next call.
   const surfacesNear = (x, z) => {
     const a = nearTiles(x, z);
     surfaces.length = 0;
     for (let i = 0; i < a.tiles.length; i++) {
       const list = a.tiles[i].surfaces;
-      if (list) for (let k = 0; k < list.length; k++) surfaces.push(list[k]);
+      if (list) {
+        for (let k = 0; k < list.length; k++) {
+          const b = list[k].box;
+          if (!b || (x >= b[0] && z >= b[1] && x <= b[2] && z <= b[3])) surfaces.push(list[k]);
+        }
+      }
     }
     return surfaces;
   };

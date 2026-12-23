@@ -123,8 +123,11 @@ test('the front steps lift the player to the sill and stop at the door', () => {
   }
 });
 
+// Every ramp of Burruss Hall's tile: surfacesNear gives only those over one point.
+const ownDecks = () => store.tile('-1_-1').surfaces;
+
 test('the steps meet the ground all round: no edge of a ramp stands higher than a step', () => {
-  for (const deck of store.surfacesNear(...toWorld(0, -5))) {
+  for (const deck of ownDecks()) {
     for (let i = 0; i < deck.ring.length; i += 2) {
       const [x, z] = [deck.ring[i], deck.ring[i + 1]];
       const lift = deck.plane[0] * x + deck.plane[1] * z + deck.plane[2] - store.heightAt(x, z);
@@ -151,7 +154,7 @@ test('on the steps the feet are close to the tread drawn under them, and no lawn
 });
 
 test('no part of the steps is steep: every ramp falls at most 0.3 m in a metre', () => {
-  for (const deck of store.surfacesNear(...toWorld(0, -10))) assert.ok(Math.hypot(deck.plane[0], deck.plane[1]) <= 0.3, `slope ${Math.hypot(deck.plane[0], deck.plane[1])}`);
+  for (const deck of ownDecks()) assert.ok(Math.hypot(deck.plane[0], deck.plane[1]) <= 0.3, `slope ${Math.hypot(deck.plane[0], deck.plane[1])}`);
 });
 
 test('the walls hold: the wings, the tower, the low walls in front and the bastion', () => {

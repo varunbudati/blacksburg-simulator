@@ -3,7 +3,7 @@
 An open, community-built 3D simulator of Blacksburg, Virginia and the Virginia Tech campus that runs in the browser.
 It starts with campus and grows to cover the whole town. Walk the Drillfield, head down Main Street, and add the Hokie traditions you care about.
 
-> **Status:** early preview. A first test scene is live at https://varunbudati.github.io/blacksburg-simulator/ and the campus is being added step by step. Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Status:** early preview. You can walk around the core of campus at https://varunbudati.github.io/blacksburg-simulator/. Burruss Hall and the War Memorial are modelled by hand, the other buildings are generated from map data, and more is being added step by step. Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > Unofficial fan project. Not affiliated with or endorsed by Virginia Tech.
 

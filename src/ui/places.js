@@ -4,7 +4,7 @@
 export const PLACES = [
   { id: 'drillfield', name: 'Drillfield', lat: 37.227617, lon: -80.422195 },
   { id: 'burruss', name: 'Burruss Hall', lat: 37.229047, lon: -80.423743, landmark: 'burruss-hall' },
-  { id: 'war-memorial', name: 'The Pylons and War Memorial Chapel', lat: 37.228899, lon: -80.420415 },
+  { id: 'war-memorial', name: 'The Pylons and War Memorial Chapel', lat: 37.228899, lon: -80.420415, landmark: 'war-memorial' },
   { id: 'newman', name: 'Newman Library', lat: 37.228813, lon: -80.419239 },
   { id: 'torgersen', name: 'Torgersen Hall', lat: 37.229698, lon: -80.419941 },
   { id: 'squires', name: 'Squires Student Center', lat: 37.229599, lon: -80.417986 },

@@ -7,6 +7,8 @@
 //   h  height above the front door's sill
 // What could not be seen (the roofs behind, both end walls, the rear) is kept plain, in the same stone.
 
+import { lerp, low, face, front, rear, side, edge, hash, Mesh3, coursed, hokieStone, HOKIE_MIX } from './shared.js';
+
 const COS = 0.729, SIN = 0.6845;                  // the front runs 43 degrees off north
 const OX = -102.956, OZ = -119.525;               // where u = 0, d = 0 is in the world
 export const SILL = 9.12;                         // the ground at the foot of the tower
@@ -14,7 +16,6 @@ export const SILL = 9.12;                         // the ground at the foot of t
 export const toWorld = (u, d) => [OX + COS * u - SIN * d, OZ - SIN * u - COS * d];
 export const toLocal = (x, z) => [COS * (x - OX) - SIN * (z - OZ), -SIN * (x - OX) - COS * (z - OZ)];
 
-const lerp = (a, b, t) => a + (b - a) * t;
 const FOOT = -1.4;                                // walls start here, under the lowest ground in front
 // The tunnel: where it runs, half its width, and how its arches are shaped. Their crown is at `clear` above the ground.
 const TUNNEL = { d: 24.4, half: 1.9, clear: 4.5, rise: 0.6 };
@@ -75,8 +76,6 @@ function profileAt(profile, d) {
 }
 
 const rect = (u0, u1, d0, d1) => [[u0, d0], [u1, d0], [u1, d1], [u0, d1]].flatMap(([u, d]) => toWorld(u, d));
-// Waist high: the camera looks over it, from above its `top` (world y).
-const low = (ring, top) => Object.assign(ring, { low: true, top });
 
 // The heights of the low walls, above the sill: the drawing and the camera use the same.
 const CHEEK_PIECE = 2, CAP = 0.16;                  // the walls beside the steps are built in pieces this long
@@ -139,38 +138,16 @@ const spawn = () => {
 
 // ---- The mesh -------------------------------------------------------------------------------------------------------
 
-// A flat surface to draw on: s runs along it, h up, p out of it.
-const face = (u, d, du, dd, nu, nd) => ({
-  at: (s, h, p = 0) => [u + du * s + nu * p, h, d + dd * s + nd * p],
-  out: [nu, 0, nd], along: [du, 0, dd],
-});
-const front = d => face(0, d, 1, 0, 0, -1);        // faces the Drillfield; s is u
-const rear = d => face(0, d, 1, 0, 0, 1);          // faces away; s is u
-const side = (u, way) => face(u, 0, 0, 1, way, 0); // faces along u; s is d
-// An edge of the outline, walked with the building on its right (as REAR is listed); s runs from a.
-function edge([au, ad], [bu, bd]) {
-  const L = Math.hypot(bu - au, bd - ad), du = (bu - au) / L, dd = (bd - ad) / L;
-  return { ...face(au, ad, du, dd, -dd, du), length: L };
-}
-
 // The arch of a doorway or window head: height at x from the middle, for half width `half`.
 const arch = (x, half, spring, apex, power = 2.2) => spring + (apex - spring) * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(x) / half, power)), 0.6);
-
-// 0..1 from three whole numbers, the same on every run.
-function hash(a, b, c) {
-  let h = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 2246822519);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
 
 function colours(THREE, palette) {
   const c = v => new THREE.Color(v);
   const mix = (a, b, t) => c(a).lerp(c(b), t);
   const dim = (v, k) => c(v).multiplyScalar(k);
-  // pale cool grey: the wall tone lightened with limestone and cooled with sky
-  const stone = mix(palette.wall, palette.skyMid, 0.22).lerp(c(palette.trim), 0.36).multiplyScalar(1.05);
+  const [stone, blue, tan, rose] = hokieStone(THREE, palette);
   return {
-    stone, blue: stone.clone().lerp(c(palette.roof), 0.16), tan: c(palette.wallAlt).lerp(stone, 0.6), rose: c(palette.wallRose).lerp(stone, 0.65),
+    stone, blue, tan, rose,
     cap: stone.clone().lerp(c(palette.trim), 0.35),
     trim: c(palette.trim), shade: mix(palette.trim, palette.base, 0.45), carve: mix(palette.trim, palette.base, 0.75),
     carved: mix(palette.trim, palette.wallAlt, 0.55), base: c(palette.base), roof: c(palette.roof), flat: mix(palette.roof, palette.trim, 0.25),
@@ -182,89 +159,19 @@ function colours(THREE, palette) {
 }
 
 // Shares of grey, blue-grey, tan and rose blocks: few warm ones in front, many behind and at the ends.
-const FRONT_MIX = [0.66, 0.2, 0.1, 0.04], BACK_MIX = [0.44, 0.2, 0.25, 0.11];
+const FRONT_MIX = HOKIE_MIX, BACK_MIX = [0.44, 0.2, 0.25, 0.11];
 
-class Mesh3 {
-  constructor() { this.P = []; this.N = []; this.C = []; this.I = []; this.n = 0; }
-  vertex(q, nrm, col) {
-    const [u, h, d] = q;
-    this.P.push(OX + COS * u - SIN * d, SILL + h, OZ - SIN * u - COS * d);
-    this.N.push(COS * nrm[0] - SIN * nrm[2], nrm[1], -SIN * nrm[0] - COS * nrm[2]);
-    this.C.push(col.r, col.g, col.b);
-    return this.n++;
-  }
-  // A convex polygon of [u, h, d] points, seen from `out`. `lit` is the normal used for light, when it is not `out`.
-  poly(points, out, col, lit) {
-    const ids = points.map(q => this.vertex(q, lit || out, col));
-    const P = this.P, N = this.N;
-    // the winding is taken from the true facing, whatever order the points came in
-    const fu = COS * out[0] - SIN * out[2], fz = -SIN * out[0] - COS * out[2];
-    for (let i = 1; i + 1 < ids.length; i++) {
-      const a = 3 * ids[0], b = 3 * ids[i], c = 3 * ids[i + 1];
-      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
-      const facing = (uy * vz - uz * vy) * fu + (uz * vx - ux * vz) * out[1] + (ux * vy - uy * vx) * fz;
-      if (Math.abs(facing) < 1e-9) continue; // no area
-      if (facing > 0) this.I.push(ids[0], ids[i], ids[i + 1]); else this.I.push(ids[0], ids[i + 1], ids[i]);
-    }
-  }
-  // A shape on a face, as [s, h] points, p out from it.
-  on(f, points, p, col) { this.poly(points.map(([s, h]) => f.at(s, h, p)), f.out, col); }
-  rect(f, s0, s1, h0, h1, p, col) {
-    if (s1 - s0 > 0.01 && h1 - h0 > 0.01) this.on(f, [[s0, h0], [s1, h0], [s1, h1], [s0, h1]], p, col);
-  }
-  // The back of a wall that stands above the roof behind it: the parapet as seen from the roof side. Just inside the
-  // wall's face, under its coping.
-  parapet(f, s0, s1, h0, h1, col) {
-    const P = -0.02;
-    this.poly([f.at(s0, h0, P), f.at(s1, h0, P), f.at(s1, h1, P), f.at(s0, h1, P)], f.out.map(v => -v), col);
-    this.poly([f.at(s0, h1, P), f.at(s1, h1, P), f.at(s1, h1), f.at(s0, h1)], [0, 1, 0], col);
-    this.poly([f.at(s0, h0, P), f.at(s0, h0), f.at(s0, h1), f.at(s0, h1, P)], f.along.map(v => -v), col);
-    this.poly([f.at(s1, h0, P), f.at(s1, h0), f.at(s1, h1), f.at(s1, h1, P)], f.along, col);
-  }
-  // Something standing out of a face from p0 to p1, closed on all six sides: much of what is built this way (merlons,
-  // copings, ledges) stands free and is seen from behind too.
-  block(f, s0, s1, h0, h1, p0, p1, col) {
-    this.rect(f, s0, s1, h0, h1, p1, col);
-    this.poly([f.at(s0, h0, p0), f.at(s1, h0, p0), f.at(s1, h1, p0), f.at(s0, h1, p0)], f.out.map(v => -v), col);
-    const back = f.along.map(v => -v);
-    this.poly([f.at(s0, h0, p0), f.at(s0, h0, p1), f.at(s0, h1, p1), f.at(s0, h1, p0)], back, col);
-    this.poly([f.at(s1, h0, p0), f.at(s1, h0, p1), f.at(s1, h1, p1), f.at(s1, h1, p0)], f.along, col);
-    this.poly([f.at(s0, h1, p0), f.at(s1, h1, p0), f.at(s1, h1, p1), f.at(s0, h1, p1)], [0, 1, 0], col);
-    this.poly([f.at(s0, h0, p0), f.at(s1, h0, p0), f.at(s1, h0, p1), f.at(s0, h0, p1)], [0, -1, 0], col);
-  }
-  geometry(THREE) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.P, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.N, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.C, 3));
-    g.setIndex(new THREE.Uint32BufferAttribute(this.I, 1));
-    g.computeBoundingSphere();
-    return g;
-  }
-}
+const FRAME = { ox: OX, oz: OZ, cos: COS, sin: SIN, y0: SILL };
 
 // ---- Stonework, windows ---------------------------------------------------------------------------------------------
 
 // Rock-faced squared blocks in courses, each with its own tone. `big` blocks are for what is seen less closely.
 function stone(M, C, f, s0, s1, h0, h1, { mix = FRONT_MIX, big = false, small = false } = {}) {
-  if (s1 - s0 < 0.02 || h1 - h0 < 0.02) return;
-  const course = small ? 0.36 : big ? 1.3 : 0.72, length = small ? 0.7 : big ? 2.6 : 1.2;
   const vary = small ? 0.22 : 0.1; // how much the blocks differ in lightness
-  const key = Math.round((f.at(0, 0)[0] + 2 * f.at(0, 0)[2] + 3 * f.out[0] + 5 * f.out[2]) * 7);
-  const n = Math.max(1, Math.round((h1 - h0) / course));
-  for (let j = 0; j < n; j++) {
-    const a = lerp(h0, h1, j / n), b = lerp(h0, h1, (j + 1) / n);
-    let s = s0, i = 0;
-    while (s < s1 - 0.01) {
-      let next = s + length * (0.6 + 0.8 * hash(i, j, key));
-      if (s1 - next < 0.5) next = s1;
-      let t = hash(j, i, key + 11), k = 0;
-      while (k < 3 && t >= mix[k]) t -= mix[k++];
-      const col = [C.stone, C.blue, C.tan, C.rose][k].clone().multiplyScalar(1 - vary / 2 + vary * hash(i + 3, j, key));
-      M.rect(f, s, next, a, b, 0, col);
-      s = next; i++;
-    }
-  }
+  coursed(M, f, s0, s1, h0, h1, {
+    course: small ? 0.36 : big ? 1.3 : 0.72, length: small ? 0.7 : big ? 2.6 : 1.2, mix,
+    tone: (k, shade) => [C.stone, C.blue, C.tan, C.rose][k].clone().multiplyScalar(1 - vary / 2 + vary * shade),
+  });
 }
 
 // A light-framed window: frame, dark glass and mullions, each a little proud of the last.
@@ -896,7 +803,7 @@ let kept = null;
 function geometryFor(THREE, records, heightAt, palette) {
   const line = tunnelLine(records[0]), ceil = records[0].gaps[0].ceil - SILL;
   if (kept && kept.heightAt === heightAt && kept.palette === palette && Math.abs(kept.ceil - ceil) < 1e-6) return kept.geometry;
-  const M = new Mesh3(), C = colours(THREE, palette);
+  const M = new Mesh3(FRAME), C = colours(THREE, palette);
   tower(M, C);
   entrance(M, C);
   links(M, C);

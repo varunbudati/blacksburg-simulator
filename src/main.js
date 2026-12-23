@@ -6,13 +6,14 @@ import { applyStyle, palette } from './world/look.js';
 import { buildSky } from './world/sky.js';
 import { createPlayer, mergeIntent } from './player/player.js';
 import { createCamera, createRig, resizeCamera, updateCamera } from './player/camera.js';
+import { cameraDeps } from './player/camera-deps.js';
 import { createInput } from './player/input.js';
 import { addTouch, createTouch } from './player/touch.js';
 import { buildAvatar } from './player/avatar.js';
 import { PROFILES, createScaler, pixelRatio, quality, resolveProfile } from './quality.js';
 import { loadWorld } from './world/store.js';
-import { resolveCircle, segmentHit } from './shared/collide.js';
-import { MOVE, groundAt } from './shared/move.js';
+import { resolveCircle } from './shared/collide.js';
+import { groundAt } from './shared/move.js';
 import { landmarkSkipIds, landmarksLayer } from './landmarks/index.js';
 import { TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
@@ -145,7 +146,7 @@ async function main() {
       const [px, pz] = projector.toWorld(place.lat, place.lon);
       await streamer.ensureNear(px, pz);
       // A landmark says where it is best seen from; every other place is worked out from the map.
-      const { x, z, yaw } = (place.landmark && landmarks.spawn(place.landmark)) || arrivalPoint(place, projector, isBlocked);
+      const { x, z, yaw } = (place.landmark && landmarks.spawn(place.landmark, { aspect: camera.aspect })) || arrivalPoint(place, projector, isBlocked);
       // Without the tiles there are no walls to stand clear of, so the player stays put.
       if (streamer.tileState(px, pz) === 'failed' || streamer.tileState(x, z) === 'failed') {
         toast(`Couldn't load ${place.name}. Try again in a moment.`, 6000);
@@ -209,14 +210,7 @@ async function main() {
   addEventListener('orientationchange', () => { resize(); setTimeout(resize, SETTLE_SIZE_MS); });
   resize();
 
-  const camDeps = {
-    // The camera stays above a deck or ramp too, one that is within reach of the player's head.
-    heightAt: (x, z) => groundAt(x, z, player.state.y + MOVE.EYE, store.heightAt, store.surfacesNear(x, z)),
-    hit: (ax, az, bx, bz) => segmentHit(ax, az, bx, bz, store.boomWallsNear(ax, az)), // low walls are looked over
-    low: store.lowNear,                                                              // from at least 0.3 m above them
-    ceilingAt: store.ceilingAt,
-    clear: (x, z, r) => resolveCircle(x, z, r, store.boomWallsNear(x, z)),
-  };
+  const camDeps = cameraDeps(store, player);
   const switchView = () => { setCameraButton(rig.mode); avatar.object.visible = rig.mode === 'third'; };
   // Every press of V or the button flips the view (even two on consecutive frames); a held debug flag flips it once.
   const switchViews = (presses, held) => {
