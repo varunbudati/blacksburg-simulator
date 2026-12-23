@@ -99,7 +99,8 @@ function limbMaterial(uAng, uLift) {
 }
 
 // buildAvatar(palette) -> { object, update(state) }. The object stands on the ground at (state.x, state.y, state.z) and
-// faces state.yaw; update() moves it and swings the limbs by state.phase, with no allocation.
+// faces state.yaw; update() moves it and swings the limbs by state.phase, with no allocation. swing() is the angles the
+// shader is given for the left leg, right leg, left arm and right arm, for __sim.
 export function buildAvatar(palette) {
   const uAng = { value: new THREE.Vector4() }, uLift = { value: new THREE.Vector3() };
   const mesh = new THREE.Mesh(figure(palette), limbMaterial(uAng, uLift));
@@ -108,6 +109,7 @@ export function buildAvatar(palette) {
   const pose = {};
   return {
     object,
+    swing: () => uAng.value.toArray(),
     // yaw is clockwise from north seen from above; three's rotation.y is counter-clockwise, hence the sign.
     update(state) {
       object.position.set(state.x, state.y, state.z);

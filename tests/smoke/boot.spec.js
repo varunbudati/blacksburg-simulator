@@ -31,6 +31,8 @@ test('loading bar hides when ready', async ({ page }) => {
   await boot(page);
   await expect(page.locator('#loading')).toBeHidden();
   await expect(page.locator('#start')).toBeVisible();
+  await expect(page.locator('#start')).toContainText('M opens the map.');
+  await expect(page.locator('#error')).toBeHidden();
 });
 
 test('shows the map credit', async ({ page }) => {
@@ -146,4 +148,66 @@ test('whole tour', async ({ page }) => {
     expect(r.stats.triangles, `${id}: triangles`).toBeLessThanOrEqual(1_200_000);
     expect(problems, `${id}: console and page errors`).toEqual([]);
   }
+});
+
+test('a lost graphics context frees the mouse, and Reload works', async ({ page }) => {
+  await boot(page);
+  await page.click('#start');
+  // Whether the capture is granted depends on the renderer, so the call to let it go is watched too.
+  await page.evaluate(() => {
+    const real = document.exitPointerLock.bind(document);
+    window.__exits = 0;
+    document.exitPointerLock = () => { window.__exits++; real(); };
+  });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => document.getElementById('game').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+  await expect(page.locator('#error')).toBeVisible();
+  expect(await page.evaluate(() => window.__exits)).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => document.pointerLockElement === null)).toBe(true);
+  await expect(page.locator('#reload')).toBeFocused();
+  await page.click('#reload');
+  await page.waitForFunction(() => window.__sim && window.__exits === undefined, null, { timeout: 30_000 }); // a new page
+});
+
+test('a map that cannot be downloaded says so in plain words', async ({ page }) => {
+  await page.route('**/data/manifest.json', route => route.fulfill({ status: 404 }));
+  await page.goto('./');
+  await expect(page.locator('#error')).toBeVisible();
+  await expect(page.locator('#error-text')).toHaveText('The map could not be downloaded. Check your connection and reload.');
+  await expect(page.locator('#reload')).toBeVisible();
+  await expect(page.locator('#btn-camera')).toBeHidden();
+});
+
+test('a main script that does not load shows the error panel, and Reload works', async ({ page }) => {
+  await page.route('**/assets/*.js', route => route.fulfill({ status: 404 }));
+  await page.goto('./');
+  await expect(page.locator('#error')).toBeVisible();
+  await expect(page.locator('#error')).toContainText('did not load');
+  await expect(page.locator('#loading')).toBeHidden();
+  await expect(page.locator('#start')).toBeHidden();
+  await page.unroute('**/assets/*.js');
+  await page.click('#reload');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await expect(page.locator('#error')).toBeHidden();
+});
+
+test.describe('with JavaScript off', () => {
+  test.use({ javaScriptEnabled: false });
+  test('the page says it is needed', async ({ page }) => {
+    await page.goto('./');
+    await expect(page.locator('#no-script')).toBeVisible(); // a locator by text skips what is inside <noscript>
+    await expect(page.locator('#no-script')).toContainText('This game needs JavaScript.');
+  });
+});
+
+test('a held key is let go when the window loses focus', async ({ page }) => {
+  await boot(page);
+  await page.click('#start');
+  const step = n => page.evaluate(k => { window.__sim.step(k); return window.__sim.state(); }, n);
+  await page.keyboard.down('KeyW');
+  const a = await step(1), b = await step(30);
+  expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeGreaterThan(0.5);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  const c = await step(60), d = await step(60); // time to come to a stop, then stay there
+  expect(Math.hypot(d.x - c.x, d.z - c.z)).toBeLessThan(0.01);
 });

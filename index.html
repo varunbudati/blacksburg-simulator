@@ -5,6 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Blacksburg Simulator (unofficial)</title>
 <link rel="icon" href="data:,">
+<script>
+  // Says so when the game's own script did not load or could not run: nothing inside it can. It sets __mainRan when it
+  // does, and reports its own failures from then on. By `load`, a module script has run or never will.
+  addEventListener('load', () => {
+    if (window.__mainRan) return;
+    const $ = id => document.getElementById(id);
+    $('error-text').textContent = 'The game could not start because part of it did not load. Check your connection and reload. If that does not help, try a newer browser.';
+    $('error').hidden = false;
+    $('start').hidden = true;
+    $('loading').classList.add('done');
+    $('reload').onclick = () => location.reload();
+    $('reload').focus();
+  });
+</script>
 <style>
   /* Plain markup and inline styles, so the loading screen and start overlay show before any script runs. */
   [hidden] { display: none !important; }
@@ -39,6 +53,7 @@
   #toast { position: fixed; z-index: 25; left: 50%; top: max(16px, env(safe-area-inset-top)); transform: translateX(-50%); max-width: 90vw; padding: 8px 14px; border-radius: 8px; background: rgb(43 35 38 / .85); color: #fff; font-size: 13px; pointer-events: none; }
   #area-loading { position: fixed; z-index: 24; left: 50%; bottom: 20%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgb(43 35 38 / .85); color: #fff; font-size: 13px; pointer-events: none; }
   #start .link { justify-self: center; padding: 2px 6px; border: 0; background: none; color: #fff; font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+  #no-script { z-index: 30; background: #f3eee6; }
   #credits { position: fixed; z-index: 35; inset: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); display: grid; place-content: center; background: rgb(43 35 38 / .5); }
   #credits .panel { display: grid; gap: 10px; max-width: 520px; max-height: 100%; overflow: auto; padding: 22px 26px; border-radius: 14px; background: #f3eee6; color: #2b2326; box-shadow: 0 8px 32px rgb(0 0 0 / .35); }
   #credits h2 { margin: 0; font-size: 20px; }
@@ -46,11 +61,21 @@
   #credits a { color: #861F41; }
   #credits-close { justify-self: start; padding: 8px 20px; border: 0; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
   #btn-camera, #btn-map { position: fixed; z-index: 22; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); padding: 8px 14px; border: 0; border-bottom: 3px solid #E5751F; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
-  #btn-camera[aria-pressed="true"] { background: #6b1833; }
-  #btn-camera:hover, #btn-map:hover { background: #9c2a4f; }
+  /* The white ring shows "on" even under a mouse, and only a pointer that can hover gets the hover colour: a tap would leave it behind. */
+  #btn-camera[aria-pressed="true"] { background: #6b1833; box-shadow: inset 0 0 0 2px #fff; }
+  @media (hover: hover) { #btn-camera:hover, #btn-map:hover { background: #9c2a4f; } }
   #btn-camera:focus-visible, #btn-map:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px #861F41; }
   #btn-map { top: calc(max(12px, env(safe-area-inset-top)) + 46px); }
   #minimap { position: fixed; z-index: 6; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); width: 160px; height: 160px; border: 2px solid rgb(255 255 255 / .85); border-radius: 50%; box-shadow: 0 2px 10px rgb(0 0 0 / .35); pointer-events: none; }
+  /* A phone turned sideways. */
+  @media (max-height: 500px) {
+    #minimap { width: 110px; height: 110px; }
+    #start .panel { gap: 7px; padding: 14px 24px; max-width: 540px; }
+    #start h1 { font-size: 24px; }
+    #start .go { padding: 8px 24px; font-size: 16px; }
+    #start .small, #quality { font-size: 13px; }
+    #quality button { padding: 5px 12px; }
+  }
   /* The map screen stops above the map credit, and scrolls when the screen is too short for it. */
   #map { position: fixed; z-index: 26; inset: 0 0 calc(24px + env(safe-area-inset-bottom)) 0; display: flex; overflow: auto; outline: none; background: rgb(43 35 38 / .55); touch-action: pan-y; overscroll-behavior: contain;
     padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); }
@@ -82,7 +107,7 @@
   <div class="panel">
     <h1>Blacksburg Simulator</h1>
     <div class="go"><span class="mouse-only">Click to start</span><span class="touch-only">Tap to play</span></div>
-    <p class="small"><span class="mouse-only">W A S D or the arrow keys to walk, Shift to run, the mouse to look around, V to switch views.</span><span class="touch-only">Left thumb to walk, pushed further to run. Right thumb to look around.</span></p>
+    <p class="small"><span class="mouse-only">W A S D or the arrow keys to walk, Shift to run, the mouse to look around, V to switch views. M opens the map.</span><span class="touch-only">Left thumb to walk, pushed further to run. Right thumb to look around. The Map button jumps to places.</span></p>
     <div id="quality" role="group" aria-label="Quality">
       <span>Quality</span>
       <button type="button" value="auto">Auto</button>
@@ -98,6 +123,8 @@
   <div class="track"><div id="bar"></div></div>
   <div id="status">Loading</div>
 </div>
+
+<noscript><div id="no-script" class="screen"><p>This game needs JavaScript. Turn it on and reload the page.</p></div></noscript>
 
 <div id="error" class="screen" hidden>
   <p id="error-text"></p>
@@ -118,7 +145,7 @@
   </div>
 </div>
 
-<button id="btn-camera" type="button" aria-pressed="false">First-person view (V)</button>
+<button id="btn-camera" type="button" aria-pressed="false" hidden>First-person view (V)</button>
 <button id="btn-map" type="button" aria-haspopup="dialog" hidden>Map<span class="mouse-only"> (M)</span></button>
 <canvas id="minimap" aria-hidden="true" hidden></canvas>
 <div id="map" tabindex="-1" hidden>

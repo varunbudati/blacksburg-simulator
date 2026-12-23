@@ -23,13 +23,14 @@ test('V switches between third and first person, and the figure hides', async ({
 test('the on-screen button toggles too, by mouse and by keyboard, without moving the player', async ({ page }) => {
   await boot(page);
   const start = await view(page);
-  await expect(page.locator('#btn-camera')).toBeVisible();
-  await page.click('#btn-camera'); // before the game starts it still switches the view, and does not start the game
+  await expect(page.locator('#btn-camera')).toBeHidden();
+  await page.keyboard.press('v'); // before the game starts V still switches the view, and does not start the game
   await expect(page.locator('#start')).toBeVisible();
   await expect.poll(() => view(page)).toMatchObject({ mode: 'first', visible: false });
-  await page.click('#btn-camera');
+  await page.keyboard.press('v');
   await expect.poll(() => view(page)).toMatchObject({ mode: 'third', visible: true });
   await page.click('#start');
+  await expect(page.locator('#btn-camera')).toBeVisible();
   await page.evaluate(() => document.exitPointerLock?.()); // while the mouse is captured the cursor is hidden: Esc frees it
   await expect.poll(() => page.evaluate(() => document.pointerLockElement === null)).toBe(true);
   await page.click('#btn-camera');
@@ -77,4 +78,19 @@ test('two quick presses in one frame flip twice', async ({ page }) => {
   expect(await view(page)).toMatchObject({ mode: 'third', visible: true });
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV' })));
   await expect.poll(() => view(page)).toMatchObject({ mode: 'first', visible: false });
+});
+
+test('the figure’s legs swing while it walks', async ({ page }) => {
+  await boot(page);
+  await page.click('#start');
+  const legs = await page.evaluate(() => {
+    window.__sim.setIntent({ moveZ: 1 });
+    const out = [];
+    for (let i = 0; i < 12; i++) { window.__sim.step(7); out.push(window.__sim.state().swing.slice(0, 2)); }
+    return out;
+  });
+  for (const leg of [0, 1]) {
+    const angles = legs.map(l => l[leg]);
+    expect(Math.max(...angles) - Math.min(...angles), `leg ${leg}, radians`).toBeGreaterThan(0.3);
+  }
 });
