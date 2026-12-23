@@ -383,15 +383,17 @@ def heights(faces, parts, y, y0):
             _, (a, b, c) = f.label
             out[k] = [100 * (a + b * x / 10 + c * z / 10) for x, z in f.pts]
             pitched.setdefault(f.label[0], []).append(k)
-    # planes carried past the points they were fitted to run off; squeeze the whole part back, so it stays in one piece
+    # planes carried past the points they were fitted to run off; bring the whole part's heights into what was seen, all
+    # by the one straight-line rule, so that its faces stay flat and in one piece
     for n, ks in pitched.items():
         lo, hi = (100 * v for v in parts[n]['range'])
         values = [h for k in ks for h in out[k]]
-        mid = min(max((min(values) + max(values)) / 2, lo), hi)     # half way, so that eaves and ridge both give
-        scale = min([1.0] + [(hi - mid) / (h - mid) for h in values if h > hi]
-                    + [(lo - mid) / (h - mid) for h in values if h < lo])
-        for k in ks:
-            out[k] = [mid + (h - mid) * scale for h in out[k]]
+        low_, high_ = min(values), max(values)
+        to_low, to_high = max(low_, lo), min(high_, hi)
+        if to_low > low_ or to_high < high_:
+            scale = max(0.0, to_high - to_low) / max(1e-6, high_ - low_)
+            for k in ks:
+                out[k] = [to_low + (h - low_) * scale for h in out[k]]
     # one height for corners that almost meet; a flat neighbour wins, and flat faces never move
     spots = {}
     for k, f in enumerate(faces):

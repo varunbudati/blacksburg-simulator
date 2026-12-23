@@ -471,7 +471,8 @@ def outer_sides(piece, outline):
 
 
 def wall_cuts(poly):
-    """Each wall carried on past an inner corner until it meets the next wall."""
+    """From each inner corner: its walls carried on, and the lines square to them, until they meet another wall. The
+    square ones part two wings that meet at an elbow."""
     c = np.array(poly.exterior.coords)[:-1]
     n = len(c)
     turn = 1 if shapely.is_ccw(poly.exterior) else -1
@@ -480,21 +481,22 @@ def wall_cuts(poly):
         a, p, b = c[i - 1], c[i], c[(i + 1) % n]
         if turn * ((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])) >= -1e-6:
             continue
-        for d in (p - a, p - b):
-            length = np.hypot(*d)
+        for wall in (p - a, p - b):
+            length = np.hypot(*wall)
             if length < 1.0:
                 continue
-            ray = LineString([p + d / length * 0.02, p + d / length * reach])
-            hit = ray.intersection(poly)
-            first = [g for g in getattr(hit, 'geoms', [hit])
-                     if g.geom_type == 'LineString' and not g.is_empty and g.distance(shapely.Point(p)) < 0.05]
-            if first:
-                end = np.array(first[0].coords[-1])
-                yield LineString([p - d / length * 0.02, end + d / length * 0.02])
+            for d in (wall, np.array([-wall[1], wall[0]]), np.array([wall[1], -wall[0]])):
+                ray = LineString([p + d / length * 0.02, p + d / length * reach])
+                hit = ray.intersection(poly)
+                first = [g for g in getattr(hit, 'geoms', [hit])
+                         if g.geom_type == 'LineString' and not g.is_empty and g.distance(shapely.Point(p)) < 0.05]
+                if first:
+                    end = np.array(first[0].coords[-1])
+                    yield LineString([p - d / length * 0.02, end + d / length * 0.02])
 
 
 def wings(outline):
-    """The outline cut along its own walls until each piece runs one way, as far as cutting helps."""
+    """The outline cut at its inner corners until each piece runs one way, as far as cutting helps."""
     total = sum(float(np.hypot(*(b - a))) for a, b in sides(outline))
 
     def cut(poly, depth):
