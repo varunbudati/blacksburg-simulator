@@ -23,6 +23,8 @@ Based on how other open campus simulators are built (see [docs/RESEARCH.md](docs
 - Hosted on GitHub Pages
 - Multiplayer is an idea for later
 
+To run and test it on your own computer, see [Run it yourself](CONTRIBUTING.md#run-it-yourself).
+
 ## Ideas on the table
 
 - Hand-built models of more buildings, such as Lane Stadium, Torgersen Hall, Newman Library and the dorms

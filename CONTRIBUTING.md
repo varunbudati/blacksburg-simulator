@@ -7,9 +7,40 @@ mini-games, bug reports, docs and testing.
 
 - **Suggest an idea:** open an issue with the "Idea or mini-game" template.
 - **Add a building or landmark:** open an issue with the "Add a building or landmark" template first, so
-  two people don't build the same thing.
+  two people don't build the same thing. [src/landmarks/README.md](src/landmarks/README.md) explains how to write one.
 - **Report a bug:** open an issue with steps to reproduce.
 - **Pick up an issue:** look for the `good first issue` and `help wanted` labels, and comment that you're taking it.
+
+## Run it yourself
+
+You need [Node.js](https://nodejs.org/) 22.12 or newer.
+
+```
+npm install
+npm run dev
+```
+
+Then open the address it prints. To test a change:
+
+```
+npm test
+npx playwright install chromium
+npm run test:smoke
+```
+
+`npm test` runs the unit tests. The second command downloads the test browser and is needed only once. The last one
+builds the site and plays it in that browser, on port 4173. Without a graphics card it takes several minutes or more.
+
+The baked map data is in the repository, in `public/data/`, so you don't need to bake anything. To bake it again, for
+example after changing `tools/overrides.json`:
+
+```
+npm run bake -- --stage=all
+npm run check:data
+```
+
+**A new bake downloads today's OpenStreetMap data, so it changes more than your edit.** The downloads are kept in
+`tools/cache/` and used again by later bakes. Add `--refresh` to download again, or `--offline` to download nothing.
 
 ## Pull requests
 
