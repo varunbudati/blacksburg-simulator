@@ -15,17 +15,23 @@ const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 const NEAR = 45; // metres from the middle of the memorial
 
 // The mapped paths that cannot be walked from end to end, each by its two ends in the model's frame, with the reason.
-// `where` says which stretch the reason covers: anywhere else on the same path still has to be clear.
-const onStair = (a, b) => a > -4.6 && a < 21 && Math.abs(b) > 8.5 && Math.abs(b) < 16.5;
-const STAIR = 'the mapped line of a side stair: the model\'s own stair stands for it (walked by its own test), and the line runs partly under its kerbs and the wall behind the end steps';
-const REASONS = [
-  { path: '-5,-10 to 15,-12', where: onStair, why: STAIR },
-  { path: '15,-12 to 23,-15', where: onStair, why: STAIR },
-  { path: '-5,12 to 16,14', where: onStair, why: STAIR },
-  { path: '16,14 to 20,14', where: onStair, why: STAIR },
-  { path: '20,14 to 32,20', where: (a, b) => a < 21 && onStair(a, b), why: STAIR },
-  { path: '-4,0 to 0,0', where: (a, b) => a > -0.6 && Math.abs(b) < 1.2, why: 'it ends at the chapel door, which is closed' },
-];
+// The mapped lines of the two side stairs. The model's stairs are a mirrored pair, so these run partly on their kerbs:
+// on these lines a kerb or the wall behind the end steps may be met and slid along, and may stop the walker above the
+// foot of the stair. Nothing else may be met, and nothing may stop anyone at the foot.
+const STAIR_LINES = ['-5,-10 to 15,-12', '15,-12 to 23,-15', '-5,12 to 16,14', '16,14 to 20,14', '20,14 to 32,20'];
+const FOOT = -2.5; // a, above the foot of a side stair
+// The one other path that cannot be walked to its end, and where: it ends at the chapel door, which is closed.
+const AT_DOOR = { path: '-4,0 to 0,0', where: (a, b) => a > -0.6 && Math.abs(b) < 1.2 };
+
+const stairB = a => (a < 15.3 ? 10.4 + (2.5 * (Math.max(a, -5) + 5)) / 20.3 : Math.max(12.25, 12.9 - (0.65 * (a - 15.3)) / 4.7));
+// Is this ring of the walls a side stair's kerb, or a piece of the wall behind its end steps?
+const ofStair = ring => {
+  const corners = [];
+  for (let i = 0; i < ring.length; i += 2) corners.push(toLocal(ring[i], ring[i + 1]));
+  const kerb = corners.every(([a, b]) => Math.abs(Math.abs(b) - stairB(a)) > 1.19 && Math.abs(Math.abs(b) - stairB(a)) < 1.46 && a < 20.1);
+  const endWall = corners.every(([a, b]) => a > 19.6 && a < 20.01 && Math.abs(b) > stairB(a) + 1.19);
+  return kerb || endWall;
+};
 
 test('every mapped path near the memorial is clear of its walls, across its painted width, both ways', () => {
   const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
@@ -61,6 +67,11 @@ test('every mapped path near the memorial is clear of its walls, across its pain
   const module_ = { heightAt: store.heightAt };
   const rings = warMemorial.collision(module_), decks = warMemorial.surfaces(module_);
   const walls = [buildTileWalls([{ rings, gaps: [] }], { a: [] }, 0, 0)];
+  const touched = (x, z) => rings.filter(ring => {
+    const [nx, nz] = resolveCircle(x, z, MOVE.RADIUS + 0.01, [buildTileWalls([{ rings: [ring], gaps: [] }], { a: [] }, 0, 0)]);
+    return Math.hypot(nx - x, nz - z) > 1e-6;
+  });
+  assert.ok(rings.filter(ofStair).length > 20, `${rings.filter(ofStair).length} rings of the stairs`);
   const env = {
     heightAt: store.heightAt,
     resolve: (x, z, r) => resolveCircle(x, z, r, walls),
@@ -68,7 +79,8 @@ test('every mapped path near the memorial is clear of its walls, across its pain
     worldBounds: store.worldBounds,
   };
 
-  const blocked = [], excused = new Set();
+  const blocked = [];
+  let atDoor = false;
   for (const { kind, width, points } of paths) {
     const name = [points[0], points.at(-1)].map(p => toLocal(...p).map(Math.round).join(',')).join(' to ');
     for (const way of [points, [...points].reverse()]) {
@@ -81,23 +93,42 @@ test('every mapped path near the memorial is clear of its walls, across its pain
         }));
         let [x, z] = line[0];
         let s = { x, z, y: groundAt(x, z, store.heightAt(x, z), store.heightAt, decks), yaw: 0, vx: 0, vz: 0, phase: 0 };
-        let next = 1, held = null;
+        let next = 1, held = null, still = 0;
+        const stairLine = STAIR_LINES.includes(name);
         for (let i = 0; i < 6000 && next < line.length && !held; i++) {
           const [fx, fz] = line[next - 1], [gx, gz] = line[next];
           if (Math.hypot(gx - s.x, gz - s.z) < 0.25) { next++; continue; }
+          const before = s;
           s = stepPlayer(s, { moveX: 0, moveZ: 1 }, Math.atan2(gx - s.x, -(gz - s.z)), 1 / 60, env);
           // pushed off the line by a wall
-          const [nx, nz] = resolveCircle(s.x, s.z, 0.36, walls);
-          if (Math.hypot(nx - s.x, nz - s.z) > 1e-3) held = [s.x, s.z];
+          const [nx, nz] = resolveCircle(s.x, s.z, MOVE.RADIUS + 0.01, walls);
+          if (Math.hypot(nx - s.x, nz - s.z) <= 1e-3) continue;
+          if (!stairLine || !touched(s.x, s.z).every(ofStair)) held = [s.x, s.z];
+          else {
+            // sliding along a kerb is walking; standing still against it is being stopped
+            still = Math.hypot(s.x - before.x, s.z - before.z) < 0.004 ? still + 1 : 0;
+            if (still > 30) break;
+          }
         }
-        if (!held && next < line.length) held = [s.x, s.z];
+        if (!held && next < line.length) {
+          if (stairLine && touched(s.x, s.z).every(ofStair) && toLocal(s.x, s.z)[0] > FOOT) continue;
+          held = [s.x, s.z];
+        }
         if (!held) continue;
-        const reason = REASONS.findIndex(r => r.path === name && r.where(...toLocal(...held)));
-        if (reason >= 0) excused.add(reason);
+        if (AT_DOOR.path === name && AT_DOOR.where(...toLocal(...held))) atDoor = true;
         else blocked.push(`${kind} ${name} (${(share * width).toFixed(2)} m to one side): held at ${toLocal(...held).map(v => v.toFixed(1))}`);
       }
     }
   }
   assert.deepEqual([...new Set(blocked)], [], 'blocked paths');
-  assert.equal(excused.size, REASONS.length, 'a reason that excuses nothing should go');
+  assert.ok(atDoor, 'the door no longer stops the path that ends at it');
+
+  // at the foot of the south-east stair, whoever holds forward on the mapped walk, or straight along it, goes up
+  for (const [from, to] of [[[-5.3, 11.8], [15.8, 14.1]], [[-7, 11.85], [30, 11.85]]]) {
+    const [x, z] = toWorld(...from), [tx, tz] = toWorld(...to);
+    const yaw = Math.atan2(tx - x, -(tz - z));
+    let s = { x, z, y: groundAt(x, z, store.heightAt(x, z), store.heightAt, decks), yaw, vx: 0, vz: 0, phase: 0 };
+    for (let i = 0; i < 600; i++) s = stepPlayer(s, { moveX: 0, moveZ: 1 }, yaw, 1 / 60, env);
+    assert.ok(toLocal(s.x, s.z)[0] > 8 && s.y > 5.5, `from ${from}: at ${toLocal(s.x, s.z).map(v => v.toFixed(2))}, ${s.y.toFixed(2)} up`);
+  }
 });

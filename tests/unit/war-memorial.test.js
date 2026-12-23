@@ -230,16 +230,28 @@ function stairB(a) {
   }
   return P.at(-1)[1];
 }
-const stairWay = s => [[-7.5, s * 10.4], [-5, s * 10.4], [15.3, s * 12.9], [20.5, s * 12.25], [22, s * 11.5]];
+// `off` to one side of the middle
+const stairWay = (s, off = 0) => [[-7.5, 10.4], [-5, 10.4], [15.3, 12.9], [20.5, 12.25], [22, 11.5]].map(([a, b]) => [a, s * (b + off)]);
 
 test('both side stairs are walked up from the forecourt level to the court, and down again', () => {
-  for (const s of [1, -1]) {
-    const up = walk(stairWay(s), 60, FORECOURT);
+  for (const s of [1, -1]) for (const off of [-0.6, 0, 0.6]) {
+    // nothing on the treads: between the foot and the head no wall is met
+    const clear = (states, what) => {
+      for (const state of states) {
+        const [a] = local(state);
+        if (a < -3 || a > 19) continue;
+        const [x, z] = resolveCircle(state.x, state.z, MOVE.RADIUS + 0.01, store.wallsNear(state.x, state.z));
+        assert.ok(Math.hypot(x - state.x, z - state.z) < 1e-6, `${what}: a wall at ${local(state).map(v => v.toFixed(2))}`);
+      }
+    };
+    const up = walk(stairWay(s, off), 60, FORECOURT);
     assert.ok(up.reached, `side ${s}: stopped at ${local(up.at(-1))}`);
+    clear(up, `up, side ${s}, ${off}`);
     assert.ok(up[0].y < FORECOURT + 0.1, `starts below, at ${up[0].y}`);
     assert.ok(Math.abs(up.at(-1).y - COURT) < 0.02, `ends at ${up.at(-1).y}`);
     smooth(up, `up, side ${s}`);
-    const back = walk(stairWay(s).reverse(), 60);
+    const back = walk(stairWay(s, off).reverse(), 60);
+    clear(back, `down, side ${s}, ${off}`);
     assert.ok(back.reached, `side ${s} down: stopped at ${local(back.at(-1))}`);
     assert.ok(Math.abs(back[0].y - COURT) < 0.02 && back.at(-1).y < FORECOURT + 0.1, `${back[0].y} to ${back.at(-1).y}`);
     smooth(back, `down, side ${s}`);
@@ -631,23 +643,34 @@ test('the steps at the ends of the terrace are level treads on one line, then pa
   assert.deepEqual(bad.slice(0, 6), [], `${bad.length} places`);
 });
 
-test('the planting beside the chapel door is low and broken into clumps', () => {
+test('the planting beside the chapel door is low and covers most of each bed, in clumps of different heights', () => {
+  const colour = mesh.geometry.attributes.color.array, index = mesh.geometry.index.array;
   for (const s of [1, -1]) {
-    // along the foot of the chapel, 0.8 m out from it
-    const heights = [];
-    for (let b = 3.3; b < 8.9; b += 0.05) {
-      const [x, z] = toWorld(-0.8, s * b);
-      heights.push(drawnUnder(x, 20, z));
+    const front = s > 0 ? -3.7 : -3.95, heights = [], greens = new Set();
+    let looked = 0, planted = 0;
+    for (let a = front + 0.03; a < -0.03; a += 0.08) {
+      for (let b = 3.23; b < stairB(a) - 1.5; b += 0.08) {
+        const [x, z] = toWorld(a, s * b);
+        const hit = tree([x, 20, z], [1e-9, -1, 1e-9]);
+        const top = 20 - hit.front, v = index[3 * hit.frontTri];
+        const [r, g] = [colour[3 * v], colour[3 * v + 1]];
+        looked++;
+        if (g <= r) continue; // earth
+        planted++;
+        greens.add(Math.round(g * 1000));
+        heights.push(top - drawnUnder(x, top - 0.002, z)); // the earth under it
+      }
     }
-    const soil = Math.min(...heights), tallest = Math.max(...heights) - soil;
-    assert.ok(tallest > 0.3 && tallest <= 0.46, `side ${s}: ${tallest.toFixed(2)} over the soil`);
-    const clumps = heights.filter((h, i) => h > soil + 0.2 && !(heights[i - 1] > soil + 0.2)).length;
-    assert.ok(clumps >= 3, `side ${s}: ${clumps} clumps`);
-    // chamfered: the tops are not flat from edge to edge
-    assert.ok(heights.some(h => h - soil > 0.2 && h - soil < 0.3), `side ${s}: a sloping shoulder`);
+    const share = planted / looked, tallest = Math.max(...heights);
+    assert.ok(share > 0.68 && share < 0.85, `side ${s}: ${(share * 100).toFixed(0)}% planted`);
+    assert.ok(tallest > 0.38 && tallest <= 0.46, `side ${s}: ${tallest.toFixed(2)} over the earth`);
+    for (const [lo, hi] of [[0.12, 0.24], [0.26, 0.36], [0.38, 0.46]]) {
+      assert.ok(heights.filter(h => h > lo && h < hi).length > 0.08 * heights.length, `side ${s}: little planting ${lo} to ${hi} high`);
+    }
+    assert.ok(greens.size >= 4, `side ${s}: ${greens.size} tones`); // two greens, each a side and a crown
     // the bed's front edge is low, though the ground behind it rises
     for (let b = 3.6; b < 8.5; b += 0.5) {
-      const [x, z] = toWorld(s > 0 ? -3.62 : -3.87, s * b);
+      const [x, z] = toWorld(s > 0 ? -3.67 : -3.92, s * b);
       const edge = drawnUnder(x, 20, z) - Math.max(FORECOURT, store.heightAt(x, z));
       assert.ok(edge > 0 && edge <= 0.3, `side ${s}: the front edge stands ${edge.toFixed(2)} at b ${b}`);
     }
@@ -686,7 +709,7 @@ test('the carvings keep their limits: narrow, shallow, under the crown height, a
 
 test('the carvings are closed from every side a visitor can see them from', () => {
   const bad = [];
-  let rays = 0;
+  let rays = 0, met = 0;
   const random = seeded(1070);
   for (const side of [1, -1]) {
     PYLONS.forEach(([a, inner, outer], i) => {
@@ -696,16 +719,21 @@ test('the carvings are closed from every side a visitor can see them from', () =
         const turn = (random() - 0.5) * 2.7, far = 0.8 + random() * 5;
         const from = [...toWorld(a + 0.4 + far * Math.cos(turn), side * (middle + far * Math.sin(turn)))];
         const eye = [from[0], COURT + 0.9 + random() * 3, from[1]]; // over the low walls between the pylons
-        const [x, z] = toWorld(a + 0.3 + random() * 0.2, side * (middle + (random() - 0.5) * (i === 0 ? 1.1 : 0.6)));
-        const d = [x - eye[0], COURT + 0.95 + random() * 2.2 - eye[1], z - eye[2]], length = Math.hypot(...d);
-        if (store.inside(eye[0], eye[2])) continue;
+        // a point 0.16 m out from the face, about the carving
+        const along = middle + (random() - 0.5) * (i === 0 ? 1.1 : 0.6);
+        const [x, z] = toWorld(a + 0.25 + (0.25 * (along - inner)) / (outer - inner) + 0.16, side * along);
+        const d = [x - eye[0], COURT + 0.95 + random() * 2.1 - eye[1], z - eye[2]], length = Math.hypot(...d);
+        const [nx, nz] = resolveCircle(eye[0], eye[2], MOVE.RADIUS, store.wallsNear(eye[0], eye[2]));
+        if (store.inside(eye[0], eye[2]) || Math.hypot(nx - eye[0], nz - eye[2]) > 1e-6) continue; // nobody's eye is in a wall or against one
         const h = tree(eye, d.map(v => v / length));
         rays++;
+        if (Math.abs(h.front - length) < 0.13) met++;
         if (h.back < h.front - 0.002) bad.push(`side ${side}, pylon ${i}: from ${toLocal(eye[0], eye[2]).map(v => v.toFixed(1))} at ${(eye[1] - COURT).toFixed(1)}`);
       }
     });
   }
   assert.ok(rays > 15_000, `${rays}`);
+  assert.ok(met > 0.25 * rays, `only ${met} of ${rays} rays met a carving where they aimed`);
   assert.deepEqual(bad.slice(0, 5), [], `${bad.length} of ${rays}`);
 });
 
@@ -747,4 +775,51 @@ test('from the arrival each carving has light and dark that stand off the slab b
   }
   assert.ok(spreads.length >= 8, `${spreads.length} figures in sight`);
   assert.ok(Math.min(...spreads) > 0.4, `the flattest: ${spreads.map(v => v.toFixed(2))}`);
+});
+
+test('the ground comes through no paving, deck or step, and the feet are on what is drawn there', () => {
+  const STEP = 0.08;
+  const half = a => (a < -7 ? 8.15 + (0.85 * (a + 11.95)) / 4.95 : 9);
+  // [a from, a to, the sides at a]: the paving before the door, both landings and ramps, the terrace, the court, the
+  // apron and the steps at the ends
+  const regions = [
+    [-11.9, -0.05, a => [[-half(a) + 0.02, half(a) - 0.02]]],
+    [-6.98, -4.02, () => [[9.01, 12.83], [-11.83, -9.01]]],
+    [-10.18, -7.02, () => [[9.02, 12.8], [-11.8, -9.02]]],
+    [0.4, 5.1, () => [[-6.2, 6.2]]],
+    [6.2, 20, () => [[-6.8, 6.8]]],
+    [20.05, 23, () => [[-16.9, 16.9]]],
+    [23, 32.8, () => [[-16.4, 16.4]]],
+  ];
+  let area = 0, off = 0, looked = 0; const where = [];
+  const worst = [];
+  for (const [a0, a1, sides] of regions) {
+    for (let a = a0; a < a1; a += STEP) {
+      for (const [b0, b1] of sides(a)) {
+        for (let b = b0; b < b1; b += STEP) {
+          const [x, z] = toWorld(a, b), ground = store.heightAt(x, z), drawn = drawnUnder(x, 20, z);
+          looked++;
+          if (drawn > -Infinity && drawn < ground - 0.001) {
+            area += STEP * STEP;
+            worst.push([ground - drawn, `${a.toFixed(2)}, ${b.toFixed(2)}: ${(ground - drawn).toFixed(3)}`]);
+          }
+          // on the paving before the door and the landings, where nothing stands on it
+          if (a < -4.02 && drawn > -Infinity && drawn < FORECOURT + 0.25 && Math.abs(walked(a, b, FORECOURT) - drawn) > 0.03) { off++; where.push(`${a.toFixed(2)}, ${b.toFixed(2)}: drawn ${drawn.toFixed(3)}, feet ${walked(a, b, FORECOURT).toFixed(3)}`); }
+        }
+      }
+    }
+  }
+  assert.ok(looked > 100_000, `${looked}`);
+  worst.sort((p, q) => q[0] - p[0]);
+  assert.deepEqual(worst.slice(0, 5).map(w => w[1]), [], `${area.toFixed(2)} m2 of ground showing`);
+  assert.deepEqual(where.slice(0, 6), [], `${off} places where the feet are not on the paving`);
+});
+
+test('the planting along the foot of the front wall ends where the wall does', () => {
+  for (const s of [1, -1]) {
+    for (let b = 8.2; b < 9; b += 0.1) {
+      const [x, z] = toWorld(-12.9, s * b);
+      assert.ok(drawnUnder(x, 20, z) < store.heightAt(x, z), `past the end of the wall at b ${(s * b).toFixed(1)}`);
+    }
+  }
 });

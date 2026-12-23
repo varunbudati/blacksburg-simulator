@@ -1,7 +1,7 @@
 // war-memorial.js: the Pylons, the Memorial Court and the War Memorial Chapel under it, at the east end of the
 // Drillfield. A memorial to people who died in service, modelled plainly: no names, words, dates, seals or lettering,
-// and the carved figures are only calm, plain standing forms (war-memorial-relief.js). An original low-poly model, one vertex-coloured mesh in the
-// shared material, with colours that are palette roles or mixes of them.
+// and the carved figures are only calm, plain standing forms (war-memorial-relief.js). An original low-poly model, one
+// vertex-coloured mesh in the shared material, with colours that are palette roles or mixes of them.
 //
 // It is modelled in its own frame, in world heights:
 //   a  from the chapel door (the middle of the face that looks over the Drillfield) toward the road
@@ -199,18 +199,62 @@ function layout(heightAt) {
     });
   });
 
-  return { G, sample, frontSteps, endSteps, apron, stairs, ramps, corners };
+  // The paving before the door and on the landings lies at the forecourt's level, except where the ground stands above
+  // that: there it is cut small and laid just over the ground.
+  const paving = [];
+  const lay = (pts, tone) => {
+    if (sample(pts, Math.max) <= FORECOURT - 0.03) { paving.push({ pts, level: pts.map(() => FORECOURT), tone }); return; }
+    const pieces = (p, q) => Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.5));
+    const n = pieces(pts[1], pts[2]), m = pieces(pts[0], pts[1]);
+    const point = (i, j) => [0, 1].map(k => lerp(lerp(pts[0][k], pts[1][k], j / m), lerp(pts[3][k], pts[2][k], j / m), i / n));
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < m; j++) {
+        const cell = [point(i, j), point(i, j + 1), point(i + 1, j + 1), point(i + 1, j)];
+        paving.push({ pts: cell, level: cell.map(c => Math.max(FORECOURT, G(...c) + 0.03)), tone });
+      }
+    }
+  };
+  const SIZE = 1.5;
+  for (let a = COURTYARD.front, row = 0; a < -0.01; a += SIZE, row++) {
+    // cut where the sides turn
+    const ends = [a, ...(a < LANDING.from && LANDING.from < a + SIZE ? [LANDING.from] : []), Math.min(0, a + SIZE)];
+    for (let i = 1; i < ends.length; i++) {
+      const [a0, a1] = [ends[i - 1], ends[i]], h0 = courtyardHalf(a0), h1 = courtyardHalf(a1), widest = Math.max(h0, h1);
+      for (let b = -COURTYARD.half, k = 0; b < COURTYARD.half - 0.01; b += SIZE, k++) {
+        const b0 = b, b1 = Math.min(COURTYARD.half, b + SIZE);
+        if (b0 >= widest || b1 <= -widest) continue;
+        const clip = (v, half) => Math.max(-half, Math.min(half, v));
+        lay([[a0, clip(b0, h0)], [a0, clip(b1, h0)], [a1, clip(b1, h1)], [a1, clip(b0, h1)]], hash(row, k, 21));
+      }
+    }
+  }
+  for (const s of [1, -1]) {
+    for (let a0 = LANDING.from; a0 < LANDING.to - 0.01; a0 += SIZE) {
+      const a1 = Math.min(LANDING.to, a0 + SIZE), width = landingOut(s) - LANDING.in;
+      for (let k = 0; k < 2; k++) {
+        const b0 = s * (LANDING.in + (width * k) / 2), b1 = s * (LANDING.in + (width * (k + 1)) / 2);
+        lay([[a0, b0], [a0, b1], [a1, b1], [a1, b0]], null);
+      }
+    }
+  }
+
+  return { G, sample, frontSteps, endSteps, apron, stairs, ramps, corners, paving };
 }
+
+// The mapped walk on the south-east comes to the stair along its outer kerb. That kerb's foot is cut aslant, and the
+// treads run under it as far as its outer face, so that whoever comes along the walk is turned into the stair.
+const FOOT_CUT = 1.2, footCut = (s, sideWay) => s > 0 && sideWay > 0;
 
 // The quads of the stair's kerb walls: for each side of each stair, piece by piece, with the height at both ends.
 function kerbs({ stairs }) {
   const out = [];
   for (const { s, at } of stairs) {
-    for (const way of [-1, 1]) {
+    for (const sideWay of [-1, 1]) {
       for (let i = 1; i < at.length; i++) {
         const p = at[i - 1], q = at[i];
-        const edge = (a, more) => [a, s * (stairB(a) + way * (STAIR_HALF + more))];
-        out.push({ s, way, p, q, first: i === 1, last: i === at.length - 1, plan: [edge(p.a, 0), edge(q.a, 0), edge(q.a, KERB), edge(p.a, KERB)] });
+        const edge = (a, more) => [a, s * (stairB(a) + sideWay * (STAIR_HALF + more))];
+        const cut = i === 1 && footCut(s, sideWay) ? FOOT_CUT : 0; // its inner corner is set back up the stair
+        out.push({ s, sideWay, p, q, cut, first: i === 1, last: i === at.length - 1, plan: [edge(p.a + cut, 0), edge(q.a, 0), edge(q.a, KERB), edge(p.a, KERB)] });
       }
     }
   }
@@ -234,10 +278,13 @@ function soilOf(L, plan) {
   const h1 = Math.max(over(back), 2 * over((front + back) / 2) - h0);
   return a => lerp(h0, h1, (a - front) / (back - front));
 }
-// The clumps of planting on a bed: along a from and to, across |b| from and to, and how high over the soil. The first
-// three stand against the chapel; the two in front are lower.
-const CLUMPS = [[-1.5, -0.12, 3.35, 4.95, 0.45], [-1.35, -0.12, 5.3, 7.2, 0.37], [-1.6, -0.12, 7.55, 8.8, 0.43],
-  [null, -2, 3.55, 5.4, 0.2], [null, -2.3, 6.1, 8.3, 0.16]]; // null: a little back from the bed's front
+// The clumps of planting on a bed, three rows of them: along from the bed's front (0) to the chapel (1), across from
+// the doorway's side (0) to the stair (1), how high over the earth, and which of the two greens.
+const CLUMPS = [
+  [0.71, 1, 0, 0.24, 0.45, 0], [0.68, 1, 0.26, 0.55, 0.4, 1], [0.72, 1, 0.55, 0.74, 0.45, 0], [0.69, 1, 0.77, 1, 0.41, 1],
+  [0.36, 0.67, 0, 0.19, 0.31, 1], [0.34, 0.66, 0.21, 0.48, 0.33, 0], [0.38, 0.69, 0.5, 0.78, 0.3, 1], [0.35, 0.65, 0.8, 1, 0.32, 0],
+  [0, 0.31, 0.02, 0.29, 0.19, 0], [0.03, 0.34, 0.31, 0.53, 0.21, 1], [0, 0.31, 0.54, 0.83, 0.18, 0], [0.02, 0.33, 0.85, 0.99, 0.2, 1],
+];
 const rect = (a0, a1, b0, b1) => [[a0, b0], [a1, b0], [a1, b1], [a0, b1]];
 const PLATFORM = rect(5.6, 9, -1.7, 1.7);
 // The landings at the feet of the stairs: from and to along a, where their ramps reach the walk, and across |b|.
@@ -335,12 +382,14 @@ function surfaces({ heightAt }) {
   for (const { s, at } of L.stairs) {
     for (let i = 1; i < at.length; i++) {
       const p = at[i - 1], q = at[i];
-      const edge = (e, way) => [e.a, s * (stairB(e.a) + way * (STAIR_HALF + KERB / 2)), e.h];
+      const reach = way => STAIR_HALF + (i === 1 && footCut(s, way) ? KERB : KERB / 2);
+      const edge = (e, way) => [e.a, s * (stairB(e.a) + way * reach(way)), e.h];
       out.push(...sheet([edge(p, -1), edge(q, -1), edge(q, 1), edge(p, 1)]));
     }
   }
   out.push(flat(courtyard, FORECOURT));
   for (const s of [1, -1]) out.push(flat(rect(LANDING.from, LANDING.to, s * LANDING.in, s * landingOut(s)), FORECOURT));
+  for (const { pts, level } of L.paving) if (level.some(h => h > FORECOURT)) out.push(...sheet(pts.map((p, i) => [...p, level[i]])));
   for (const { pts, level } of L.ramps) out.push(...sheet(pts.map((p, i) => [...p, level[i]])));
   return out;
 }
@@ -375,7 +424,7 @@ function colours(THREE, palette) {
     cenotaph: dim(mix(palette.roof, palette.trunk, 0.15), 0.42), vein: mix(palette.roof, palette.wallRose, 0.5),
     door: gold.clone().multiplyScalar(0.76), panel: gold.clone().multiplyScalar(0.95), doorShade: gold.clone().multiplyScalar(0.5),
     figure: lime.clone().multiplyScalar(1.13),
-    black: dim(palette.roof, 0.3), metal: dim(palette.roof, 0.55), rail: dim(palette.roof, 0.85), hedge: dim(palette.needle, 0.62), soil: dim(palette.trunk, 0.6), plants: mix(palette.needle, palette.grass, 0.35),
+    black: dim(palette.roof, 0.3), metal: dim(palette.roof, 0.55), rail: dim(palette.roof, 0.85), hedge: dim(palette.needle, 0.62), hedgeLight: dim(palette.needle, 0.8), soil: dim(palette.trunk, 0.6), plants: mix(palette.needle, palette.grass, 0.35),
   };
 }
 const shaded = (colour, spread, n) => colour.clone().multiplyScalar(1 - spread / 2 + spread * n);
@@ -645,39 +694,28 @@ function chapel(M, C, L) {
   }
 }
 
-// A clump of clipped planting over a plan: upright sides, chamfered shoulders and a flat crown.
-function clump(M, plan, h0, h1, colour) {
-  const cut = Math.min(0.16, (h1 - h0) * 0.55), crown = grown(plan, -cut), [ca, cb] = middle(plan);
+// A clump of clipped planting over a plan, on earth whose height at a is soil(a): upright sides, chamfered shoulders and
+// a flat crown that lies with the earth, `high` over it.
+function clump(M, plan, soil, high, colour) {
+  const cut = Math.min(0.14, high * 0.55), crown = grown(plan, -cut), [ca, cb] = middle(plan);
   plan.forEach((p, i) => {
     const j = (i + 1) % plan.length, q = plan[j];
     let na = q[1] - p[1], nb = p[0] - q[0];
     const l = Math.hypot(na, nb), sign = na * (p[0] - ca) + nb * (p[1] - cb) < 0 ? -1 : 1;
     na *= sign / l; nb *= sign / l;
-    M.poly([at(p, h0), at(q, h0), at(q, h1 - cut), at(p, h1 - cut)], way(na, nb), colour);
-    M.poly([at(p, h1 - cut), at(q, h1 - cut), at(crown[j], h1), at(crown[i], h1)], way(na * Math.SQRT1_2, nb * Math.SQRT1_2, Math.SQRT1_2), colour.clone().multiplyScalar(1.12));
+    const foot = c => at(c, soil(c[0])), shoulder = c => at(c, soil(c[0]) + high - cut), top = c => at(c, soil(c[0]) + high);
+    M.poly([foot(p), foot(q), shoulder(q), shoulder(p)], way(na, nb), colour);
+    M.poly([shoulder(p), shoulder(q), top(crown[j]), top(crown[i])], way(na * Math.SQRT1_2, nb * Math.SQRT1_2, Math.SQRT1_2), colour.clone().multiplyScalar(1.12));
   });
-  M.poly(crown.map(p => at(p, h1)), UP, colour.clone().multiplyScalar(1.2));
+  M.poly(crown.map(c => at(c, soil(c[0]) + high)), UP, colour.clone().multiplyScalar(1.2));
 }
 
 // The paving before the door, the beds beside it, the two benches and the low wall toward the Drillfield.
 function forecourt(M, C, L) {
-  const F = FORECOURT, SIZE = 1.5;
-  for (let a = COURTYARD.front, row = 0; a < -0.01; a += SIZE, row++) {
-    // cut where the sides turn
-    const ends = [a, ...(a < LANDING.from && LANDING.from < a + SIZE ? [LANDING.from] : []), Math.min(0, a + SIZE)];
-    for (let i = 1; i < ends.length; i++) {
-      const [a0, a1] = [ends[i - 1], ends[i]], h0 = courtyardHalf(a0), h1 = courtyardHalf(a1), widest = Math.max(h0, h1);
-      for (let b = -COURTYARD.half, k = 0; b < COURTYARD.half - 0.01; b += SIZE, k++) {
-        const b0 = b, b1 = Math.min(COURTYARD.half, b + SIZE);
-        if (b0 >= widest || b1 <= -widest) continue;
-        const clip = (v, half) => Math.max(-half, Math.min(half, v));
-        M.poly([[a0, clip(b0, h0)], [a0, clip(b1, h0)], [a1, clip(b1, h1)], [a1, clip(b0, h1)]].map(p => at(p, F)), UP, shaded(C.concrete, 0.08, hash(row, k, 21)));
-      }
-    }
-  }
+  const F = FORECOURT;
+  for (const { pts, level, tone } of L.paving) M.poly(pts.map((p, i) => at(p, level[i])), UP, tone === null ? C.concrete : shaded(C.concrete, 0.08, tone));
   // the landings at the feet of the stairs, their ramps down to the walk, the sides of both, and a low kerb outside
   for (const { s, out, pts, level } of L.ramps) {
-    M.poly(rect(LANDING.from, LANDING.to, s * LANDING.in, s * out).map(p => at(p, F)), UP, C.concrete);
     M.poly(pts.map((p, i) => at(p, level[i])), UP, shaded(C.concrete, 0.06, 0.8));
     for (const b of [LANDING.in, out]) {
       const low_ = Math.min(L.G(LANDING.ramp, s * b), L.G(LANDING.from, s * b), L.G(LANDING.to, s * b)) - 0.3;
@@ -700,12 +738,13 @@ function forecourt(M, C, L) {
       M.poly([at(p, h0), at(q, h0), corners[j], corners[i]], way(na, nb), C.soil);
     });
     M.poly(corners, way(soil(front) - soil(0), 0, -front), C.soil);
-    CLUMPS.forEach(([a0, a1, b0, b1, high], i) => {
-      const from = a0 === null ? front + 0.25 : a0, tone = shaded(C.hedge, 0.3, hash(i, s + 2, 31));
+    CLUMPS.forEach(([u0, u1, v0, v1, high, green], i) => {
+      const along = u => lerp(front + 0.12, -0.08, u), across = (v, a) => s * lerp(3.3, stairB(a) - STAIR_HALF - KERB - 0.09, v);
       // no two of its corners quite square
-      const skew = k => 0.22 * hash(i, k, s + 5);
-      const stand = soil((from + a1) / 2);
-      clump(M, [[from + skew(0), s * (b0 + skew(1))], [a1, s * (b0 + skew(2) / 2)], [a1, s * (b1 - skew(3) / 2)], [from + skew(4), s * (b1 - skew(5))]], soil(from), stand + high, tone);
+      const skew = k => 0.09 * hash(i, k, s + 5);
+      const corner = (u, v, du, dv) => { const a = along(u) + du; return [a, across(v, a) + s * dv]; };
+      const plan = [corner(u0, v0, skew(0), skew(1)), corner(u1, v0, -skew(2) / 2, skew(3)), corner(u1, v1, -skew(4) / 2, -skew(5)), corner(u0, v1, skew(6), -skew(7))];
+      clump(M, plan, soil, high, shaded(green ? C.hedgeLight : C.hedge, 0.14, hash(i, s + 2, 31)));
     });
   }
   for (const plan of BENCHES) {
@@ -716,8 +755,9 @@ function forecourt(M, C, L) {
   }
   for (const plan of FRONT_WALL) wall(M, C, plan, 3, F + WALL_HIGH, C.rock, 0.05);
   // low planting along its foot, lying on the lawn
-  for (let b = -8.6; b < 8.5; b += 1.43) {
-    const plan = rect(-13.3, -12.45, b, b + 1.43);
+  const PLANTS = 11, long = (2 * COURTYARD.narrow) / PLANTS;
+  for (let i = 0; i < PLANTS; i++) {
+    const b = -COURTYARD.narrow + i * long, plan = rect(-13.3, -12.45, b, b + long);
     M.poly(plan.map(p => at(p, L.G(p[0], p[1]) + 0.04)), UP, shaded(C.plants, 0.2, hash(Math.round(b * 10), 3, 1)));
   }
 }
@@ -785,9 +825,12 @@ function steps(M, C, L) {
 function stairs(M, C, L) {
   const RISER = 0.16;
   for (const { s, at: points } of L.stairs) {
-    const inner = a => s * (stairB(a) - STAIR_HALF), outer = a => s * (stairB(a) + STAIR_HALF);
     let level = points[0].h;
+    const inner = a => s * (stairB(a) - STAIR_HALF);
+    let outer = a => s * (stairB(a) + STAIR_HALF);
     for (let i = 1; i < points.length; i++) {
+      const wide = i === 1 && footCut(s, 1) ? KERB : 0;
+      outer = a => s * (stairB(a) + STAIR_HALF + wide);
       const p = points[i - 1], q = points[i], n = Math.max(1, Math.round((q.h - p.h) / RISER));
       for (let k = 0; k < n; k++) {
         const a0 = lerp(p.a, q.a, k / n), a1 = lerp(p.a, q.a, (k + 1) / n);
@@ -808,26 +851,29 @@ function stairs(M, C, L) {
   // The kerbs beside the treads: low, plain faces that follow the slope, much of them in the ground, and a thin
   // handrail over each.
   const RAIL = 0.0225;
-  for (const { plan, p, q, s, way: sideWay, first, last } of kerbs(L)) {
+  for (const { plan, p, q, s, sideWay, cut, first, last } of kerbs(L)) {
     const h0 = L.sample(plan, Math.min) - 0.3, lo = p.h + KERB_HIGH, hi = q.h + KERB_HIGH, cap = 0.05;
     const [i0, i1, o1, o0] = plan, out = way(0, s * sideWay), across = Math.hypot(q.a - p.a, hi - lo);
     const up = [-(hi - lo) / across, (q.a - p.a) / across, 0];
+    const cutTop = lerp(lo, hi, cut / (q.a - p.a)); // the top at the inner corner
     const face = (u, v, hu, hv, n) => {
       M.poly([at(u, h0), at(v, h0), at(v, hv), at(u, hu)], n, C.dark[0]);
       M.poly([at(u, hu), at(v, hv), at(v, hv + cap), at(u, hu + cap)], n, C.coping);
     };
-    face(i0, i1, lo, hi, out.map(v => -v));
+    face(i0, i1, cutTop, hi, out.map(v => -v));
     face(o0, o1, lo, hi, out);
-    M.poly([at(i0, lo + cap), at(i1, hi + cap), at(o1, hi + cap), at(o0, lo + cap)], up, C.coping);
+    M.poly([at(i0, cutTop + cap), at(i1, hi + cap), at(o1, hi + cap), at(o0, lo + cap)], up, C.coping);
     // the two ends of the whole run; between them one piece closes on the next
-    if (first) face(i0, o0, lo, lo, way(-1, 0));
+    if (first) face(i0, o0, cutTop, lo, cut ? way(-KERB, -s * sideWay * cut) : way(-1, 0));
     if (last) face(i1, o1, hi, hi, way(1, 0));
     // the handrail: a thin rail that follows the slope, on a post at the upper end of each piece
     const b = a => s * (stairB(a) + sideWay * (STAIR_HALF + KERB / 2));
     const rail = (a, h, db, dh) => at([a, b(a) + db], h + 0.9 + dh);
-    for (const [dh, n] of [[RAIL, UP], [-RAIL, [0, -1, 0]]]) M.poly([rail(p.a, p.h, -RAIL, dh), rail(p.a, p.h, RAIL, dh), rail(q.a, q.h, RAIL, dh), rail(q.a, q.h, -RAIL, dh)], n, C.rail);
-    for (const db of [-RAIL, RAIL]) M.poly([rail(p.a, p.h, db, -RAIL), rail(q.a, q.h, db, -RAIL), rail(q.a, q.h, db, RAIL), rail(p.a, p.h, db, RAIL)], way(0, Math.sign(db)), C.rail);
-    for (const [e, n, end] of [[p, way(-1, 0), first], [q, way(1, 0), last]]) {
+    // over a cut foot it begins where the kerb is half its width
+    const from = cut ? { a: p.a + cut / 2, h: lerp(p.h, q.h, cut / 2 / (q.a - p.a)) } : p;
+    for (const [dh, n] of [[RAIL, UP], [-RAIL, [0, -1, 0]]]) M.poly([rail(from.a, from.h, -RAIL, dh), rail(from.a, from.h, RAIL, dh), rail(q.a, q.h, RAIL, dh), rail(q.a, q.h, -RAIL, dh)], n, C.rail);
+    for (const db of [-RAIL, RAIL]) M.poly([rail(from.a, from.h, db, -RAIL), rail(q.a, q.h, db, -RAIL), rail(q.a, q.h, db, RAIL), rail(from.a, from.h, db, RAIL)], way(0, Math.sign(db)), C.rail);
+    for (const [e, n, end] of [[from, way(-1, 0), first], [q, way(1, 0), last]]) {
       if (end) M.poly([rail(e.a, e.h, -RAIL, -RAIL), rail(e.a, e.h, RAIL, -RAIL), rail(e.a, e.h, RAIL, RAIL), rail(e.a, e.h, -RAIL, RAIL)], n, C.rail);
     }
     block(M, rect(q.a - 0.05, q.a - 0.015, b(q.a) - 0.018, b(q.a) + 0.018), hi + cap, q.h + 0.9 - RAIL, C.rail);

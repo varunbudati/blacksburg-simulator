@@ -26,17 +26,17 @@ export function relief(M, C, s, spec, pair, number) {
 
   if (pair) {
     // close together, one taller; the other row is not a copy: the shorter stands first and holds the hands lower
-    const tall = { scale: 1.012, broad: 1.01, hem: 1.22, arms: 'sides', turn: 0.014, bow: 0, neck: true };
+    const tall = { scale: 1.012, broad: 1.01, hem: 1.22, arms: 'sides', turn: 0.014, bow: 0, shortNeck: true };
     const small = { scale: 0.945, broad: 0.955, hem: 1.34, arms: s > 0 ? 'joined' : 'low', turn: -0.022, bow: 0.012 };
     person(mid - 0.282, s > 0 ? tall : { ...small, turn: 0.022 });
     person(mid + 0.282, s > 0 ? small : { ...tall, turn: -0.014, hem: 1.26 });
   } else {
     // one build for all six; only the arms and the set of the head differ
-    const place = (number - 1) % 4 - 1; // 0, 1, 2 from the road, behind the pair
-    person(mid, { scale: 1, broad: 1.06, hem: 1.25, arms: ['joined', 'sides', 'low'][place], turn: [0.01, -0.01, 0][place], bow: place === 2 ? 0.015 : 0 });
+    const place = (number - 1) % 4; // 0 at the road; every place has its pose, wherever the pair stands
+    person(mid, { scale: 1, broad: 1.06, hem: 1.25, arms: ['low', 'joined', 'sides', 'low'][place], turn: [0, 0.01, -0.01, 0][place], bow: place === 3 ? 0.015 : 0 });
   }
 
-  function person(c, { scale, broad, hem, arms, turn, bow, neck: short = false }) {
+  function person(c, { scale, broad, hem, arms, turn, bow, shortNeck = false }) {
     const point = ([x, h, p]) => flat.at(c + x * broad, COURT + FEET + (h - FEET) * scale, p);
     // Lit as the wall is, whichever way a facet turns: the tones alone model it, the same in both rows.
     const facet = (points, k, out = flat.out) => M.poly(points.map(point), out, tone(k), flat.out);
@@ -70,9 +70,9 @@ export function relief(M, C, s, spec, pair, number) {
     };
 
     // a hand, or two joined: rows of [height, half width, depth] from the bottom up, closed back to the wall
-    const hand = (x, rows) => {
+    const hand = (x, rows, tones = [0.7, 1.17, 0.62]) => {
       const rings = rows.map(([h, r, d]) => [[x - r - 0.012, h, 0], [x - r, h, d], [x + r, h, d], [x + r + 0.012, h, 0]]);
-      for (let i = 1; i < rings.length; i++) skin(rings[i - 1], rings[i], [0.7, 1.17, 0.62]);
+      for (let i = 1; i < rings.length; i++) skin(rings[i - 1], rings[i], tones);
       facet(rings[rings.length - 1], 0.86, UP);
       facet(rings[0], 0.55, DOWN);
     };
@@ -83,11 +83,12 @@ export function relief(M, C, s, spec, pair, number) {
     }
 
     // shoulders and neck base are the same in every pose
-    const top = [[2.62, 0.254, 0.16, [0.142, 0.182]], [2.715, 0.192, 0.15], [2.775, short ? 0.09 : 0.084, 0.116]];
+    const top = [[2.62, 0.254, 0.16, [0.142, 0.182]], [2.715, 0.192, 0.15], [2.775, shortNeck ? 0.09 : 0.084, 0.116]];
     if (arms === 'sides') {
       // the sleeves narrow to the wrist, and each hand goes on from it in one line, against the coat
       coat([[hem, 0.192, 0.145], [1.89, 0.19, 0.142], [1.935, 0.214, 0.14, [0.154, 0.158]], ...top], 0.72);
-      for (const e of [-1, 1]) hand(e * 0.19, [[1.79, 0.013, 0.152], [1.99, 0.023, 0.157]]); // from inside the sleeve
+      // in the sleeve's own side and front tones, so that arm and hand are one
+      for (const e of [-1, 1]) hand(e * 0.19, [[1.79, 0.017, 0.152], [1.99, 0.027, 0.157]], [0.92, 1.12, 0.82]);
     } else {
       // upper arms to the elbow, forearms lying on the body and running into the one mass of the two hands
       const low = arms === 'low', wrist = low ? 1.96 : 2.13;
@@ -103,9 +104,9 @@ export function relief(M, C, s, spec, pair, number) {
 
     // Neck and head in one: a shadow only under the chin, and the hair hardly darker than the face. The taller of a
     // pair has less neck, so the head sits down into the shoulders.
-    const drop = short ? 0.029 : 0, thick = short ? 0.009 : 0.004;
+    const drop = shortNeck ? 0.029 : 0, thick = shortNeck ? 0.009 : 0.004;
     const head = [ // height, half width, depth
-      [2.775, short ? 0.09 : 0.084, 0.116], [2.832, 0.077 + thick, 0.116], [2.862, 0.079, 0.162], [2.925, 0.104, 0.174], [3.04, 0.115, 0.176], [3.1, 0.094, 0.162], [3.137, 0.047, 0.125],
+      [2.775, shortNeck ? 0.09 : 0.084, 0.116], [2.832, 0.077 + thick, 0.116], [2.862, 0.079, 0.162], [2.925, 0.104, 0.174], [3.04, 0.115, 0.176], [3.1, 0.094, 0.162], [3.137, 0.047, 0.125],
     ].map(([h, half, deep], i) => {
       const x = turn * Math.min(1, i / 2), y = (i > 1 ? h - bow : h) - (i ? drop : 0);
       return [[x - half - 0.014, y, 0], [x - half, y, deep * 0.6], [x - half * 0.66, y, deep], [x + half * 0.66, y, deep], [x + half, y, deep * 0.6], [x + half + 0.022, y, 0]];
