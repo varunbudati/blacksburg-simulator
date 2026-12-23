@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readPack } from '../src/shared/binpack.js';
-import { obb, ringArea } from '../src/shared/poly.js';
+import { obb, pointInRing, ringArea } from '../src/shared/poly.js';
 import { buildingHeight } from './lib/classify.mjs';
 import { tileKey } from '../src/shared/tilegrid.js';
 import { G, config } from './lib/terrain.mjs';
@@ -30,6 +30,34 @@ for (const f of readdirSync(`${DATA}t`)) if (!expected.has(f)) fail(`stray file 
 function checkPaths(name, paths) {
   const bad = paths.findIndex((p) => !(Array.isArray(p.pts) && p.pts.length >= 4 && p.pts.length % 2 === 0 && p.pts.every(Number.isFinite)));
   if (bad >= 0) fail(`${name} path ${bad} is not a list of at least two points`);
+}
+
+// ground that is kept plain: no path may reach more than PLAIN_EDGE metres onto it (the roads and walks round it
+// run along or just over its edge)
+const PLAIN_EDGE = 4;
+function edgeDistance(ring, x, z) {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const dx = ring[i] - ring[j], dz = ring[i + 1] - ring[j + 1], len2 = dx * dx + dz * dz;
+    const t = len2 ? Math.max(0, Math.min(1, ((x - ring[j]) * dx + (z - ring[j + 1]) * dz) / len2)) : 0;
+    best = Math.min(best, Math.hypot(x - ring[j] - dx * t, z - ring[j + 1] - dz * t));
+  }
+  return best;
+}
+const onPlain = (x, z) => (config.plainGround ?? []).some((ring) => pointInRing(ring, x, z) && edgeDistance(ring, x, z) > PLAIN_EDGE);
+// pts are decimetres in the tile; sampled every metre
+function checkPlain(name, paths, ox, oz) {
+  paths.forEach((p, n) => {
+    for (let i = 0; i + 3 < (p.pts?.length ?? 0); i += 2) {
+      const ax = ox + p.pts[i] / 10, az = oz + p.pts[i + 1] / 10;
+      const dx = ox + p.pts[i + 2] / 10 - ax, dz = oz + p.pts[i + 3] / 10 - az;
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz)));
+      for (let s = 0; s <= steps; s++) {
+        const x = ax + (dx * s) / steps, z = az + (dz * s) / steps;
+        if (onPlain(x, z)) { fail(`${name} path ${n} is on the plain ground at ${x.toFixed(1)}, ${z.toFixed(1)}`); return; }
+      }
+    }
+  });
 }
 
 // terrain
@@ -109,6 +137,7 @@ for (const k of keys) {
   pathCount += t.p.length;
   areaCount += t.a.length;
   checkPaths(`${k}.json`, t.p);
+  checkPlain(`${k}.json`, t.p, tx * config.tileSize, tz * config.tileSize);
   const boxesHere = [];
   for (const b of t.b) {
     allBuildings++;

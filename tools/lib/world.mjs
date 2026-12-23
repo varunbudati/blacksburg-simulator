@@ -6,7 +6,7 @@ import { ringArea, ringCentroid, pointInRings, simplifyDP } from '../../src/shar
 import { tileOf } from '../../src/shared/tilegrid.js';
 import { DATA, G, ROOT, config, loadGrid, originElevation, toCm } from './terrain.mjs';
 import { loadOsm } from './overpass.mjs';
-import { areaKind, buildingHeight, pathKind, skipBuilding } from './classify.mjs';
+import { areaKind, buildingHeight, keepsPlain, pathKind, skipBuilding } from './classify.mjs';
 import { passageThrough } from './passages.mjs';
 import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
@@ -235,7 +235,8 @@ export function buildModel() {
     const kind = pathKind(tags);
     if (!kind) continue;
     const pts = dedupe(simplifyDP(dedupe(wayFlat(w)), 0.6, false));
-    if (pts.length >= 4) paths.push({ id: `w${w.id}`, k: kind.k, w: round(kind.w, 1), pts });
+    // lawns named in the config stay plain: a path that lies wholly on one is not drawn
+    if (pts.length >= 4 && !keepsPlain(pts, config.plainGround)) paths.push({ id: `w${w.id}`, k: kind.k, w: round(kind.w, 1), pts });
   }
 
   // areas -----------------------------------------------------------------------------------

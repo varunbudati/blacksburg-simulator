@@ -90,6 +90,11 @@ test('check:data fails on a path that is not a list of points', () => {
   fails('check-data.mjs', [OVERVIEW], (f) => json(f, (v) => { v.p[0].pts = 'abcd'; }), /overview\.json path 0/);
 });
 
+test('check:data fails when a path is put back on the plain lawn', () => {
+  // tile -1_-1, a few metres of walk well inside the lawn in front of Burruss Hall
+  fails('check-data.mjs', ['public/data/t/-1_-1.json'], (f) => json(f, (t) => { t.p.push({ k: 'walk', w: 1.8, pts: [1900, 1800, 1920, 1820] }); }), /-1_-1\.json path \d+ is on the plain ground/);
+});
+
 test('check:data fails on a stray tile file', () => {
   fails('check-data.mjs', ['public/data/t/9_9.json'], (f) => writeFileSync(f, '{}'), /stray file t\/9_9\.json/);
 });
