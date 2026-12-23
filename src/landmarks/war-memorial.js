@@ -382,8 +382,8 @@ function surfaces({ heightAt }) {
   for (const { s, at } of L.stairs) {
     for (let i = 1; i < at.length; i++) {
       const p = at[i - 1], q = at[i];
-      const reach = way => STAIR_HALF + (i === 1 && footCut(s, way) ? KERB : KERB / 2);
-      const edge = (e, way) => [e.a, s * (stairB(e.a) + way * reach(way)), e.h];
+      const reach = sideWay => STAIR_HALF + (i === 1 && footCut(s, sideWay) ? KERB : KERB / 2);
+      const edge = (e, sideWay) => [e.a, s * (stairB(e.a) + sideWay * reach(sideWay)), e.h];
       out.push(...sheet([edge(p, -1), edge(q, -1), edge(q, 1), edge(p, 1)]));
     }
   }
@@ -831,20 +831,19 @@ function stairs(M, C, L) {
   for (const { s, at: points } of L.stairs) {
     let level = points[0].h;
     const inner = a => s * (stairB(a) - STAIR_HALF);
-    let outer = a => s * (stairB(a) + STAIR_HALF);
+    const outer = (a, wide = 0) => s * (stairB(a) + STAIR_HALF + wide);
     for (let i = 1; i < points.length; i++) {
       const wide = i === 1 && footCut(s, 1) ? KERB : 0;
-      outer = a => s * (stairB(a) + STAIR_HALF + wide);
       const p = points[i - 1], q = points[i], n = Math.max(1, Math.round((q.h - p.h) / RISER));
       for (let k = 0; k < n; k++) {
         const a0 = lerp(p.a, q.a, k / n), a1 = lerp(p.a, q.a, (k + 1) / n);
         let h = lerp(p.h, q.h, (k + 0.5) / n);
         for (const a of [a0, a1]) for (const t of [-1, -0.5, 0, 0.5, 1]) h = Math.max(h, L.G(a, s * (stairB(a) + t * STAIR_HALF)) + 0.02);
         h = Math.min(COURT, h);
-        M.poly([at([a0, inner(a0)], h), at([a0, outer(a0)], h), at([a1, outer(a1)], h), at([a1, inner(a1)], h)], UP, shaded(C.concrete, 0.1, (k % 2) * 0.7 + 0.15));
+        M.poly([at([a0, inner(a0)], h), at([a0, outer(a0, wide)], h), at([a1, outer(a1, wide)], h), at([a1, inner(a1)], h)], UP, shaded(C.concrete, 0.1, (k % 2) * 0.7 + 0.15));
         const under = Math.min(level, h) - (i === 1 && k === 0 ? 0.3 : 0.05);
-        M.poly([at([a0, inner(a0)], under), at([a0, outer(a0)], under), at([a0, outer(a0)], h), at([a0, inner(a0)], h)], way(-1, 0), C.stairRiser);
-        if (level > h) M.poly([at([a0, inner(a0)], h - 0.05), at([a0, outer(a0)], h - 0.05), at([a0, outer(a0)], level), at([a0, inner(a0)], level)], way(1, 0), C.concreteDim);
+        M.poly([at([a0, inner(a0)], under), at([a0, outer(a0, wide)], under), at([a0, outer(a0, wide)], h), at([a0, inner(a0)], h)], way(-1, 0), C.stairRiser);
+        if (level > h) M.poly([at([a0, inner(a0)], h - 0.05), at([a0, outer(a0, wide)], h - 0.05), at([a0, outer(a0, wide)], level), at([a0, inner(a0)], level)], way(1, 0), C.concreteDim);
         level = h;
       }
     }
