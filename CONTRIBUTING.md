@@ -8,7 +8,7 @@ mini-games, bug reports, docs and testing.
 - **Suggest an idea:** open an issue with the "Idea or mini-game" template.
 - **Add a building or landmark:** open an issue with the "Add a building or landmark" template first, so
   two people don't build the same thing.
-- **Report a bug:** open an issue with steps to reproduce once there's something playable.
+- **Report a bug:** open an issue with steps to reproduce.
 - **Pick up an issue:** look for the `good first issue` and `help wanted` labels, and comment that you're taking it.
 
 ## Pull requests
