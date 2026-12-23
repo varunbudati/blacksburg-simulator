@@ -28,6 +28,9 @@ export function hash(s) {
 // Vertex kinds in aFac.w: 0 roof or ceiling (no facade detail), 1 facade wall, 2 plain wall (base course only).
 const ROOF = 0, FACADE = 1, PLAIN = 2;
 const NO_STYLE = [FLOOR_H, 0, 1, 0];
+// The outside of a stadium stand reads as rows of seats: floor lines 0.9 m apart (the floor height), no window width,
+// and a bay wider than any wall, so that no whole bay fits and no window is drawn.
+const STAND_STYLE = [0.9, 0, 1e6, 0];
 
 // Indexed triangles with per-vertex position, normal, colour, aFac (u along the wall, v above the pad, wall top above
 // the pad, kind) and aStyle (floor height, window width, bay width, span of whole bays).
@@ -153,11 +156,11 @@ function addBuilding(B, rec, lv) {
   const parapet = ins !== null;
   const wallTop = parapet ? T + PARAPET_H : T, trim = rgb(palette.trim), roof = rgb(palette.roof, 0.94 + j * 0.12);
 
-  const skin = rec.kind === 'stadium' ? PLAIN : FACADE; // the outside of a stand has no windows or floors
+  const face = rec.kind === 'stadium' ? STAND_STYLE : style;
   for (const ring of rings) {
     for (const s of wallSpans(ring, gaps)) {
       const ya = s.raised ? (ceilingAt(gaps, (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2) ?? foot) : foot;
-      wall(B, s.x0, s.z0, s.x1, s.z1, ya, wallTop, base, wallTop, wallCol, skin, style);
+      wall(B, s.x0, s.z0, s.x1, s.z1, ya, wallTop, base, wallTop, wallCol, FACADE, face);
     }
   }
   for (const g of gaps) {
