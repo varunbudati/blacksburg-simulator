@@ -57,10 +57,11 @@ python tools/roofs/make.py
 ```
 
 The first command writes the building outlines the tool reads. It needs the downloads of an earlier bake in
-`tools/cache/`, so in a fresh copy run `npm run bake -- --stage=all` once before it. The first run of the tool downloads about 250 MB of the scan into a folder outside the project
-(`blacksburg-simulator/scan` under `%LOCALAPPDATA%` on Windows or `~/.cache` elsewhere; set `BLACKSBURG_SCAN` or pass
-`--scan` for another). `--only=w123,w456` remakes just those buildings, and `--report=report.json` says how close each
-roof is to the scan. To test the tool, run `python -m unittest` in `tools/roofs/`.
+`tools/cache/`, so in a fresh copy run `npm run bake -- --stage=all` once before it. The first run of the tool downloads
+about 250 MB of the scan into a folder outside the project (`blacksburg-simulator/scan` under `%LOCALAPPDATA%` on
+Windows or `~/.cache` elsewhere; set `BLACKSBURG_SCAN` or pass `--scan` for another). `--only=w123,w456` remakes just
+those buildings, and `--report=report.json` says how close each roof is to the scan. To test the tool, run
+`python -m unittest` in `tools/roofs/`.
 
 ## Pull requests
 
