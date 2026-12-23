@@ -53,7 +53,12 @@ export function setAreaLoading(on) {
 // The credits panel, opened from a link on the start overlay. The link must not start the game.
 export function wireCredits() {
   const panel = $('credits');
-  $('credits-link').addEventListener('click', e => { e.stopPropagation(); panel.hidden = false; $('credits-close').focus(); });
+  $('credits-link').addEventListener('click', e => {
+    e.stopPropagation();
+    panel.hidden = false;
+    $('credits-close').focus();
+    panel.querySelector('.panel').scrollTop = 0; // on a short screen the focus scrolls to Close: read from the top
+  });
   $('credits-close').addEventListener('click', () => { panel.hidden = true; });
   addEventListener('keydown', e => { if (e.code === 'Escape') panel.hidden = true; });
 }

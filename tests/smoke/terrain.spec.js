@@ -146,6 +146,21 @@ test('credits panel works from the keyboard without starting the game', async ({
   await expect(page.locator('#start')).toBeVisible();
 });
 
+test('on a short screen the credits open at the top, with Close focused and reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 300 });
+  await boot(page);
+  await page.click('#credits-link');
+  const panel = page.locator('#credits .panel'), close = page.locator('#credits-close');
+  await expect(close).toBeFocused();
+  await expect(panel.locator('h2')).toBeInViewport({ ratio: 1 });
+  await expect(close).not.toBeInViewport(); // the screen is too short for both
+  await panel.hover();
+  await page.mouse.wheel(0, 1000);
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await page.click('#credits-close');
+  await expect(page.locator('#credits')).toBeHidden();
+});
+
 // A request that is taken and never answered.
 const never = () => {};
 
