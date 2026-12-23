@@ -108,6 +108,16 @@ test('a block with every tile hidden is not drawn at all', () => {
   same(drawn(far), perTile(store, [left[5], ...keys.filter(k => !left.includes(k))]), 'one tile back');
 });
 
+test('a changed index is sent to the graphics card again', () => {
+  const far = new FarLand(world(0, 0, 4, 4).store);
+  const { index } = far.meshes[0].geometry; // needsUpdate can only be set: it raises the version
+  for (const on of [false, true]) {
+    const before = index.version;
+    far.show('1_1', on);
+    assert.ok(index.version > before, `after show(${on})`);
+  }
+});
+
 test('each block can be culled: a sphere round all its vertices', () => {
   const far = new FarLand(world(-5, -3, 7, 5).store);
   const v = new THREE.Vector3();
