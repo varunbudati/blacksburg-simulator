@@ -36,29 +36,30 @@ export function isSkipped(id, skipIds) {
   return false;
 }
 
-// Each edge of an open ring (the closing edge too) as { x0, z0, x1, z1, raised }, in ring order and, within an edge, from
-// its start to its end. `raised` is true for the pieces inside a passage band: those stand on the passage ceiling.
-export function wallSpans(ring, gaps) {
-  const out = [];
-  const n = ring.length;
-  for (let i = 0; i < n; i += 2) {
-    const ax = ring[i], az = ring[i + 1], bx = ring[(i + 2) % n], bz = ring[(i + 3) % n];
-    let pieces = [{ s: [ax, az, bx, bz], raised: false }];
-    for (const g of gaps) {
-      const band = { ...passageReach(g), halfW: g.w / 2 };
-      const next = [];
-      for (const p of pieces) {
-        if (p.raised) { next.push(p); continue; }
-        const { inside, outside } = splitSegmentByBand(p.s[0], p.s[1], p.s[2], p.s[3], band);
-        for (const s of inside) next.push({ s, raised: true });
-        for (const s of outside) next.push({ s, raised: false });
-      }
-      pieces = next;
+// The segment a-b cut at the edges of the passage bands: [{ x0, z0, x1, z1, raised }] from a to b. `raised` is true for
+// the pieces inside a band: those stand on the passage ceiling.
+export function segmentSpans(ax, az, bx, bz, gaps) {
+  let pieces = [{ s: [ax, az, bx, bz], raised: false }];
+  for (const g of gaps) {
+    const band = { ...passageReach(g), halfW: g.w / 2 };
+    const next = [];
+    for (const p of pieces) {
+      if (p.raised) { next.push(p); continue; }
+      const { inside, outside } = splitSegmentByBand(p.s[0], p.s[1], p.s[2], p.s[3], band);
+      for (const s of inside) next.push({ s, raised: true });
+      for (const s of outside) next.push({ s, raised: false });
     }
-    const dx = bx - ax, dz = bz - az;
-    pieces.sort((p, q) => (p.s[0] - ax) * dx + (p.s[1] - az) * dz - ((q.s[0] - ax) * dx + (q.s[1] - az) * dz));
-    for (const p of pieces) out.push({ x0: p.s[0], z0: p.s[1], x1: p.s[2], z1: p.s[3], raised: p.raised });
+    pieces = next;
   }
+  const dx = bx - ax, dz = bz - az;
+  pieces.sort((p, q) => (p.s[0] - ax) * dx + (p.s[1] - az) * dz - ((q.s[0] - ax) * dx + (q.s[1] - az) * dz));
+  return pieces.map(({ s, raised }) => ({ x0: s[0], z0: s[1], x1: s[2], z1: s[3], raised }));
+}
+
+// Each edge of an open ring (the closing edge too) as segmentSpans gives it, in ring order.
+export function wallSpans(ring, gaps) {
+  const n = ring.length, out = [];
+  for (let i = 0; i < n; i += 2) out.push(...segmentSpans(ring[i], ring[i + 1], ring[(i + 2) % n], ring[(i + 3) % n], gaps));
   return out;
 }
 
