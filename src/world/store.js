@@ -341,7 +341,13 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
   const farBytes = await getBytes(`${data}far.bin${v}`, 'far.bin', idleLimitMs);
   // readPack does no bounds checks, so a truncated download is refused here.
   if (packSize(farBytes) < 0 || farBytes.byteLength < packSize(farBytes)) throw new Error('far.bin is incomplete');
-  const store = makeStore(manifest, readPack(farBytes));
+  const farPack = readPack(farBytes);
+  // A page or a far.bin kept from another release would give heights that are not numbers. A reload fetches both again.
+  const { v: format, nx, nz } = farPack.meta;
+  if (format !== 2 || farPack.arrays.h.length !== nx * nz) {
+    throw Object.assign(new Error('The map has been updated. Reload the page.'), { stale: true });
+  }
+  const store = makeStore(manifest, farPack);
   store.idleLimitMs = idleLimitMs;
   const get = (path, what, options) => getBytes(`${data}${path}${v}`, what, store.idleLimitMs, options);
   // The simplified map of the whole area, for the minimap and the map screen.

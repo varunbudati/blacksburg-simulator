@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { makeStore, loadWorld } from '../../src/world/store.js';
-import { writePack } from '../../src/shared/binpack.js';
+import { readPack, writePack } from '../../src/shared/binpack.js';
 import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
 import { stepPlayer, MOVE } from '../../src/shared/move.js';
 import { createPlayer } from '../../src/player/player.js';
@@ -287,7 +288,7 @@ test('a tile without walls does not break wallsNear', () => {
 
 const bytes = data => new Response(data).arrayBuffer();
 const realManifest = JSON.stringify(manifest);
-const farBin = () => writePack(farPack().meta, farPack().arrays);
+const farBin = (meta = {}) => writePack({ v: 2, ...farPack().meta, ...meta }, farPack().arrays);
 const aborted = () => new DOMException('aborted', 'AbortError');
 const onAbort = (signal, stop) => { if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop); };
 const stall = signal => new Promise((_, reject) => onAbort(signal, () => reject(aborted())));
@@ -337,6 +338,20 @@ test('loadWorld reads the manifest, the coarse pack and a tile, with or without 
       assert.equal((await tile(store)).heights.length, NEAR_N * NEAR_N);
     }, { streams });
   }
+});
+
+// A page can be served from the browser's cache after the data has changed under it, or the other way round.
+test('loadWorld asks for a reload when far.bin is not the format this page reads', async () => {
+  for (const meta of [{ v: 1 }, { v: 3 }, { nx: FAR_N - 1 }, { nz: undefined }]) {
+    await withNetwork({ ...files(), 'far.bin': farBin(meta) }, () => assert.rejects(loadWorld('/'),
+      e => e.stale === true && e.message === 'The map has been updated. Reload the page.', JSON.stringify(meta)));
+  }
+});
+
+// The first published page reads the side of the coarse grid as `n` and does not look at the version.
+test('the shipped far.bin still gives its side as n while the area is square', () => {
+  const { meta } = readPack(readFileSync(new URL('../../public/data/far.bin', import.meta.url)));
+  assert.equal(meta.n, meta.nx === meta.nz ? meta.nx : undefined);
 });
 
 test('loadWorld refuses a truncated far.bin', async () => {

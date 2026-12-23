@@ -47,6 +47,8 @@ export function farStage() {
     farStep: config.farStep,
     nx,
     nz,
+    // pages cached from before the area could be a rectangle read the side of a square as `n`, without looking at v
+    ...(nx === nz ? { n: nx } : {}),
     x0: tx0 * config.tileSize,
     z0: tz0 * config.tileSize,
   };

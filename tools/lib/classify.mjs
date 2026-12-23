@@ -14,7 +14,7 @@ export function metres(value) {
   const v = num(value);
   if (Number.isNaN(v)) return NaN;
   const s = String(value);
-  const feet = /^\s*[\d.,]+\s*(?:'|feet\b|foot\b|ft\b)\s*([\d.,]+)?/.exec(s);
+  const feet = /^\s*[\d.,]+\s*(?:['′’]|(?:feet|foot|ft)(?![a-z]))\s*([\d.,]+)?/i.exec(s);
   if (feet) return v * 0.3048 + (num(feet[1]) || 0) * 0.0254;
   return /^\s*[\d.,]+\s*(?:"|in\b)/.test(s) ? v * 0.0254 : v;
 }

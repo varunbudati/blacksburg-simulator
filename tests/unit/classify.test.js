@@ -71,7 +71,7 @@ test('an override may be { h, source }', async () => {
 });
 
 test('lengths: metres by default, feet and inches when they say so', () => {
-  for (const [text, want] of [['8', 8], ['2,5', 2.5], ['3 m', 3], ['30 m', 30], ["16'4\"", 4.9784], ["16'0\"", 4.8768], ["24'4\"", 7.4168], ["47'", 14.3256], ['10 ft', 3.048], ['10 feet', 3.048], ['2.5;3', 2.5]]) {
+  for (const [text, want] of [['8', 8], ['2,5', 2.5], ['3 m', 3], ['30 m', 30], ["16'4\"", 4.9784], ["16'0\"", 4.8768], ["24'4\"", 7.4168], ["47'", 14.3256], ['10 ft', 3.048], ['10 feet', 3.048], ['2.5;3', 2.5], ['16\u20324\u2033', 4.9784], ['16\u2019', 4.8768], ['10 FT', 3.048], ['16ft4in', 4.9784]]) {
     assert.ok(Math.abs(metres(text) - want) < 1e-9, `${text} gives ${metres(text)}`);
   }
   for (const text of [undefined, null, '', 'narrow']) assert.ok(Number.isNaN(metres(text)));

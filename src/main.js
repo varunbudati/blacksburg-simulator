@@ -332,5 +332,5 @@ main().catch(e => {
   console.error(e);
   showError(e.download
     ? 'The map could not be downloaded. Check your connection and reload.'
-    : `Something went wrong while starting: ${e.message}`);
+    : e.stale ? e.message : `Something went wrong while starting: ${e.message}`);
 });
