@@ -1,13 +1,20 @@
 # Tests of the roof tool on made-up points, so they need no download. Run `python -m unittest` in this folder.
 import copy
+import json
 import math
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import shapely
 from shapely.geometry import Polygon
 
+import fit
 import make
+import scan
 import shape
 
 
@@ -62,11 +69,23 @@ def gable_z(z, z0, z1, eaves, ridge):
     return ridge - (ridge - eaves) * np.abs(z - mid) / ((z1 - z0) / 2)
 
 
+def out_of_flat(entry):
+    """How far (m) the worst corner of any face is from the best flat plane through that face."""
+    worst = 0.0
+    for _, face in faces_of(entry):
+        p = np.array(face)
+        a = np.c_[np.ones(len(p)), p[:, :2] - p[:, :2].mean(0)]
+        plane = np.linalg.lstsq(a, p[:, 2], rcond=None)[0]
+        worst = max(worst, float(np.abs(a @ plane - p[:, 2]).max()))
+    return worst
+
+
 class Fitted(unittest.TestCase):
     def roof(self, b, pts):
         entry, info = make.roof_for(b, pts)
         self.assertIsNotNone(entry, info)
         self.assertEqual(shape.problems(b['rings'], entry, b['y'], b['y0']), [])
+        self.assertLessEqual(out_of_flat(entry), 0.25)
         return entry, info
 
     def accurate(self, info):
@@ -208,6 +227,115 @@ class Fitted(unittest.TestCase):
         self.assertEqual(make.roofs_text({'w1': a}), make.roofs_text({'w1': b}))
 
 
+    def test_scan_that_does_not_look_like_a_roof(self):
+        corners = rect(0, 0, 20, 14)
+        rng = np.random.default_rng(3)
+        pts = scatter(corners, lambda x, z: rng.uniform(4, 16, len(x)))
+        entry, info = make.roof_for(building(corners, kind='university', h=12), pts)
+        self.assertIsNone(entry)
+        self.assertIn('does not look like a roof', info['why'])
+
+    def test_a_few_high_returns_are_left_out(self):
+        corners = rect(0, 0, 20, 14)
+        pts = scatter(corners, lambda x, z: np.full(len(x), 6.0))
+        high = (np.abs(pts['x'] - 10) < 0.5) & (np.abs(pts['z'] - 7) < 0.5)
+        pts['y'][high] = pts['agl'][high] = 15.0
+        outline = Polygon(corners)
+        (_, _, y), _, _ = make.roof_points(building(corners), outline, pts)
+        self.assertTrue(high.any())
+        self.assertLess(y.max(), 7.0)
+
+
+class Built(unittest.TestCase):
+    """The exact form made from parts written by hand: parts are (faces in metres, plane, heights they may reach)."""
+
+    def build(self, corners, *parts, types=None):
+        rings = [ring(corners)]
+        made = shape.build(rings, [{'type': t, 'faces': [(Polygon(c), plane) for c in polys], 'range': span}
+                                   for t, (polys, plane, span) in zip(types or ['shed'] * len(parts), parts)], 20.0, 0.0)
+        self.assertIsNotNone(made)
+        self.assertEqual(shape.problems(rings, made, 20.0, 0.0), [])
+        return made
+
+    def test_plane_that_leaves_what_was_seen_stays_flat(self):
+        # one corner reaches far past the rest, as when a sliver takes a neighbour's plane
+        corners = [(0, 0), (6, 0), (10, 3), (6, 6), (0, 6)]
+        made = self.build(corners, ([corners], (5, 0.5, 0), (5, 8)))
+        self.assertLessEqual(out_of_flat(made), 0.25)
+        self.assertLessEqual(max(made['v'][2::3]) / 100, 8.25)
+        self.assertAlmostEqual(min(made['v'][2::3]) / 100, 5.0, delta=0.05)
+
+    def test_flat_parts_a_small_step_apart_become_one(self):
+        made = self.build(rect(0, 0, 10, 6), ([rect(0, 0, 5, 6)], (6.0, 0, 0), (6, 6)),
+                          ([rect(5, 0, 10, 6)], (6.1, 0, 0), (6.1, 6.1)), types=['flat', 'flat'])
+        self.assertEqual(len(list(faces_of(made))), 1)
+        self.assertEqual(set(made['v'][2::3]), {605})
+
+    def test_a_sliver_joins_its_neighbour(self):
+        made = self.build(rect(0, 0, 10, 6), ([rect(0, 0, 5, 6)], (6, 0, 0), (6, 6)),
+                          ([rect(5, 0, 5.3, 6)], (9, 0, 0), (9, 9)),
+                          ([rect(5.3, 0, 10, 6)], (7, 0, 0), (7, 7)), types=['flat'] * 3)
+        self.assertEqual(len(list(faces_of(made))), 2)
+        self.assertNotIn(900, made['v'][2::3])
+
+    def test_outer_edge_does_not_double_back(self):
+        # a face corner a hair off a slanted wall, inside it, and another a hair outside further along
+        self.build([(0, 0), (30, 31), (0, 31)],
+                   ([[(0, 0), (0.8, 0.9), (0, 3)]], (6, 0, 0), (6, 6)),
+                   ([[(0.8, 0.9), (3, 3.1), (0, 3.1), (0, 3)]], (9, 0, 0), (9, 9)),
+                   ([[(0, 0), (1.7, 1.7), (0.8, 0.9)]], (12, 0, 0), (12, 12)), types=['flat'] * 3)
+
+
+class Extrapolation(unittest.TestCase):
+    def test_planes_stay_near_the_heights_seen(self):
+        frame = fit.Frame(0.0)
+        model = {'type': 'gable', 'axis': 'u', 'pos': 3.0, 'r': 9.0, 'e': 3.0, 'bb': (0, 10, 0, 6)}
+        part = fit.part(frame, shapely.box(0, 0, 10, 6), model, np.array([5.0, 6.0]))
+        for poly, (a, b, c) in part['faces']:
+            for x, z in poly.exterior.coords:
+                self.assertTrue(4.5 - 0.01 <= a + b * x + c * z <= 6.5 + 0.01)
+
+
+class Download(unittest.TestCase):
+    class Short:
+        headers = {'Content-Length': '10'}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'half'
+
+    def test_half_a_file_is_not_kept(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(scan.urllib.request, 'urlopen', return_value=self.Short()):
+            with self.assertRaises(IOError):
+                scan.cached(folder, 'ept.json')
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+
+class Command(unittest.TestCase):
+    def test_only_keeps_the_other_roofs(self):
+        corners = rect(0, 0, 14, 9)
+        b = building(corners)
+        pts = scatter(corners, lambda x, z: gable_z(z, 0, 9, 4, 6.8))
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / 'outlines.json').write_text(json.dumps({'buildings': [b]}))
+            other = {'key': 'abcdefabcd', 'from': 'rule', 'v': [0, 0, 300], 'p': []}
+            (folder / 'roofs.json').write_text(make.roofs_text({'w2': other}))
+            argv = ['make.py', '--cache', str(folder), '--scan', str(folder), '--jobs', '1', '--only', 'w1']
+            with mock.patch.object(make, 'TOOLS', folder), mock.patch.object(sys, 'argv', argv), \
+                    mock.patch.object(scan, 'points_of', return_value=[pts]), mock.patch('builtins.print'):
+                make.main()
+            made = json.loads((folder / 'roofs.json').read_text())['buildings']
+        self.assertEqual(sorted(made), ['w1', 'w2'])
+        self.assertEqual(made['w2'], other)
+
+
 class Validity(unittest.TestCase):
     """A flat roof in two halves is valid; each way of breaking it must be found."""
     rings = [[0, 0, 100, 0, 100, 60, 0, 60]]
@@ -260,6 +388,12 @@ class Validity(unittest.TestCase):
         def change(r):
             r['v'][4] = -3
         self.check(change, 'off the outline')
+
+    def test_outer_edge_that_doubles_back(self):
+        roof = {'v': [0, 0, 500, 60, 0, 500, 40, 1, 500, 100, 0, 500, 100, 60, 500, 0, 60, 500],
+                'p': [['flat', [0, 1, 2, 3, 4, 5]]]}
+        found = shape.problems(self.rings, roof, 0.0, 0.0)
+        self.assertTrue(any('back' in p for p in found), found)
 
     def test_one_loop_for_each_ring(self):
         self.check(lambda r: None, 'loops', self.rings + [[20, 20, 20, 40, 40, 40, 40, 20]])

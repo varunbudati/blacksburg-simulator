@@ -87,10 +87,11 @@ def best_model(u, v, y, bb, full=True):
 
 
 # ---------- geometry ----------
-def pieces(g):
+def pieces(g, over=0.05):
+    """The polygons of a shape that are larger than `over` m2."""
     if g.is_empty:
         return []
-    return [p for p in getattr(g, 'geoms', [g]) if p.geom_type == 'Polygon' and p.area > 0.05]
+    return [p for p in getattr(g, 'geoms', [g]) if p.geom_type == 'Polygon' and p.area > over]
 
 
 def halves(poly, axis, c):
@@ -593,17 +594,17 @@ def part(frame, poly, model, seen):
     lo, hi = (float(seen.min()), float(seen.max())) if len(seen) else (model['e'], model['r'])
     lo, hi = lo - 0.5, hi + 0.5
     faces = [face for r in regions(poly, model) if r.area >= 0.1
-             for face in held(frame.back(r), frame.plane(*plane_of(model, r)), lo, hi)]
+             for face in held(frame.back(r), frame.plane(*plane_of(model, r)), lo, hi, 0.1)]
     return {'type': model['type'], 'faces': faces, 'range': (lo, hi)}
 
 
-def held(poly, plane, lo, hi):
-    """A face, levelled off where its plane would leave the heights lo to hi."""
+def held(poly, plane, lo, hi, over=0.05):
+    """A face, levelled off where its plane would leave the heights lo to hi. Pieces of `over` m2 or less are dropped."""
     a, b, c = plane
     steep = b * b + c * c
     if steep < 1e-12:
         return [(poly, (min(max(a, lo), hi), 0.0, 0.0))]
-    out, rest = [], pieces(shapely.make_valid(poly))
+    out, rest = [], pieces(shapely.make_valid(poly), over)
     x0, z0 = poly.centroid.x, poly.centroid.y
     uphill = np.array([b, c]) / np.sqrt(steep) * 1e4
     along = np.array([-c, b]) / np.sqrt(steep) * 1e4
@@ -614,10 +615,10 @@ def held(poly, plane, lo, hi):
         beyond = Polygon([start + along, start - along, start - along + uphill * side, start + along + uphill * side])
         kept = []
         for r in rest:
-            out += [(q, (limit, 0.0, 0.0)) for q in pieces(shapely.intersection(r, beyond, grid_size=0.001)) if q.area >= 0.1]
-            kept += pieces(shapely.difference(r, beyond, grid_size=0.001))
+            out += [(q, (limit, 0.0, 0.0)) for q in pieces(shapely.intersection(r, beyond, grid_size=0.001), over)]
+            kept += pieces(shapely.difference(r, beyond, grid_size=0.001), over)
         rest = kept
-    return out + [(q, plane) for q in rest if q.area >= 0.1]
+    return out + [(q, plane) for q in rest]
 
 
 # ---------- the whole building ----------

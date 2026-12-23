@@ -4,10 +4,13 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Polygon
 
+from fit import held
+
 SNAP_CORNER = 2.0      # dm: a face corner this near a corner of the outline is that corner
 TINY_AREA = 200        # dm2: smaller pieces look like damage once drawn
 TINY_WIDTH = 5.0       # dm: and so do slivers
 STEP = 25              # cm: a lower step than this is noise, not a step
+OVERRUN = 0.1          # m a plane may pass what the scan saw before it is levelled off: one step of the grid on a slope
 LOWEST = 150           # cm above the lowest ground
 HIGHEST = 7000         # cm above the building's base
 
@@ -161,11 +164,16 @@ def outline_problems(rings, outer):
                 return [f'a corner of the outline is not on its loop in order, at {a}']
             at += 1
             length2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2
+            done = 0      # how far along the edge the loop has come
             while at < len(loop) and loop[at] != b:
                 p = loop[at]
                 along = (p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])
                 if cross(a, b, p) ** 2 > length2 or not 0 <= along <= length2:
                     return [f'a point of the outer edge is off the outline, at {p}']
+                # a wall that turns back would overlap itself; half a decimetre is what the grid may jog
+                if along < done and 4 * (done - along) ** 2 > length2:
+                    return [f'the outer edge turns back along the outline, at {p}']
+                done = along
                 at += 1
         if at != len(loop):
             return [f'a corner of the outline is not on its loop in order, at {corners[0]}']
@@ -243,42 +251,66 @@ def cut_up(rings, outlines):
     return None
 
 
-def labelled_faces(rings, parts):
-    """The roof as faces on the grid, each labelled with the part and plane it came from."""
+def labelled_faces(rings, sources, reach=0.0):
+    """The roof as faces on the grid. sources: (polygon in metres, label); each face takes the label of the one it
+    lies in. reach: how far (dm) outside the outline a sliver may lie and still be roof."""
     corners = [ring_points(r) for r in rings]
     every = np.array([p for r in corners for p in r], float)
-    sources, outlines = [], []
-    for n, part in enumerate(parts):
-        for poly, plane in part['faces']:
-            sources.append((shapely.transform(poly, lambda c: c * 10), (n, plane)))
-            for ring in [poly.exterior, *poly.interiors]:
-                pts = []
-                for x, z in np.asarray(ring.coords)[:-1] * 10:
-                    d = np.hypot(every[:, 0] - x, every[:, 1] - z)
-                    i = int(d.argmin())
-                    p = (int(every[i, 0]), int(every[i, 1])) if d[i] <= SNAP_CORNER else (round(x), round(z))
-                    if not pts or pts[-1] != p:
-                        pts.append(p)
-                if len(pts) > 1:
-                    outlines.append(pts)
+    scaled, outlines = [], []
+    for poly, label in sources:
+        scaled.append(shapely.transform(poly, lambda c: c * 10))
+        for ring in [poly.exterior, *poly.interiors]:
+            pts = []
+            for x, z in np.asarray(ring.coords)[:-1] * 10:
+                d = np.hypot(every[:, 0] - x, every[:, 1] - z)
+                i = int(d.argmin())
+                p = (int(every[i, 0]), int(every[i, 1])) if d[i] <= SNAP_CORNER else (round(x), round(z))
+                if not pts or pts[-1] != p:
+                    pts.append(p)
+            if len(pts) > 1:
+                outlines.append(pts)
     polys = cut_up(corners, outlines)
     if polys is None:
         return None
     inside = shapely.make_valid(Polygon(corners[0], corners[1:]))
-    geoms = [g for g, _ in sources]
+    near = inside.buffer(reach)
     faces = []
     for p in polys:
         q = p.representative_point()
-        if not inside.contains(q):
+        if not (inside.contains(q) or reach and near.covers(p)):
             continue
-        held = shapely.contains(geoms, q)
-        k = int(np.argmax(held)) if held.any() else int(np.argmin(shapely.distance(geoms, q)))
+        holds = shapely.contains(scaled, q)
+        k = int(np.argmax(holds)) if holds.any() else int(np.argmin(shapely.distance(scaled, q)))
         pts = [(int(round(x)), int(round(z))) for x, z in np.asarray(p.exterior.coords)[:-1]]
         if twice_area(pts) < 0:
             pts.reverse()
         if twice_area(pts) > 0:
             faces.append(Face(pts, sources[k][1]))
     faces.sort(key=lambda f: sorted(f.pts))
+    return faces
+
+
+def hold(rings, faces, spans, reach):
+    """Cuts a pitched face where its plane leaves the heights its part may reach, and levels that piece off. A face
+    can get there by taking in a sliver or by taking a neighbour's plane. Moving single corners instead would fold it."""
+    for _ in range(3):
+        sources, cut = [], False
+        for f in faces:
+            n, plane = f.label
+            a, b, c = plane
+            lo, hi = spans[n]
+            h = [a + b * x / 10 + c * z / 10 for x, z in f.pts]
+            poly = Polygon([(x / 10, z / 10) for x, z in f.pts])
+            if min(h) >= lo - OVERRUN and max(h) <= hi + OVERRUN:
+                sources.append((poly, f.label))
+            else:
+                cut = True
+                sources += [(q, (n, p)) for q, p in held(poly, plane, lo, hi, 0.0)]
+        if not cut:
+            break
+        faces = labelled_faces(rings, sources, reach)
+        if not faces:
+            break
     return faces
 
 
@@ -371,23 +403,16 @@ def drop_straight_points(faces, rings):
             return faces
 
 
-def heights(faces, parts, y, y0):
+def heights(faces, y, y0):
     """The height in cm of every corner of every face."""
     low, high = round(y0 * 100) + LOWEST, round(y * 100) + HIGHEST
     out = [None] * len(faces)
-    pitched = {}
     for k, f in enumerate(faces):
         if f.label[0] == 'flat':
             out[k] = [f.label[1]] * len(f.pts)
         else:
             _, (a, b, c) = f.label
             out[k] = [100 * (a + b * x / 10 + c * z / 10) for x, z in f.pts]
-            pitched.setdefault(f.label[0], []).append(k)
-    # the fit has already levelled off what runs past the returns; this holds the odd sliver that took a neighbour's plane
-    for n, ks in pitched.items():
-        lo, hi = (100 * v for v in parts[n]['range'])
-        for k in ks:
-            out[k] = [min(max(h, lo), hi) for h in out[k]]
     # one height for corners that almost meet; a flat neighbour wins, and flat faces never move
     spots = {}
     for k, f in enumerate(faces):
@@ -417,14 +442,28 @@ def heights(faces, parts, y, y0):
 def build(rings, parts, y, y0):
     """The roof in its exact form, or None. parts: [{'type', 'faces': [(polygon, (a, b, c))], 'range': (lo, hi)}],
     in metres, each plane being y = a + b x + c z."""
-    faces = labelled_faces(rings, parts)
+    made = exact(rings, parts, y, y0)
+    if made and problems(rings, made, y, y0):
+        # the grid can leave a sliver just outside a slanted wall, and without it the outer edge doubles back round it
+        made = exact(rings, parts, y, y0, 1.0)
+    return made
+
+
+def exact(rings, parts, y, y0, reach=0.0):
+    sources = [(poly, (n, plane)) for n, part in enumerate(parts) for poly, plane in part['faces']]
+    faces = labelled_faces(rings, sources, reach)
     if not faces:
         return None
-    faces = absorb_tiny(faces)
+    # what each part may reach, inside what a roof may reach at all
+    low, high = (round(y0 * 100) + LOWEST) / 100, (round(y * 100) + HIGHEST) / 100
+    spans = [tuple(min(max(h, low), high) for h in part['range']) for part in parts]
+    faces = hold(rings, absorb_tiny(faces), spans, reach)
+    if not faces:
+        return None
     level_flats(faces)
     faces = join_alike(faces)
     faces = drop_straight_points(faces, rings)
-    tall = heights(faces, parts, y, y0)
+    tall = heights(faces, y, y0)
 
     index, v, made = {}, [], []
     for f, hs in zip(faces, tall):
