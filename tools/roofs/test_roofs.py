@@ -88,6 +88,16 @@ class Fitted(unittest.TestCase):
                 self.assertAlmostEqual(q[1], 4.5, delta=0.3)
         self.accurate(info)
 
+    def test_eaves_the_scan_did_not_see(self):
+        # steep edges often send nothing back; keeping the planes near what was seen must not flatten the roof
+        corners = rect(0, 0, 14, 9)
+        pts = scatter(corners, lambda x, z: gable_z(z, 0, 9, 4, 7))
+        seen = (pts['z'] > 1.4) & (pts['z'] < 7.6)
+        entry, info = self.roof(building(corners), {k: v[seen] for k, v in pts.items()})
+        self.assertAlmostEqual(max(entry['v'][2::3]) / 100, 7.0, delta=0.3)
+        self.assertLess(min(entry['v'][2::3]) / 100, 4.8)
+        self.accurate(info)
+
     def test_l_shaped_house(self):
         corners = [(0, 0), (16, 0), (16, 8), (8, 8), (8, 16), (0, 16)]
 

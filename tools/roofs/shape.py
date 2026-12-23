@@ -387,7 +387,7 @@ def heights(faces, parts, y, y0):
     for n, ks in pitched.items():
         lo, hi = (100 * v for v in parts[n]['range'])
         values = [h for k in ks for h in out[k]]
-        mid = min(max(float(np.median(values)), lo), hi)
+        mid = min(max((min(values) + max(values)) / 2, lo), hi)     # half way, so that eaves and ridge both give
         scale = min([1.0] + [(hi - mid) / (h - mid) for h in values if h > hi]
                     + [(lo - mid) / (h - mid) for h in values if h < lo])
         for k in ks:
