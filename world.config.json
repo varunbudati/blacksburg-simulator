@@ -7,7 +7,7 @@
   "farStep": 16,
   "tileRange": { "tx0": -4, "tz0": -3, "tx1": 3, "tz1": 4 },
   "osmMargin": 50,
-  "expect": { "heights": [-60, 90], "buildings": [630, 1400], "roofs": [0, 1400], "named": 180, "paths": 4000, "areas": 600, "trees": [4500, 6000], "overviewPaths": 1500, "overviewAreas": 400, "osmBuildings": 600 },
+  "expect": { "heights": [-60, 90], "buildings": [630, 1400], "roofs": [900, 1400], "named": 180, "paths": 4000, "areas": 600, "trees": [4500, 6000], "overviewPaths": 1500, "overviewAreas": 400, "osmBuildings": 600 },
   "noRoof": ["r1074686", "w49151374", "r2417911"],
   "plainGround": [
     [-104.5, -44.5, -77, -81, -66, -91.5, -27, -115, -22, -111, -40, -70, -65, -55, -99, -41]
