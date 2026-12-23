@@ -195,6 +195,14 @@ class Fitted(unittest.TestCase):
         self.assertIsNone(entry)
         self.assertTrue(info['why'])
 
+    def test_a_tree_the_fit_gave_up_on_does_not_raise_a_rule_roof(self):
+        corners = rect(0, 0, 8, 5)
+        rng = np.random.default_rng(3)
+        pts = scatter(corners, lambda x, z: rng.uniform(3, 11, len(x)))
+        entry, info = make.roof_for(building(corners, kind='garage', h=3.5), pts)
+        self.assertEqual(entry['from'], 'rule')
+        self.assertLess(max(entry['v'][2::3]) / 100, 4.0)
+
     def test_half_of_a_big_outline_was_open_ground(self):
         # a newer building on the site of a smaller one: the old roof must not be taken for the new one
         corners = rect(0, 0, 40, 20)
@@ -245,6 +253,36 @@ class Fitted(unittest.TestCase):
         self.assertTrue(high.any())
         self.assertLess(y.max(), 7.0)
 
+    def test_a_tree_over_a_corner_is_not_a_roof(self):
+        # leaves send several echoes back and a roof sends one: that is what tells a tree's top from a roof's
+        corners = rect(0, 0, 14, 9)
+        pts = scatter(corners, lambda x, z: gable_z(z, 0, 9, 4, 6.8))
+        rng = np.random.default_rng(5)
+        x, z = rng.uniform(0, 4, 500), rng.uniform(0, 4, 500)
+        y = rng.uniform(11, 12.2, 500)
+        tree = {'x': x, 'z': z, 'y': y, 'agl': y, 'last': rng.random(500) < 0.55}
+        entry, info = self.roof(building(corners), {k: np.r_[v, tree[k]] for k, v in pts.items()})
+        self.assertLess(max(entry['v'][2::3]) / 100, 7.3)
+
+    def test_an_end_the_scan_missed_takes_its_neighbours_height(self):
+        corners = rect(0, 0, 24, 10)
+        pts = scatter(corners, lambda x, z: np.full(len(x), 6.0))
+        seen = (pts['x'] < 15) | (pts['x'] > 24)
+        pts = {k: v[seen] for k, v in pts.items()}
+        rng = np.random.default_rng(2)     # and a few strays low down in the unseen end
+        few = {'x': rng.uniform(18, 23, 6), 'z': rng.uniform(2, 8, 6), 'y': np.full(6, 2.1),
+               'agl': np.full(6, 2.1), 'last': np.ones(6, bool)}
+        entry, info = self.roof(building(corners), {k: np.r_[v, few[k]] for k, v in pts.items()})
+        self.assertGreater(min(entry['v'][2::3]) / 100, 5.5)
+
+    def test_a_narrow_high_strip_along_an_edge_is_not_a_roof(self):
+        # the edge of the neighbour's roof, reaching over the outline
+        corners = rect(0, 0, 24, 10)
+        pts = scatter(corners, lambda x, z: np.where(z < 2.5, 13.0, 4.0))
+        entry, info = make.roof_for(building(corners, kind='retail', h=5), pts)
+        self.assertIsNotNone(entry, info)
+        self.assertLess(max(entry['v'][2::3]) / 100, 5.0)
+
 
 class Built(unittest.TestCase):
     """The exact form made from parts written by hand: parts are (faces in metres, plane, heights they may reach)."""
@@ -252,9 +290,9 @@ class Built(unittest.TestCase):
     def build(self, corners, *parts, types=None):
         rings = [ring(corners)]
         made = shape.build(rings, [{'type': t, 'faces': [(Polygon(c), plane) for c in polys], 'range': span}
-                                   for t, (polys, plane, span) in zip(types or ['shed'] * len(parts), parts)], 20.0, 0.0)
+                                   for t, (polys, plane, span) in zip(types or ['shed'] * len(parts), parts)], 0.0, -2.0)
         self.assertIsNotNone(made)
-        self.assertEqual(shape.problems(rings, made, 20.0, 0.0), [])
+        self.assertEqual(shape.problems(rings, made, 0.0, -2.0), [])
         return made
 
     def test_plane_that_leaves_what_was_seen_stays_flat(self):
@@ -278,6 +316,22 @@ class Built(unittest.TestCase):
         self.assertEqual(len(list(faces_of(made))), 2)
         self.assertNotIn(900, made['v'][2::3])
 
+    def test_the_tip_cut_off_a_levelled_plane_is_not_a_face_of_its_own(self):
+        corners = [(0, 0), (10, 0), (10.4, 3), (10, 6), (0, 6)]
+        made = self.build(corners, ([corners], (5, 0.3, 0), (5, 8)))
+        self.assertEqual(len(list(faces_of(made))), 1)
+
+    def test_no_roof_is_lower_than_a_door(self):
+        made = self.build(rect(0, 0, 10, 6), ([rect(0, 0, 5, 6)], (1.6, 0, 0), (1.6, 1.6)),
+                          ([rect(5, 0, 10, 6)], (6, 0, 0), (6, 6)), types=['flat', 'flat'])
+        self.assertEqual(min(made['v'][2::3]), 240)
+
+    def test_a_low_roof_may_be_under_a_door_also_below_the_worlds_zero(self):
+        rings = [ring(rect(0, 0, 10, 6))]
+        parts = [{'type': 'flat', 'faces': [(Polygon(rect(0, 0, 10, 6)), (-5, 0, 0))], 'range': (-5, -5)}]
+        made = shape.build(rings, parts, -6.0, -7.0, 0)
+        self.assertEqual(set(made['v'][2::3]), {-500})
+
     def test_outer_edge_does_not_double_back(self):
         # a face corner a hair off a slanted wall, inside it, and another a hair outside further along
         self.build([(0, 0), (30, 31), (0, 31)],
@@ -294,6 +348,16 @@ class Extrapolation(unittest.TestCase):
         for poly, (a, b, c) in part['faces']:
             for x, z in poly.exterior.coords:
                 self.assertTrue(4.5 - 0.01 <= a + b * x + c * z <= 6.5 + 0.01)
+
+
+class Unseen(unittest.TestCase):
+    def test_a_part_with_a_few_strays_takes_the_height_beside_it(self):
+        x, z = [a.ravel() for a in np.meshgrid(np.arange(0.5, 15), np.arange(0.5, 10))]
+        cells = fit.Cells(np.r_[x, 18, 21], np.r_[z, 4, 6], np.r_[np.full(len(x), 6.0), 2.0, 9.0])
+        seen = fit.Piece(cells, shapely.box(0, 0, 15, 10), np.arange(len(x)))
+        bare = fit.Piece(cells, shapely.box(15, 0, 24, 10), np.array([len(x), len(x) + 1]))
+        out = fit.fill_unseen(cells, [seen, bare], 1.0)
+        self.assertEqual((out[1].model['type'], out[1].model['e'], len(out[1].idx)), ('flat', 6.0, 0))
 
 
 class Download(unittest.TestCase):

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import shapely
+from scipy.spatial import cKDTree
 from shapely.geometry import Polygon
 
 import fit
@@ -27,6 +28,23 @@ HOUSE_LIKE = {'house', 'detached', 'semidetached_house', 'bungalow', 'terrace', 
 RULE_LIMIT = 400     # m2: a bigger building than this is never guessed at
 SMALL = 250          # m2
 OPEN_GROUND = 0.4    # share of a big outline: more than this and the building there now was not there then
+UNDER_DOOR = {'garage', 'garages', 'carport', 'shed', 'roof', 'parking', 'greenhouse'}   # these may be lower than a door
+CANOPY_RISE = 2.0    # m above the lower roof: a return this high may be the top of a tree
+CANOPY_SHARE = 0.2   # of the returns round it: more than this from pulses that went on and it is leaves, not a roof
+
+
+def leaves_of_trees(pts, roof):
+    """Which of the roof returns are a tree's. A roof sends one echo back per pulse; leaves let part of the pulse on,
+    so round a return in a tree much of what is at its height and above came from pulses that also went further."""
+    y = pts['y']
+    high = np.flatnonzero(roof & (y > np.percentile(y[roof], 25) + CANOPY_RISE)) if roof.any() else []
+    out = np.zeros(len(y), bool)
+    if len(high):
+        at = np.c_[pts['x'], pts['z']]
+        for i, near in zip(high, cKDTree(at).query_ball_point(at[high], 1.0)):
+            above = np.array(near)[y[near] > y[i] - 1.0]
+            out[i] = (~pts['last'][above]).mean() > CANOPY_SHARE
+    return out
 
 
 def roof_points(building, outline, pts):
@@ -38,6 +56,8 @@ def roof_points(building, outline, pts):
     inside = shapely.contains_xy(inner, x, z) & pts['last']
     ground = float((agl[inside] < 1.0).mean()) if inside.any() else 1.0
     roof = inside & (agl > 2.0)
+    if building['k'] != 'greenhouse':    # glass lets the pulse through as leaves do
+        roof &= ~leaves_of_trees(pts, roof)
     x, z, y = x[roof], z[roof], y[roof]
     x0, z0, x1, z1 = inner.bounds
 
@@ -94,7 +114,8 @@ def measure(entry, cells):
 
 
 def entry_of(building, parts, source):
-    made = shape.build(building['rings'], parts, building['y'], building['y0'])
+    door = 0 if building['k'] in UNDER_DOOR else shape.DOOR
+    made = shape.build(building['rings'], parts, building['y'], building['y0'], door)
     if made is None or shape.problems(building['rings'], made, building['y'], building['y0']):
         return None
     if max(made['v'][2::3]) < (building['y'] + 1.5) * 100:
@@ -153,7 +174,8 @@ def roof_for(building, pts):
         ridge = building['y'] + building['h']
         if not missing and len(y) >= 12:
             seen = float(np.percentile(y, 95))
-            if building['y'] + 2.5 <= seen <= building['y'] + max(12, 2 * building['h']):
+            # a height far over the map's on a building the fit gave up on is more likely a tree than a ridge
+            if building['y'] + 2.5 <= seen <= building['y'] + max(building['h'] + 3, 1.5 * building['h']):
                 ridge = seen
         lowest = building['y0'] + 1.5
         entry = entry_of(building, fit.rule_parts(outline, max(ridge, lowest + 0.5), building['y'], lowest), 'rule')

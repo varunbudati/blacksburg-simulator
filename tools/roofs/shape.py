@@ -12,6 +12,7 @@ TINY_WIDTH = 5.0       # dm: and so do slivers
 STEP = 25              # cm: a lower step than this is noise, not a step
 OVERRUN = 0.1          # m a plane may pass what the scan saw before it is levelled off: one step of the grid on a slope
 LOWEST = 150           # cm above the lowest ground
+DOOR = 240             # cm above the building's base: a roof with walls under it is no lower than a door
 HIGHEST = 7000         # cm above the building's base
 
 
@@ -403,9 +404,9 @@ def drop_straight_points(faces, rings):
             return faces
 
 
-def heights(faces, y, y0):
+def heights(faces, y, y0, door):
     """The height in cm of every corner of every face."""
-    low, high = round(y0 * 100) + LOWEST, round(y * 100) + HIGHEST
+    low, high = lowest_roof(y, y0, door), round(y * 100) + HIGHEST
     out = [None] * len(faces)
     for k, f in enumerate(faces):
         if f.label[0] == 'flat':
@@ -439,31 +440,39 @@ def heights(faces, y, y0):
     return [[int(min(max(round(h), low), high)) for h in hs] for hs in out]
 
 
-def build(rings, parts, y, y0):
+def lowest_roof(y, y0, door):
+    """The lowest (cm) a corner may be made: clear of the ground, and `door` cm over the base."""
+    clear = round(y0 * 100) + LOWEST
+    return max(clear, round(y * 100) + door) if door else clear
+
+
+def build(rings, parts, y, y0, door=DOOR):
     """The roof in its exact form, or None. parts: [{'type', 'faces': [(polygon, (a, b, c))], 'range': (lo, hi)}],
     in metres, each plane being y = a + b x + c z."""
-    made = exact(rings, parts, y, y0)
+    made = exact(rings, parts, y, y0, door)
     if made and problems(rings, made, y, y0):
         # the grid can leave a sliver just outside a slanted wall, and without it the outer edge doubles back round it
-        made = exact(rings, parts, y, y0, 1.0)
+        made = exact(rings, parts, y, y0, door, 1.0)
     return made
 
 
-def exact(rings, parts, y, y0, reach=0.0):
+def exact(rings, parts, y, y0, door, reach=0.0):
     sources = [(poly, (n, plane)) for n, part in enumerate(parts) for poly, plane in part['faces']]
     faces = labelled_faces(rings, sources, reach)
     if not faces:
         return None
     # what each part may reach, inside what a roof may reach at all
-    low, high = (round(y0 * 100) + LOWEST) / 100, (round(y * 100) + HIGHEST) / 100
+    low, high = lowest_roof(y, y0, door) / 100, (round(y * 100) + HIGHEST) / 100
     spans = [tuple(min(max(h, low), high) for h in part['range']) for part in parts]
     faces = hold(rings, absorb_tiny(faces), spans, reach)
     if not faces:
         return None
+    # levelling a plane off can leave the tip it cut as a needle of its own, standing metres over what is beside it
+    faces = absorb_tiny(faces)
     level_flats(faces)
     faces = join_alike(faces)
     faces = drop_straight_points(faces, rings)
-    tall = heights(faces, y, y0)
+    tall = heights(faces, y, y0, door)
 
     index, v, made = {}, [], []
     for f, hs in zip(faces, tall):

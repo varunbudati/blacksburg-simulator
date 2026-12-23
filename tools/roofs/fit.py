@@ -10,6 +10,9 @@ CLIP = 1.2          # m: a return further off than this counts no more (trees, p
 PENALTY = {'flat': 1.0, 'shed': 1.12, 'gable': 1.1, 'hip': 1.18}    # a simpler roof wins unless a busier one is clearly better
 PART_COST = 10.0    # what a part must save, in summed squared metres, to be worth its walls
 OFF_ANGLE = 5.0     # degrees: a wall further from the main direction than this is at an angle to it
+UNSEEN = 0.2        # of a part's squares: fewer of them with a return and its own heights mean nothing
+STRIP_WIDTH = 3.5   # m: a part along an outer wall, narrower than this...
+STRIP_RISE = 4.0    # m: ...and this much higher than all beside it, is what a neighbour's roof or a tree leaves
 
 
 # ---------- one roof over one area ----------
@@ -418,10 +421,50 @@ def level(leaves):
     return leaves
 
 
+def beside(leaves, a):
+    """The other parts that share a metre or more with a, the longest shared edge first."""
+    near = [(shared(a.poly, b.poly), k, b) for k, b in enumerate(leaves) if b is not a and a.poly.distance(b.poly) < 0.05]
+    return [b for length, _, b in sorted(near, key=lambda q: (-q[0], q[1])) if length >= 1.0]
+
+
+def under(cells, a, b):
+    """a carried on as flat roof from its neighbour b, at b's eaves; a's own returns are left out."""
+    h = b.model['e']
+    return Piece(cells, a.poly, np.arange(0), {'type': 'flat', 'e': h, 'r': h, 'bb': bbox(a.poly)})
+
+
+def fill_unseen(cells, leaves, cell):
+    """A part the scan hardly saw takes the height beside it: a few stray returns would put it anywhere."""
+    def seen(l):
+        return len(l.idx) >= UNSEEN * l.poly.area / (cell * cell)
+
+    for i, a in enumerate(leaves):
+        if not seen(a):
+            near = [b for b in beside(leaves, a) if seen(b)]
+            if near:
+                leaves[i] = under(cells, a, near[0])
+    return leaves
+
+
+def drop_strips(cells, outline, leaves):
+    """Takes down narrow high strips along the outer walls."""
+    def height(l):
+        return float(np.median(cells.y[l.idx])) if len(l.idx) else l.model['e']
+
+    for i, a in enumerate(leaves):
+        near = beside(leaves, a)
+        if (near and thickness(a.poly) < STRIP_WIDTH and a.poly.exterior.distance(outline.boundary) < 0.05
+                and a.poly.exterior.intersection(outline.boundary.buffer(0.05)).length >= 2.0
+                and height(a) > max(height(b) for b in near) + STRIP_RISE):
+            leaves[i] = under(cells, a, near[0])
+    return leaves
+
+
 def finish(cells, poly, leaves, cell):
     leaves = absorb_slivers(cells, join_like(cells, leaves))
     leaves = raise_blocks(cells, poly, leaves, cell)
-    return level(absorb_slivers(cells, leaves))
+    leaves = level(absorb_slivers(cells, leaves))
+    return fill_unseen(cells, drop_strips(cells, poly, leaves), cell)
 
 
 def fit_piece(cells, poly, cell):
