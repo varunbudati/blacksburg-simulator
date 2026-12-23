@@ -224,8 +224,16 @@ const bed = s => {
   const front = BED_FRONT[s > 0 ? 0 : 1], out = a => stairB(a) - STAIR_HALF - KERB - 0.02;
   return [[front, s * 3.2], [front, s * out(front)], [0, s * out(0)], [0, s * 3.2]];
 };
-// The height of the earth in a bed, over the paving and over the ground.
-const soilOf = (L, plan) => Math.max(FORECOURT, L.sample(plan, Math.max)) + 0.12;
+// The earth of a bed lies just over the paving and the ground: low at its front, and rising toward the chapel as the
+// ground does. Given as the height at a.
+function soilOf(L, plan) {
+  const front = plan[0][0], back = 0;
+  const over = a => Math.max(FORECOURT, L.sample([[a, plan[0][1]], [a, plan[1][1]], [a, plan[1][1]], [a, plan[0][1]]], Math.max)) + 0.12;
+  const h0 = over(front);
+  // high enough that the ground halfway does not come through
+  const h1 = Math.max(over(back), 2 * over((front + back) / 2) - h0);
+  return a => lerp(h0, h1, (a - front) / (back - front));
+}
 // The clumps of planting on a bed: along a from and to, across |b| from and to, and how high over the soil. The first
 // three stand against the chapel; the two in front are lower.
 const CLUMPS = [[-1.5, -0.12, 3.35, 4.95, 0.45], [-1.35, -0.12, 5.3, 7.2, 0.37], [-1.6, -0.12, 7.55, 8.8, 0.43],
@@ -279,7 +287,7 @@ function collision({ heightAt }) {
     for (const p of PYLONS) rings.push(ringOf(pylonPlan(s, p)));
     for (let i = 0; i < 3; i++) rings.push(low(ringOf(courtWall(s, i)), COURT + 0.8, COURT - 1.2));
     rings.push(low(ringOf(returnWall(s)), PARAPET, TERRACE - 1));
-    rings.push(low(ringOf(bed(s)), soilOf(L, bed(s)) + 0.5));
+    rings.push(low(ringOf(bed(s)), soilOf(L, bed(s))(0) + 0.5));
     for (const { plan, top } of END_BACK(s, L.G)) rings.push(low(ringOf(plan), top, top - 2.4));
     rings.push(low(ringOf(LANDING_KERB(s)), FORECOURT + 0.3));
   }
@@ -684,12 +692,20 @@ function forecourt(M, C, L) {
   for (const s of [-1, 1]) {
     const plan = bed(s), front = plan[0][0];
     const soil = soilOf(L, plan);
-    solid(M, plan, L.sample(plan, Math.min) - 0.2, soil, { tones: [C.hedge], course: 0.4, length: 0.8, spread: 0.22, cap: C.soil });
+    const h0 = L.sample(plan, Math.min) - 0.2, corners = plan.map(([a, b]) => at([a, b], soil(a)));
+    plan.forEach((p, i) => {
+      const j = (i + 1) % plan.length, q = plan[j], [ca, cb] = middle(plan);
+      let na = q[1] - p[1], nb = p[0] - q[0];
+      if (na * (p[0] - ca) + nb * (p[1] - cb) < 0) { na = -na; nb = -nb; }
+      M.poly([at(p, h0), at(q, h0), corners[j], corners[i]], way(na, nb), C.soil);
+    });
+    M.poly(corners, way(soil(front) - soil(0), 0, -front), C.soil);
     CLUMPS.forEach(([a0, a1, b0, b1, high], i) => {
       const from = a0 === null ? front + 0.25 : a0, tone = shaded(C.hedge, 0.3, hash(i, s + 2, 31));
       // no two of its corners quite square
       const skew = k => 0.22 * hash(i, k, s + 5);
-      clump(M, [[from + skew(0), s * (b0 + skew(1))], [a1, s * (b0 + skew(2) / 2)], [a1, s * (b1 - skew(3) / 2)], [from + skew(4), s * (b1 - skew(5))]], soil, soil + high, tone);
+      const stand = soil((from + a1) / 2);
+      clump(M, [[from + skew(0), s * (b0 + skew(1))], [a1, s * (b0 + skew(2) / 2)], [a1, s * (b1 - skew(3) / 2)], [from + skew(4), s * (b1 - skew(5))]], soil(from), stand + high, tone);
     });
   }
   for (const plan of BENCHES) {

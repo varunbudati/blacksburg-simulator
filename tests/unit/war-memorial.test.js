@@ -641,5 +641,11 @@ test('the planting beside the chapel door is low and broken into clumps', () => 
     assert.ok(clumps >= 3, `side ${s}: ${clumps} clumps`);
     // chamfered: the tops are not flat from edge to edge
     assert.ok(heights.some(h => h - soil > 0.2 && h - soil < 0.3), `side ${s}: a sloping shoulder`);
+    // the bed's front edge is low, though the ground behind it rises
+    for (let b = 3.6; b < 8.5; b += 0.5) {
+      const [x, z] = toWorld(s > 0 ? -3.62 : -3.87, s * b);
+      const edge = drawnUnder(x, 20, z) - Math.max(FORECOURT, store.heightAt(x, z));
+      assert.ok(edge > 0 && edge <= 0.3, `side ${s}: the front edge stands ${edge.toFixed(2)} at b ${b}`);
+    }
   }
 });
