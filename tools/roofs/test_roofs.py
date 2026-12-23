@@ -176,6 +176,14 @@ class Fitted(unittest.TestCase):
         self.assertIsNone(entry)
         self.assertTrue(info['why'])
 
+    def test_half_of_a_big_outline_was_open_ground(self):
+        # a newer building on the site of a smaller one: the old roof must not be taken for the new one
+        corners = rect(0, 0, 40, 20)
+        pts = scatter(corners, lambda x, z: np.where(x < 18, 9.0, 0.0))
+        entry, info = make.roof_for(building(corners, kind='university', h=16), pts)
+        self.assertIsNone(entry)
+        self.assertIn('open ground', info['why'])
+
     def test_slanted_outline(self):
         a = math.radians(23.7)
 

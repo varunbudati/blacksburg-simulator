@@ -26,6 +26,7 @@ HOUSE_LIKE = {'house', 'detached', 'semidetached_house', 'bungalow', 'terrace', 
               'church', 'chapel', 'synagogue', 'barn', 'stable', 'cowshed', 'farm_auxiliary'}
 RULE_LIMIT = 400     # m2: a bigger building than this is never guessed at
 SMALL = 250          # m2
+OPEN_GROUND = 0.4    # share of a big outline: more than this and the building there now was not there then
 
 
 def roof_points(building, outline, pts):
@@ -135,9 +136,13 @@ def roof_for(building, pts):
     info.update(stats)
     y = cells[2]
     missing = len(y) < 8 or (stats['cover'] < 0.35 and stats['ground'] > 0.5)
+    # a newer building on the site of an older one; glass lets the laser through, so greenhouses are not judged so
+    replaced = building['area'] >= RULE_LIMIT and stats['ground'] > OPEN_GROUND and building['k'] != 'greenhouse'
     entry = measured = None
     if missing:
         info['why'] = 'not in the scan'
+    elif replaced:
+        info['why'] = f"{stats['ground']:.0%} of the outline was open ground in the scan"
     else:
         entry, measured = fitted(building, outline, cells, cell)
         if entry is None:
