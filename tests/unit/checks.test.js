@@ -146,7 +146,7 @@ function quad() {
   assert.ok(index >= 0, 'the tile has a plain four-cornered building');
   const { meta, arrays } = readPack(readFileSync(join(copy, FAR)));
   const { tx0, tz0, tx1 } = meta.tileRange;
-  return { index, box: arrays.tileStart[(-1 - tz0) * (tx1 - tx0 + 1) + (-1 - tx0)] + index };
+  return { index, roofed: Boolean(t.b[index].f), box: arrays.tileStart[(-1 - tz0) * (tx1 - tx0 + 1) + (-1 - tx0)] + index };
 }
 
 // Gives that building a roof in two flat halves, cut corner to corner: the first at 6 m, the second at 4 m. The far box
@@ -169,11 +169,14 @@ function roofed(tileFile, farFile, change = () => {}, top) {
 
 test('check:data accepts a good roof and counts it', () => {
   const saved = [TILE, FAR].map((f) => readFileSync(join(copy, f)));
+  const roofs = (r) => Number(r.stdout.match(/roofs: (\d+) /)[1]);
+  // the shipped data has its own roofs, perhaps on this building too
+  const before = roofs(run('check-data.mjs')), more = quad().roofed ? 0 : 1;
   try {
     roofed(join(copy, TILE), join(copy, FAR));
     const r = run('check-data.mjs');
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /roofs: 1 /);
+    assert.equal(roofs(r), before + more);
   } finally {
     [TILE, FAR].forEach((f, i) => writeFileSync(join(copy, f), saved[i]));
   }
