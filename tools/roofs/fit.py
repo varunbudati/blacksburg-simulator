@@ -8,6 +8,7 @@ from shapely.ops import split, unary_union
 
 CLIP = 1.2          # m: a return further off than this counts no more (trees, pipes, plant on the roof)
 PENALTY = {'flat': 1.0, 'shed': 1.12, 'gable': 1.1, 'hip': 1.18}    # a simpler roof wins unless a busier one is clearly better
+PART_COST = 10.0    # what a part must save, in summed squared metres, to be worth its walls
 OFF_ANGLE = 5.0     # degrees: a wall further from the main direction than this is at an angle to it
 
 
@@ -215,7 +216,7 @@ def join_like(cells, leaves):
                 if poly is None:
                     continue
                 joined = Piece(cells, poly, np.union1d(a.idx, b.idx))
-                limit = max(3.0, 0.14 * (a.cost + b.cost))
+                limit = max(PART_COST, 0.14 * (a.cost + b.cost))
                 extra = joined.cost - a.cost - b.cost
                 if extra < limit and (best is None or extra / limit < best[0]):
                     best = (extra / limit, (i, j), joined)
@@ -308,7 +309,8 @@ def rectangles_of_misfit(cells, leaves, cell, off):
             if len(members) >= 20:
                 found.append((members, labels == c))
     found.sort(key=lambda q: -np.minimum(res[q[0]] ** 2, CLIP ** 2).sum())
-    for members, mask in found:
+
+    def rectangle(members, mask):
         u, v = cells.u[members], cells.v[members]
         r = [np.percentile(u, 1) - cell / 2, np.percentile(v, 1) - cell / 2,
              np.percentile(u, 99) + cell / 2, np.percentile(v, 99) + cell / 2]
@@ -316,6 +318,27 @@ def rectangles_of_misfit(cells, leaves, cell, off):
             yield r
         i0, j0, i1, j1 = largest_rectangle(mask)
         yield [u0 + i0 * cell, v0 + j0 * cell, u0 + i1 * cell, v0 + j1 * cell]
+
+    for members, mask in found:
+        yield from rectangle(members, mask)
+    # blocks of several heights that touch make one odd shape: take them one height at a time
+    for members, _ in found:
+        left = members
+        for _ in range(4):
+            if len(left) < 20:
+                break
+            count, edge = np.histogram(cells.y[left], bins=np.arange(cells.y[left].min(), cells.y[left].max() + 1.2, 0.6))
+            mode = edge[np.argmax(count)] + 0.3
+            near = np.abs(cells.y[left] - mode) < 0.6
+            level_, left = left[near], left[~near]
+            grid = np.zeros((iv.max() + 1, iu.max() + 1), bool)
+            grid[iv[level_], iu[level_]] = True
+            grid = binary_opening(binary_closing(np.pad(grid, 2), np.ones((3, 3))), np.ones((2, 2)))[2:-2, 2:-2]
+            labels, n = label(grid)
+            for c in range(1, n + 1):
+                part_ = level_[labels[iv[level_], iu[level_]] == c]
+                if len(part_) >= 20:
+                    yield from rectangle(part_, labels == c)
 
 
 def raise_blocks(cells, poly, leaves, cell, rounds=45):
@@ -393,21 +416,26 @@ def level(leaves):
     return leaves
 
 
+def finish(cells, poly, leaves, cell):
+    leaves = absorb_slivers(cells, join_like(cells, leaves))
+    leaves = raise_blocks(cells, poly, leaves, cell)
+    return level(absorb_slivers(cells, leaves))
+
+
 def fit_piece(cells, poly, cell):
-    """The parts of the roof over one area whose walls run one way."""
+    """The parts of the roof over one area whose walls run one way. Two ways of starting are tried: cutting the area
+    where the heights ask for it, and one roof over each rectangle of the footprint with blocks standing on it. The one
+    that is closer for its number of parts wins."""
     if len(cells.u) == 0:
         return []
     most = int(poly.area / 35) + 1 if poly.area >= 400 else int(poly.area / 60) + 1
     budget = [max(1, min(48, most))]
-    leaves = []
-    for q in without_holes(poly):
-        for p, i in cut_tree(cells, q, cells.inside(q), budget):
-            leaves.append(Piece(cells, p, i))
-    leaves = join_like(cells, leaves)
-    leaves = absorb_slivers(cells, leaves)
-    leaves = raise_blocks(cells, poly, leaves, cell)
-    leaves = absorb_slivers(cells, leaves)
-    return level(leaves)
+    cut = [Piece(cells, p, i) for q in without_holes(poly) for p, i in cut_tree(cells, q, cells.inside(q), budget)]
+    found = [finish(cells, poly, cut, cell)]
+    if most > 1:
+        plain = [Piece(cells, q, cells.inside(q)) for q in rectangles(poly, 12)]
+        found.append(finish(cells, poly, plain, cell))
+    return min(found, key=lambda leaves: sum(l.cost for l in leaves) + PART_COST * len(leaves))
 
 
 # ---------- walls that run at different angles ----------
