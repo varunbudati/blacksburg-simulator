@@ -8,8 +8,9 @@ export default defineConfig({
   timeout: 90_000,
   reporter: 'list',
   // The tests share one CPU-bound software renderer and two depend on real-time retries: parallel workers only slow them.
+  // CI runs side by side on separate machines instead (--shard), which divides by test only when fullyParallel is on.
   workers: 1,
-  fullyParallel: false,
+  fullyParallel: !!process.env.CI,
   use: { baseURL: external ? (external.endsWith('/') ? external : external + '/') : 'http://localhost:4173/' },
   webServer: external ? undefined : {
     command: 'npm run preview -- --port 4173 --strictPort',
