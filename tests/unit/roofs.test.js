@@ -201,6 +201,22 @@ test('rule 3: an extra point 1 dm off the line is allowed', () => {
   assert.deepEqual(roofProblems(c.rings, c.f, Y, Y0), []);
 });
 
+test('rule 3: the extra points of a side go forward', () => {
+  // flat, 10 m by 6 m: along the north side the edge goes to 6 m, back to 5 m and on
+  const rings = [[0, 0, 100, 0, 100, 60, 0, 60]];
+  const f = { v: V([0, 0, 300], [60, 0, 300], [50, 1, 300], [100, 0, 300], [100, 60, 300], [0, 60, 300]), f: [[0, 1, 2, 3, 4, 5]] };
+  const found = roofProblems(rings, f, Y, Y0);
+  assert.equal(found.length, 1, JSON.stringify(found));
+  assert.match(found[0], /^rule 3: .*turn back/);
+});
+
+test('rule 3: a jog of less than half a decimetre back is what the grid may do', () => {
+  // the north side rises 1 in 3; from (30, 11) to (30, 10) is 0.3 dm back along it
+  const rings = [[0, 0, 90, 30, 90, 90, 0, 90]];
+  const f = { v: V([0, 0, 300], [30, 11, 300], [30, 10, 300], [90, 30, 300], [90, 90, 300], [0, 90, 300]), f: [[0, 1, 2, 3, 4, 5]] };
+  assert.deepEqual(roofProblems(rings, f, Y, Y0), []);
+});
+
 test('rule 4: the faces add up to the outline within 1%', () => {
   // 10 m by 0.4 m, with a point 1 dm inside the north side: within rule 3, but an eighth of the area is gone
   const rings = [[0, 0, 100, 0, 100, 4, 0, 4]];

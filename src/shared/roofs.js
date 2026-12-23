@@ -193,6 +193,24 @@ export function lowestRoofOver(roof, gap) {
   return low;
 }
 
+// The rings where the outer edges turn back along a side of the outline by more than half a decimetre, measured along
+// that side: the wall would overlap itself there. Less is what the grid may jog.
+function turnedBack(loops, rings) {
+  return loops.flatMap((loop, k) => {
+    const ring = rings[k];
+    let side = -1, done = 0; // how far along this side the loop has come
+    const turns = loop.some((e) => {
+      if (e.side !== side) { side = e.side; done = 0; }
+      const i = 2 * side, j = (i + 2) % ring.length, dx = ring[j] - ring[i], dz = ring[j + 1] - ring[i + 1];
+      const along = (e.x1 - ring[i]) * dx + (e.z1 - ring[i + 1]) * dz; // times the side's length, so it stays whole
+      const goesBack = along < done && 4 * (done - along) ** 2 > dx * dx + dz * dz;
+      done = along;
+      return goesBack;
+    });
+    return turns ? [k] : [];
+  });
+}
+
 // -- the rules ------------------------------------------------------------------------------
 
 const whole = (list) => Array.isArray(list) && list.every(Number.isInteger);
@@ -250,7 +268,8 @@ export function roofProblems(rings, f, y, y0) {
   }
 
   // 3. the outer edges are one loop per ring of the outline
-  const { lost, left } = ringLoops(edges, rings);
+  const { loops, lost, left } = ringLoops(edges, rings);
+  for (const k of turnedBack(loops, rings)) found.push(`rule 3: the outer edges turn back along ring ${k} of the outline`);
   for (const k of lost) found.push(`rule 3: the outer edges do not follow ring ${k} of the outline`);
   if (!lost.length && left) found.push(`rule 3: ${left} outer edges are not on the outline`);
 
