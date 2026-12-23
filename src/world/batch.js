@@ -29,6 +29,8 @@ export class Batch {
     const d = (uy * vz - uz * vy) * N[i] + (uz * vx - ux * vz) * N[i + 1] + (ux * vy - uy * vx) * N[i + 2];
     if (d < 0) this.I.push(a, c, b); else this.I.push(a, b, c);
   }
+  // A triangle whose corners go clockwise on a north-up map, as a roof face's do: front side up.
+  roofTri(a, b, c) { this.I.push(a, c, b); }
   quad(a, b, c, d) { this.tri(a, b, c); this.tri(a, c, d); }
   get empty() { return this.I.length === 0; }
   mesh(material) {

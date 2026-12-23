@@ -9,19 +9,31 @@ import { clipRing, passageReach, pointInRing, ringArea, ringCentroid } from './p
 
 const LOW = 150, HIGH = 7000; // cm: lowest vertex above the lowest ground, highest above the record's y
 
-// The edges of every face, each in the direction its face runs.
+// A number for a point seen from above. Numbers, not strings: every building of a tile is decoded as it streams in.
+// Exact for whole x and z up to 2^20 either way, which is far more than a tile.
+const spot = (x, z) => x * 2097152 + z;
+
+// The edges of every face, each in the direction its face runs. p and q number its two ends as seen from above.
 function faceEdges({ v, f }) {
-  const out = [];
+  const out = [], numbers = new Map();
+  const number = (x, z) => {
+    const at = spot(x, z);
+    let n = numbers.get(at);
+    if (n === undefined) numbers.set(at, (n = numbers.size));
+    return n;
+  };
+  const at = new Array(v.length / 3);
   f.forEach((face, i) => face.forEach((a, n) => {
     const b = face[(n + 1) % face.length];
-    out.push({ x0: v[3 * a], z0: v[3 * a + 1], y0: v[3 * a + 2], x1: v[3 * b], z1: v[3 * b + 1], y1: v[3 * b + 2], face: i });
+    const p = (at[a] ??= number(v[3 * a], v[3 * a + 1])), q = (at[b] ??= number(v[3 * b], v[3 * b + 1]));
+    out.push({ x0: v[3 * a], z0: v[3 * a + 1], y0: v[3 * a + 2], x1: v[3 * b], z1: v[3 * b + 1], y1: v[3 * b + 2], face: i, p, q });
   }));
   return out;
 }
 
 // Edges by their ends as seen from above, so that the face on the other side of e is at .get(back(e)).
-const ahead = (e) => `${e.x0},${e.z0},${e.x1},${e.z1}`;
-const back = (e) => `${e.x1},${e.z1},${e.x0},${e.z0}`;
+const ahead = (e) => e.p * 2097152 + e.q;
+const back = (e) => e.q * 2097152 + e.p;
 const byEnds = (edges) => new Map(edges.map((e) => [ahead(e), e]));
 
 // The sign says which side of the line a to b the point p is on.
@@ -48,7 +60,7 @@ function ringLoops(edges, rings) {
   let left = 0;
   for (const e of edges) {
     if (all.has(back(e))) continue;
-    const key = `${e.x0},${e.z0}`;
+    const key = spot(e.x0, e.z0);
     if (!from.has(key)) from.set(key, []);
     from.get(key).push(e);
     left++;
@@ -61,7 +73,7 @@ function ringLoops(edges, rings) {
       let x = ax, z = az;
       while (x !== bx || z !== bz) {
         // where two parts of the outline touch there are two ways on: take the one along this side
-        const ways = from.get(`${x},${z}`) ?? [];
+        const ways = from.get(spot(x, z)) ?? [];
         let at = -1, off = Infinity;
         ways.forEach((e, n) => {
           const d = Math.abs(turn(ax, az, bx, bz, e.x1, e.z1));

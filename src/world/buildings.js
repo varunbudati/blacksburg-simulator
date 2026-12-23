@@ -85,7 +85,7 @@ function addBuilding(B, rec, lv) {
   const outer = rings[0], j = hash(rec.id);
   const lift = j * 0.05; // roofs differ by up to 5 cm, so overlapping footprints do not flicker
   const T = rec.top + lift;
-  const facades = rec.roof ? facadesOf(rec.roof) : null;
+  const facades = rec.roof ? facadesOf(rec.roof, rec.base) : null;
   const { wallCol, style } = look(rec.id, rec.kind, (facades ? facades.height : rec.top) - base, lv);
   // A passage the streamer gave no ceiling (no ground heights were known): its clear height above the pad.
   const over = g => (rec.roof && lowestRoofOver(rec.roof, g)) ?? rec.top;

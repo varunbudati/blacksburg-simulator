@@ -12,6 +12,8 @@ const PITCH_WALL = 1;      // m: along a sloping neighbour a parapet needs a rea
 const PITCH_SHARE = 0.2;   // of a flat part's edge: more than this running into sloping faces makes it part of a pitched roof
 const CLIPPED = 2.5;       // m: a level stretch this short between the rakes of a gable is the gable's clipped top
 const PART_WALL_H = 3.2, PART_WALL_L = 6; // m: a wall between two parts that is this high and long has windows
+const LOW_EAVE = 3.2;      // m above the base: a facade that ends lower than this may have no room for a window...
+const TALL_END = 4.5;      // m above the base: ...and a sloping wall that climbs past this is too much to leave bare
 
 // -- triangles of one face ------------------------------------------------------------------
 
@@ -239,28 +241,43 @@ function drawParapets(B, regions, lift, base, trim) {
 
 // -- walls along the outline ----------------------------------------------------------------
 
+// The edges of an outline loop. One that climbs from very low to high up is cut where it passes LOW_EAVE, so that its
+// low end cannot take the windows off the high part and off the walls that share its facade.
+function loopEdges(loop, base) {
+  const n = loop.side.length, out = [], cut = base + LOW_EAVE;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, [y0, y1] = loop.y[i];
+    const e = { x0: loop.xz[2 * i], z0: loop.xz[2 * i + 1], x1: loop.xz[2 * j], z1: loop.xz[2 * j + 1], y0, y1, face: loop.face[i], side: loop.side[i] };
+    if (Math.min(y0, y1) < cut - SHARE && Math.max(y0, y1) > base + TALL_END) {
+      const t = (cut - y0) / (y1 - y0), x = e.x0 + (e.x1 - e.x0) * t, z = e.z0 + (e.z1 - e.z0) * t;
+      out.push({ ...e, x1: x, z1: z, y1: cut }, { ...e, x0: x, z0: z, y0: cut });
+    } else out.push(e);
+  }
+  return out;
+}
+
 // The stretches of each loop that share one facade: neighbours on the same side of the outline that stand on one eave.
 // A level edge belongs to it when its height is within SHARE of the eave. A sloping one (the edge of a gable) belongs to
 // whatever it rises from without a step, so that a gable over several roof faces has one facade under it.
-function facadeGroups(roof) {
+function facadeGroups(roof, base) {
   const groups = [];
   for (const loop of roof.loops) {
-    const n = loop.side.length;
     let g = null;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n, [y0, y1] = loop.y[i], low = Math.min(y0, y1), sloped = Math.abs(y1 - y0) > SHARE;
-      const e = { x0: loop.xz[2 * i], z0: loop.xz[2 * i + 1], x1: loop.xz[2 * j], z1: loop.xz[2 * j + 1], y0, y1, face: loop.face[i], sloped };
-      const length = Math.hypot(e.x1 - e.x0, e.z1 - e.z0);
+    for (const e of loopEdges(loop, base)) {
+      const { y0, y1 } = e, low = Math.min(y0, y1), sloped = Math.abs(y1 - y0) > SHARE;
+      e.sloped = sloped;
+      const length = Math.hypot(e.x1 - e.x0, e.z1 - e.z0), bare = low < base + LOW_EAVE - SHARE;
       let join = false;
-      if (g && g.side === loop.side[i]) {
+      // a wall with room for windows never shares a facade with one that may have none
+      if (g && g.side === e.side && g.bare === bare) {
         const continuous = Math.abs(g.edges.at(-1).y1 - y0) <= SHARE;
         if (sloped) join = continuous && (low >= g.eave - SHARE || g.edges.every((o) => o.sloped));
-        else join = Math.abs(low - g.eave) <= SHARE;
+        else join = continuous && Math.abs(low - g.eave) <= SHARE;
         // the short flat top of a gable is part of the gable: its own cornice would be a stub in the air
         if (!join && !sloped && continuous && low > g.eave && length < CLIPPED && g.edges.at(-1).sloped) { e.sloped = true; join = true; }
       }
       if (!join) {
-        g = { side: loop.side[i], eave: low, length: 0, edges: [] };
+        g = { side: e.side, bare, eave: low, length: 0, edges: [] };
         groups.push(g);
       }
       g.eave = Math.min(g.eave, low);
@@ -330,7 +347,9 @@ function partRuns(steps) {
   const from = new Map(tall.map((s) => [at(s.x0, s.z0), s]));
   const straight = (a, b) => {
     const ax = a.x1 - a.x0, az = a.z1 - a.z0, bx = b.x1 - b.x0, bz = b.z1 - b.z0;
-    return ax * bx + az * bz > 0.995 * Math.hypot(ax, az) * Math.hypot(bx, bz) && Math.abs(Math.max(...a.lo) - Math.max(...b.lo)) <= SHARE;
+    // a step at the top needs its own bays as much as one at the foot does, or it would cut a window in half
+    return ax * bx + az * bz > 0.995 * Math.hypot(ax, az) * Math.hypot(bx, bz) && Math.abs(Math.max(...a.lo) - Math.max(...b.lo)) <= SHARE
+      && Math.abs(a.hi[1] - b.hi[0]) <= SHARE;
   };
   const next = new Map(), led = new Set();
   for (const s of tall) {
@@ -349,7 +368,8 @@ function drawParts(B, rec, lift, parapets, col, style) {
   const extra = (s) => lift + (parapets.has(s) ? PARAPET_H : 0);
   const piece = (s) => ({ x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, a0: s.lo[0] + lift, a1: s.lo[1] + lift, b0: s.hi[0] + extra(s), b1: s.hi[1] + extra(s), lift, sloped: Math.abs(s.hi[1] - s.hi[0]) > SHARE });
   const windowed = new Set();
-  for (const run of partRuns(roof.steps)) {
+  // what stands on a parking deck (canopies, stair heads) is not floors with windows
+  for (const run of rec.kind === 'parking' ? [] : partRuns(roof.steps)) {
     for (const s of run) windowed.add(s);
     // floors are counted from the highest point of the lower roof, so that it cuts no window
     const floor = Math.max(...run.map((s) => Math.max(...s.lo))) + lift;
@@ -367,8 +387,8 @@ function drawParts(B, rec, lift, parapets, col, style) {
 
 // What has to be known of a roof before the facade's rhythm can be chosen: the stretches of wall that share a facade, and
 // the height of the main one.
-export function facadesOf(roof) {
-  const groups = facadeGroups(roof);
+export function facadesOf(roof, base) {
+  const groups = facadeGroups(roof, base);
   return { groups, height: mainEave(groups) };
 }
 
@@ -380,7 +400,9 @@ export function addRoofed(B, rec, facades, gaps, lift, colours, style) {
   const parapets = Math.abs(ringArea(rec.rings[0])) > 80 ? parapetsOf(roof) : { has: () => false, regions: [] };
   for (const { xz, y, normal } of roof.faces) {
     const at = y.map((h, i) => B.vert(xz[2 * i], h + lift, xz[2 * i + 1], normal, colours.roof));
-    for (const [a, b, c] of triangulate(xz.map(dm))) B.tri(at[a], at[b], at[c]);
+    // Wound by the corners' order seen from above, not by the face's normal: a sliver of a face that is not quite flat
+    // can lie so far off that normal that it would be turned over, and leave a pinhole.
+    for (const [a, b, c] of triangulate(xz.map(dm))) B.roofTri(at[a], at[b], at[c]);
   }
   drawOutline(B, rec, facades.groups, gaps, lift, parapets, colours.wall, style);
   drawParts(B, rec, lift, parapets, colours.wall, style);

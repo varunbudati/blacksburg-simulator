@@ -90,7 +90,7 @@ The player starts at the origin, facing Burruss Hall.
 
 ### Buildings
 
-Each building stands on the outline OpenStreetMap gives it. Its height and the shape of its roof come from a public-domain laser scan flown by the U.S. Geological Survey in January 2018: gables and hips on houses and older halls, stepped flat roofs with parapets on the big buildings. A building finished after January 2018, or one the scan cannot make sense of, keeps the height on the map and has a flat roof. Walls have windows in rows fitted to the height of the facade, and a cornice along the eaves.
+Each building stands on the outline OpenStreetMap gives it. Its height and the shape of its roof come from a public-domain laser scan flown by the U.S. Geological Survey in January 2018: gables and hips on houses and older halls, stepped flat roofs with parapets on the big buildings. A building finished after January 2018, or one the scan cannot make sense of, keeps the height on the map and has a flat roof. Small houses, garages and churches that the scan cannot show get a plain pitched roof. Walls have windows in rows fitted to the height of the facade, and a cornice along the eaves.
 
 ### Landmarks
 
