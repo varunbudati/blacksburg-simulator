@@ -10,6 +10,7 @@ const PARAPET_DROP = 0.25; // m: a neighbour has to be at least this much lower,
 const SHARE = 0.3;         // m: neighbouring stretches of wall whose lower ends differ by no more share one facade
 const PITCH_WALL = 1;      // m: along a sloping neighbour a parapet needs a real wall under it
 const PITCH_SHARE = 0.2;   // of a flat part's edge: more than this running into sloping faces makes it part of a pitched roof
+const CLIPPED = 2.5;       // m: a level stretch this short between the rakes of a gable is the gable's clipped top
 const PART_WALL_H = 3.2, PART_WALL_L = 6; // m: a wall between two parts that is this high and long has windows
 
 // -- triangles of one face ------------------------------------------------------------------
@@ -255,6 +256,8 @@ function facadeGroups(roof) {
         const continuous = Math.abs(g.edges.at(-1).y1 - y0) <= SHARE;
         if (sloped) join = continuous && (low >= g.eave - SHARE || g.edges.every((o) => o.sloped));
         else join = Math.abs(low - g.eave) <= SHARE;
+        // the short flat top of a gable is part of the gable: its own cornice would be a stub in the air
+        if (!join && !sloped && continuous && low > g.eave && length < CLIPPED && g.edges.at(-1).sloped) { e.sloped = true; join = true; }
       }
       if (!join) {
         g = { side: loop.side[i], eave: low, length: 0, edges: [] };

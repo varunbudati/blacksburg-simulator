@@ -247,3 +247,27 @@ test('the shipped tiles build in in little more than twice what flat boxes take'
   const [now, before] = [best(roofs), best(flat)];
   assert.ok(now < before * 2.5, `${now.toFixed(0)} ms with roofs, ${before.toFixed(0)} ms without`);
 });
+
+test('the short level top of a clipped gable gets no cornice of its own', () => {
+  // 10 m by 6 m: eaves at 3 m, rakes up to 5 m, and 2 m of level ridge at each end
+  const clipped = {
+    rings: [[0, 0, 100, 0, 100, 60, 0, 60]],
+    f: { v: V([0, 0, 300], [100, 0, 300], [100, 20, 500], [0, 20, 500], [100, 40, 500], [0, 40, 500], [100, 60, 300], [0, 60, 300]),
+      f: [[0, 1, 2, 3], [3, 2, 4, 5], [5, 4, 6, 7]] },
+  };
+  const windowed = triangles(buildTileBuildings(roofed(clipped))).filter((t) => t.kind === 1);
+  for (const t of windowed) for (const p of t.p) assert.ok(p[1] <= 6 + LIFT + 1e-5, `facade up to ${p[1]}`);
+});
+
+test('floors are fitted to the height of the main facade', () => {
+  // [floor height] of the windowed walls of a building of one kind, height and level count
+  const floor = (k, h, lv) => {
+    const t = tile({ id: 'w1', ...base, k, h, lv, r: [sq(0, 0, 8)] }), { aFac: F, aStyle: S } = buildTileBuildings(t).geometry.attributes;
+    for (let i = 0; i < F.count; i++) if (F.getW(i) === 1) return +S.getX(i).toFixed(3);
+  };
+  assert.equal(floor('house', 5.2), 2.6);       // two floors
+  assert.equal(floor('yes', 5.3), 2.65);        // not one floor of 5.3 m
+  assert.equal(floor('yes', 12, 2), 4);         // the map's count does not fit: worked out from the height
+  assert.equal(floor('yes', 9, 3), 3);
+  assert.equal(floor('shed', 2), 2.4);
+});
