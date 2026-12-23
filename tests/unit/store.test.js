@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeStore } from '../../src/world/store.js';
+import { makeStore, loadWorld } from '../../src/world/store.js';
+import { writePack } from '../../src/shared/binpack.js';
 import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
 import { stepPlayer, MOVE } from '../../src/shared/move.js';
 import { createPlayer } from '../../src/player/player.js';
@@ -260,4 +261,82 @@ test('a tile without walls does not break wallsNear', () => {
   store.addTile('0_0', { ...tileData(0, 0, 0), walls: undefined });
   const w = store.wallsNear(10, 10);
   assert.deepEqual(resolveCircle(10, 10, 0.35, w), [10, 10]);
+});
+
+// ---- loadWorld, with a fetch of our own in place of the network.
+
+const bytes = data => new Response(data).arrayBuffer();
+const realManifest = JSON.stringify(manifest);
+const farBin = () => writePack(farPack().meta, farPack().arrays);
+// What each file answers; a value of 'never' never answers, 'half' sends headers and then stops.
+async function withNetwork(files, run) {
+  const real = globalThis.fetch, asked = [];
+  globalThis.fetch = (url, { signal } = {}) => {
+    const name = url.split('?')[0].replace('/data/', '');
+    const body = files[name];
+    asked.push({ name, signal });
+    const stall = () => new Promise((_, reject) => {
+      const stop = () => reject(new DOMException('aborted', 'AbortError'));
+      if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop);
+    });
+    if (body === 'never') return stall();
+    if (body === 'half') return Promise.resolve({ ok: true, status: 200, arrayBuffer: stall });
+    if (body === undefined) return Promise.resolve({ ok: false, status: 404 });
+    return Promise.resolve({ ok: true, status: 200, arrayBuffer: () => bytes(body) });
+  };
+  try { return await run(asked); } finally { globalThis.fetch = real; }
+}
+const files = () => ({
+  'manifest.json': realManifest, 'far.bin': farBin(),
+  't/0_0.h.bin': new Int16Array(NEAR_N * NEAR_N), 't/0_0.json': JSON.stringify({ a: [], p: [] }),
+});
+const download = e => e.download === true;
+
+test('loadWorld reads the manifest, the coarse pack and a tile', async () => {
+  await withNetwork(files(), async () => {
+    const store = await loadWorld('/');
+    assert.equal(store.requestTimeoutMs, 30_000);
+    assert.equal((await store.fetchTile('0_0', new AbortController().signal)).heights.length, NEAR_N * NEAR_N);
+  });
+});
+
+test('loadWorld refuses a truncated far.bin', async () => {
+  const whole = farBin();
+  for (const length of [0, 6, 40, whole.byteLength - 100]) {
+    await withNetwork({ ...files(), 'far.bin': whole.slice(0, length) }, () => assert.rejects(loadWorld('/'), /far\.bin is incomplete/, `${length} bytes`));
+  }
+});
+
+test('a missing file is marked as a download that failed', async () => {
+  for (const name of ['manifest.json', 'far.bin']) {
+    await withNetwork({ ...files(), [name]: undefined }, () => assert.rejects(loadWorld('/'), download, name));
+  }
+});
+
+test('a request that stalls, before the headers or half-way through the body, fails after the time limit', async () => {
+  for (const how of ['never', 'half']) {
+    for (const name of ['manifest.json', 'far.bin']) {
+      await withNetwork({ ...files(), [name]: how }, () => assert.rejects(loadWorld('/', { timeoutMs: 20 }), download, `${name} ${how}`));
+    }
+    for (const name of ['t/0_0.h.bin', 't/0_0.json', 'overview.json']) {
+      await withNetwork({ ...files(), [name]: how }, async () => {
+        const store = await loadWorld('/', { timeoutMs: 20 });
+        const asked = name === 'overview.json' ? store.fetchOverview() : store.fetchTile('0_0', new AbortController().signal);
+        await assert.rejects(asked, /no answer/, `${name} ${how}`);
+      });
+    }
+  }
+});
+
+test('a tile let go while loading stops at once', async () => {
+  await withNetwork({ ...files(), 't/0_0.h.bin': 'never', 't/0_0.json': 'half' }, async asked => {
+    const store = await loadWorld('/'), release = new AbortController();
+    const started = performance.now();
+    const tile = store.fetchTile('0_0', release.signal);
+    release.abort();
+    await assert.rejects(tile);
+    assert.ok(performance.now() - started < 1000);
+    assert.ok(asked.filter(a => a.name.startsWith('t/')).every(a => a.signal.aborted));
+    await assert.rejects(store.fetchTile('0_0', release.signal), 'and one asked for after that');
+  });
 });
