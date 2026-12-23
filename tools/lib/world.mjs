@@ -77,12 +77,12 @@ function walk(f, step, closed) {
 function groundSampler(grid) {
   const originElevM = originElevation(grid);
   const step = config.nearStep;
-  const n = (G.maxX - G.minX) / step + 1;
-  const cm = new Int16Array(n * n);
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) cm[j * n + i] = toCm(grid[j * G.stride * G.width + i * G.stride], originElevM);
+  const nx = (G.maxX - G.minX) / step + 1, nz = (G.maxZ - G.minZ) / step + 1;
+  const cm = new Int16Array(nx * nz);
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) cm[j * nx + i] = toCm(grid[j * G.stride * G.width + i * G.stride], originElevM);
   }
-  return { originElevM, at: (x, z) => latticeHeight(cm, n, step, x - G.minX, z - G.minZ) };
+  return { originElevM, at: (x, z) => latticeHeight(cm, nx, step, x - G.minX, z - G.minZ, nz) };
 }
 
 // -- the model ------------------------------------------------------------------------------

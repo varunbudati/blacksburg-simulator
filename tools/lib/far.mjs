@@ -10,8 +10,8 @@ import { emitTiles } from './tiles.mjs';
 const CLASS = { grass: 0, wood: 1, water: 2, pitch: 3, paving: 4, parking: 5 };
 const PAINT_ORDER = ['wood', 'pitch', 'parking', 'paving', 'water'];
 
-function paintCover(model, n, x0, z0, step) {
-  const cover = new Uint8Array(n * n);
+function paintCover(model, nx, nz, x0, z0, step) {
+  const cover = new Uint8Array(nx * nz);
   const paint = (rings, cls) => {
     let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity;
     const f = rings[0];
@@ -19,10 +19,10 @@ function paintCover(model, n, x0, z0, step) {
       bx0 = Math.min(bx0, f[i]); bx1 = Math.max(bx1, f[i]);
       bz0 = Math.min(bz0, f[i + 1]); bz1 = Math.max(bz1, f[i + 1]);
     }
-    const i0 = Math.max(0, Math.ceil((bx0 - x0) / step)), i1 = Math.min(n - 1, Math.floor((bx1 - x0) / step));
-    const j0 = Math.max(0, Math.ceil((bz0 - z0) / step)), j1 = Math.min(n - 1, Math.floor((bz1 - z0) / step));
+    const i0 = Math.max(0, Math.ceil((bx0 - x0) / step)), i1 = Math.min(nx - 1, Math.floor((bx1 - x0) / step));
+    const j0 = Math.max(0, Math.ceil((bz0 - z0) / step)), j1 = Math.min(nz - 1, Math.floor((bz1 - z0) / step));
     for (let j = j0; j <= j1; j++) {
-      for (let i = i0; i <= i1; i++) if (pointInRings(rings, x0 + i * step, z0 + j * step)) cover[j * n + i] = cls;
+      for (let i = i0; i <= i1; i++) if (pointInRings(rings, x0 + i * step, z0 + j * step)) cover[j * nx + i] = cls;
     }
   };
   for (const kind of PAINT_ORDER) for (const a of model.areas) if (a.k === kind) paint(a.rings, CLASS[kind]);
@@ -35,17 +35,18 @@ export function farStage() {
   const { tiles } = emitTiles(model);
   const grid = loadGrid();
   const originElevM = originElevation(grid);
-  const n = G.farN;
-  const h = new Int16Array(n * n);
-  for (let j = 0; j < n; j++) {
-    for (let i = 0; i < n; i++) h[j * n + i] = toCm(grid[j * G.farStride * G.width + i * G.farStride], originElevM);
+  const nx = G.farNx, nz = G.farNz;
+  const h = new Int16Array(nx * nz);
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) h[j * nx + i] = toCm(grid[j * G.farStride * G.width + i * G.farStride], originElevM);
   }
   const { tx0, tz0, tx1, tz1 } = config.tileRange;
   const meta = {
-    v: 1,
+    v: 2,
     tileRange: { tx0, tz0, tx1, tz1 },
     farStep: config.farStep,
-    n,
+    nx,
+    nz,
     x0: tx0 * config.tileSize,
     z0: tz0 * config.tileSize,
   };
@@ -69,7 +70,7 @@ export function farStage() {
   tileStart[G.tileCount] = count;
   const pack = writePack(meta, {
     h,
-    cover: paintCover(model, n, meta.x0, meta.z0, config.farStep),
+    cover: paintCover(model, nx, nz, meta.x0, meta.z0, config.farStep),
     boxes: new Float32Array(boxes),
     tileStart,
   });

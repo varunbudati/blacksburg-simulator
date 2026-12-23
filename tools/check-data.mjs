@@ -12,6 +12,8 @@ const fail = (m) => problems.push(m);
 
 const manifest = JSON.parse(readFileSync(`${DATA}manifest.json`, 'utf8'));
 const { tx0, tz0, tx1, tz1 } = config.tileRange;
+const expect = config.expect; // how much map data this area should hold
+const count = (n) => n.toLocaleString('en-US');
 if (JSON.stringify(manifest.tileRange) !== JSON.stringify(config.tileRange)) fail('manifest.json tileRange differs from world.config.json');
 const grid = { v: 1, tileSize: config.tileSize, nearStep: config.nearStep, farStep: config.farStep };
 for (const [name, want] of Object.entries(grid)) if (manifest[name] !== want) fail(`manifest.json ${name} is ${manifest[name]}, expected ${want}`);
@@ -83,25 +85,24 @@ for (const [k, h] of tiles) {
   const south = tiles.get(tileKey(tx, tz + 1));
   if (south) for (let i = 0; i < M; i++) if (h[(M - 1) * M + i] !== south[i]) { fail(`edge mismatch between ${k} and south neighbour at column ${i}`); break; }
 }
-if (tiles.size && (min < -6000 || max > 9000)) fail(`heights outside -60 m to 90 m: ${min / 100} to ${max / 100}`);
+const [low, high] = expect.heights;
+if (tiles.size && (min < low * 100 || max > high * 100)) fail(`heights outside ${low} m to ${high} m: ${min / 100} to ${max / 100}`);
 
 // far.bin against tiles
-let meta0 = { n: 0 };
 if (existsSync(`${DATA}far.bin`)) {
   const { meta, arrays } = readPack(readFileSync(`${DATA}far.bin`));
-  meta0 = meta;
-  const n = meta.n;
-  if (n !== G.farN || arrays.h.length !== n * n) fail('far.bin h has the wrong size');
+  const { nx, nz } = meta;
+  if (nx !== G.farNx || nz !== G.farNz || arrays.h.length !== nx * nz) fail('far.bin h has the wrong size');
   else if (tiles.size === G.tileCount) {
     let bad = 0;
     const size = config.tileSize;
-    for (let j = 0; j < n; j++) {
-      for (let i = 0; i < n; i++) {
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
         const x = meta.x0 + i * meta.farStep, z = meta.z0 + j * meta.farStep;
         const tx = Math.min(Math.floor(x / size), tx1), tz = Math.min(Math.floor(z / size), tz1);
         const t = tiles.get(tileKey(tx, tz));
         const v = t[((z - tz * size) / config.nearStep) * M + (x - tx * size) / config.nearStep];
-        if (arrays.h[j * n + i] !== v) bad++;
+        if (arrays.h[j * nx + i] !== v) bad++;
       }
     }
     if (bad) fail(`${bad} far.bin heights differ from the tile samples`);
@@ -166,8 +167,9 @@ for (const k of keys) {
   }
   boxesFromJson.push(boxesHere);
 }
-if (allBuildings < 630 || allBuildings > 1400) fail(`${allBuildings} buildings, expected 630 to 1,400`);
-if (namedCount < 180) fail(`${namedCount} named buildings, expected at least 180`);
+const [fewest, most] = expect.buildings;
+if (allBuildings < fewest || allBuildings > most) fail(`${allBuildings} buildings, expected ${count(fewest)} to ${count(most)}`);
+if (namedCount < expect.named) fail(`${namedCount} named buildings, expected at least ${count(expect.named)}`);
 const burruss = buildingsById.get('r1074686');
 if (!burruss) fail('r1074686 (Burruss Hall) is missing');
 else {
@@ -177,16 +179,17 @@ else {
 if (!buildingsById.has('w49151374')) fail('w49151374 (The Pylons) is missing');
 const torgersen = buildingsById.get('r1074689');
 if (!torgersen || (torgersen.g?.length ?? 0) < 2) fail(`r1074689 (Torgersen Hall) has ${torgersen?.g?.length ?? 0} passages, expected at least 2`);
-if (pathCount < 4000) fail(`${pathCount} path pieces, expected at least 4,000`);
-if (areaCount < 600) fail(`${areaCount} area pieces, expected at least 600`);
-if (treeCount < 4500 || treeCount > 6000) fail(`${treeCount} trees, expected 4,500 to 6,000 (mapped trees plus scattered woods)`);
+if (pathCount < expect.paths) fail(`${pathCount} path pieces, expected at least ${count(expect.paths)}`);
+if (areaCount < expect.areas) fail(`${areaCount} area pieces, expected at least ${count(expect.areas)}`);
+const [fewestTrees, mostTrees] = expect.trees;
+if (treeCount < fewestTrees || treeCount > mostTrees) fail(`${treeCount} trees, expected ${count(fewestTrees)} to ${count(mostTrees)} (mapped trees plus scattered woods)`);
 
 if (existsSync(`${DATA}overview.json`)) {
   const ov = JSON.parse(readFileSync(`${DATA}overview.json`, 'utf8'));
   if (ov.v !== 1 || ov.b.length !== allBuildings) fail(`overview.json has ${ov.b?.length} buildings, tiles have ${allBuildings}`);
   const paths = ov.p ?? [], areas = ov.a ?? [];
-  if (paths.length < 1500) fail(`overview.json has ${paths.length} paths, expected at least 1,500`);
-  if (areas.length < 400) fail(`overview.json has ${areas.length} areas, expected at least 400`);
+  if (paths.length < expect.overviewPaths) fail(`overview.json has ${paths.length} paths, expected at least ${count(expect.overviewPaths)}`);
+  if (areas.length < expect.overviewAreas) fail(`overview.json has ${areas.length} areas, expected at least ${count(expect.overviewAreas)}`);
   checkPaths('overview.json', paths);
 } else fail('overview.json is missing');
 
@@ -211,7 +214,7 @@ if (existsSync(`${DATA}far.bin`)) {
     const bsum = Object.values(manifest.tiles).reduce((s, t) => s + t.b, 0);
     if (bsum !== allBuildings) fail('manifest building counts do not add up to the tile JSON');
   }
-  if (arrays.cover.length !== meta0.n ** 2) fail('far.bin cover has the wrong size');
+  if (arrays.cover.length !== G.farNx * G.farNz) fail('far.bin cover has the wrong size');
   else if (new Set(arrays.cover).size < 2) fail('far.bin cover is all one class');
 }
 if (!manifest.osmBase) fail('manifest.json has no osmBase');

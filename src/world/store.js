@@ -22,7 +22,7 @@ export function makeStore(manifest, farPack) {
   const { tileRange: r } = manifest;
   const tileSize = manifest.tileSize || TILE_SIZE;
   const nearStep = manifest.nearStep || 4, farStep = manifest.farStep || 16;
-  const far = farPack.arrays.h, { n: farN, x0, z0 } = farPack.meta;
+  const far = farPack.arrays.h, { nx, nz, x0, z0 } = farPack.meta;
   const tiles = new Map();
   const worldBounds = { minX: r.tx0 * tileSize, maxX: (r.tx1 + 1) * tileSize, minZ: r.tz0 * tileSize, maxZ: (r.tz1 + 1) * tileSize };
 
@@ -30,7 +30,7 @@ export function makeStore(manifest, farPack) {
   for (let i = 0; i < far.length; i++) if (far[i] < lowest) lowest = far[i];
 
   // The 16 m grid; positions outside it use the nearest edge value.
-  const farHeightAt = (x, z) => latticeHeight(far, farN, farStep, x - x0, z - z0);
+  const farHeightAt = (x, z) => latticeHeight(far, nx, farStep, x - x0, z - z0, nz);
 
   // The 4 m value where the tile is loaded, the 16 m value everywhere else. Outside the area it is the nearest edge value.
   const heightAt = (x, z) => {
@@ -62,9 +62,9 @@ export function makeStore(manifest, farPack) {
       return AREA_ORDER[best];
     }
     if (!cover) return 'grass';
-    const i = Math.min(Math.max(Math.round((x - x0) / farStep), 0), farN - 1);
-    const j = Math.min(Math.max(Math.round((z - z0) / farStep), 0), farN - 1);
-    return COVER_KINDS[cover[j * farN + i]] || 'grass';
+    const i = Math.min(Math.max(Math.round((x - x0) / farStep), 0), nx - 1);
+    const j = Math.min(Math.max(Math.round((z - z0) / farStep), 0), nz - 1);
+    return COVER_KINDS[cover[j * nx + i]] || 'grass';
   };
 
   // ---- Collision queries. The 3 x 3 tiles around a point are looked up once per tile and kept until a tile is added
@@ -269,7 +269,7 @@ export function makeStore(manifest, farPack) {
     manifest, worldBounds, coverAt, wallsNear, boomWallsNear, lowNear, surfacesNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt,
-    far: { h: far, n: farN, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },
+    far: { h: far, nx, nz, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },
     tile: key => tiles.get(key),
     addTile: (key, data) => { tiles.set(key, data); version++; },
     removeTile: key => { tiles.delete(key); version++; },

@@ -143,9 +143,9 @@ export function buildNearTerrain(tileData, store) {
 export function buildFarTerrain(store, tx, tz) {
   const [ox, oz] = tileOrigin(tx, tz);
   const kinds = COVER_KINDS.map(k => new THREE.Color(palette[k] ?? palette.grass));
-  const { cover, n, x0, z0 } = store.far;
+  const { cover, nx, x0, z0 } = store.far;
   const i0 = Math.round((ox - x0) / FAR_STEP), j0 = Math.round((oz - z0) / FAR_STEP);
-  const colourAt = (i, j) => kinds[(cover && cover[(j0 + j) * n + i0 + i]) || 0];
+  const colourAt = (i, j) => kinds[(cover && cover[(j0 + j) * nx + i0 + i]) || 0];
   return buildGrid(store, tx, tz, 16, (i, j) => store.farHeightAt(ox + i * FAR_STEP, oz + j * FAR_STEP), colourAt);
 }
 

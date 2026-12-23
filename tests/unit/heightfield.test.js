@@ -48,3 +48,26 @@ test('inputs outside the grid are clamped', () => {
   near(latticeHeight(g, N, STEP, 999, 999), g[N * N - 1] / 100);
   near(latticeHeight(g, N, STEP, 999, 0), g[N - 1] / 100);
 });
+
+test('a lattice wider than it is tall: its own nodes, and clamped past each of the four edges', () => {
+  const NX = 5, NZ = 3;
+  for (const [nx, nz] of [[NX, NZ], [NZ, NX]]) {
+    const g = new Int16Array(nx * nz);
+    for (let k = 0; k < g.length; k++) g[k] = ((k * 7919) % 2001) - 1000;
+    const at = (lx, lz) => latticeHeight(g, nx, STEP, lx, lz, nz);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) near(at(i * STEP, j * STEP), g[j * nx + i] / 100);
+    const maxX = (nx - 1) * STEP, maxZ = (nz - 1) * STEP;
+    for (const l of [0, 3, 5, 8]) {
+      near(at(-50, l), at(0, l));       // west
+      near(at(999, l), at(maxX, l));    // east
+      near(at(l, -50), at(l, 0));       // north
+      near(at(l, 999), at(l, maxZ));    // south
+    }
+    near(at(999, 999), g[nx * nz - 1] / 100);
+  }
+});
+
+test('without nz the lattice is square', () => {
+  const g = makeGrid(5);
+  for (const [x, z] of [[0, 0], [3.3, 9.1], [15, 2], [-5, 99]]) assert.equal(latticeHeight(g, N, STEP, x, z), latticeHeight(g, N, STEP, x, z, N));
+});

@@ -26,8 +26,7 @@ export function gridFromConfig(cfg) {
   const height = (maxZ - minZ) / bakeStep + 1;
   const half = bakeStep / 2;
   const tilesX = tx1 - tx0 + 1, tilesZ = tz1 - tz0 + 1;
-  const farN = (maxX - minX) / farStep + 1;
-  if (farN !== (maxZ - minZ) / farStep + 1) throw new Error('world.config.json: the far pack must be square');
+  const farNx = (maxX - minX) / farStep + 1, farNz = (maxZ - minZ) / farStep + 1;
   // first sample centre, then the outer corner half a sample up and left
   const cornerX = cfg.origin.e + minX - half;
   const cornerY = cfg.origin.n - minZ + half;
@@ -47,7 +46,8 @@ export function gridFromConfig(cfg) {
     samplesPerTile: tileSize / nearStep + 1,
     tileBytes: (tileSize / nearStep + 1) ** 2 * 2,
     farStride: farStep / bakeStep,
-    farN,
+    farNx,
+    farNz,
     originCol: -minX / bakeStep,
     originRow: -minZ / bakeStep,
   };

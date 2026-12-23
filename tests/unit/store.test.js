@@ -16,7 +16,7 @@ const farPlane = (i, j) => 100 + 3 * i + 5 * j;
 function farPack() {
   const h = new Int16Array(FAR_N * FAR_N);
   for (let j = 0; j < FAR_N; j++) for (let i = 0; i < FAR_N; i++) h[j * FAR_N + i] = farPlane(i, j);
-  return { meta: { n: FAR_N, x0: -256, z0: -256, farStep: 16 }, arrays: { h } };
+  return { meta: { nx: FAR_N, nz: FAR_N, x0: -256, z0: -256, farStep: 16 }, arrays: { h } };
 }
 
 // A near tile: the same plane sampled every 4 m, plus a bump of +200 cm at the centre so it differs from the far grid.
@@ -112,6 +112,26 @@ test('coverAt: with no tile loaded the far class is returned', () => {
   assert.equal(s.coverAt(1, 1), 'building');
   assert.equal(s.coverAt(100, 100), 'grass');
   assert.equal(s.coverAt(-1e6, 1e6), 'grass'); // outside the area: the nearest edge sample
+});
+
+test('a pack wider than it is tall: the last column and the last row are their own nodes', () => {
+  for (const [NX, NZ] of [[33, 17], [17, 33]]) {
+    const h = new Int16Array(NX * NZ), cover = new Uint8Array(NX * NZ);
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) h[j * NX + i] = farPlane(i, j);
+    const at = (i, j) => j * NX + i;
+    cover[at(NX - 1, 4)] = 2; // water in the last column
+    cover[at(4, NZ - 1)] = 4; // paving in the last row
+    const tileRange = { tx0: 0, tz0: 0, tx1: (NX - 1) / 16 - 1, tz1: (NZ - 1) / 16 - 1 };
+    const store = makeStore({ ...manifest, tileRange }, { meta: { nx: NX, nz: NZ, x0: 0, z0: 0, farStep: 16 }, arrays: { h, cover } });
+    const x = (NX - 1) * 16, z = (NZ - 1) * 16;
+    assert.equal(store.farHeightAt(x, 64), farPlane(NX - 1, 4) / 100);
+    assert.equal(store.farHeightAt(64, z), farPlane(4, NZ - 1) / 100);
+    assert.equal(store.farHeightAt(1e6, 1e6), farPlane(NX - 1, NZ - 1) / 100);
+    assert.equal(store.coverAt(x, 64), 'water');
+    assert.equal(store.coverAt(64, z), 'paving');
+    assert.equal(store.coverAt(1e6, 64), 'water');
+    assert.equal(store.coverAt(64, 1e6), 'paving');
+  }
 });
 
 // ---- Collision (Task 8)

@@ -7,7 +7,7 @@ import { TileStreamer } from '../../src/world/streamer.js';
 const FAR_N = 33;
 const manifest = { tileSize: 256, nearStep: 4, farStep: 16, tileRange: { tx0: 0, tz0: 0, tx1: 1, tz1: 0 }, bakedAt: 't' };
 const makeWorld = () => {
-  const store = makeStore(manifest, { meta: { n: FAR_N, x0: 0, z0: 0, farStep: 16 }, arrays: { h: new Int16Array(FAR_N * FAR_N) } });
+  const store = makeStore(manifest, { meta: { nx: FAR_N, nz: FAR_N, x0: 0, z0: 0, farStep: 16 }, arrays: { h: new Int16Array(FAR_N * FAR_N) } });
   store.fetchTile = async () => ({ heights: new Int16Array(65 * 65), json: null });
   return store;
 };

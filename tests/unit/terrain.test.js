@@ -11,7 +11,7 @@ const field = (x, z) => Math.round(400 + 300 * Math.sin(x / 23) + 250 * Math.cos
 function farPack() {
   const h = new Int16Array(FAR_N * FAR_N);
   for (let j = 0; j < FAR_N; j++) for (let i = 0; i < FAR_N; i++) h[j * FAR_N + i] = field(i * 16 - 256, j * 16 - 256) - 700;
-  return { meta: { n: FAR_N, x0: -256, z0: 0, farStep: 16 }, arrays: { h } };
+  return { meta: { nx: FAR_N, nz: FAR_N, x0: -256, z0: 0, farStep: 16 }, arrays: { h } };
 }
 function tile(tx, tz) {
   const heights = new Int16Array(N * N);
