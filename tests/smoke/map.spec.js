@@ -74,8 +74,9 @@ const read = (page, yaw) => page.evaluate(({ samples, yaw, colours }) => {
   });
 }, { samples: SAMPLES, yaw, colours: { building: style.palette.building, grass: style.palette.grass } });
 
-test('minimap draws', async ({ page }) => {
+test('minimap draws', async ({ page, isMobile }) => {
   await boot(page);
+  await start(page, isMobile);
   await expect(page.locator('#minimap')).toBeVisible();
   await page.evaluate(([x, z]) => window.__sim.teleport(x, z), EYE);
   const s = await state(page);
@@ -90,6 +91,25 @@ test('minimap draws', async ({ page }) => {
     return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).id;
   });
   expect(under).not.toBe('minimap');
+  // On a short screen it is smaller, drawn at that size, and still turns with the view.
+  await page.setViewportSize({ width: 844, height: 390 });
+  const sized = () => page.evaluate(() => {
+    const c = document.getElementById('minimap');
+    return [c.clientWidth, c.width / Math.min(devicePixelRatio, 2)];
+  });
+  await expect.poll(sized).toEqual([110, 110]);
+  for (const yaw of [0, Math.PI / 2]) {
+    await page.evaluate(a => window.__sim.look(a, 0), yaw);
+    await expect.poll(() => read(page, yaw), { message: `small, view turned to ${yaw}` }).toEqual(SAMPLES.map(p => p[2]));
+  }
+});
+
+test('the minimap and the buttons wait for the game to start', async ({ page, isMobile }) => {
+  await boot(page);
+  const hud = ['#minimap', '#btn-camera', '#btn-map'];
+  for (const id of hud) await expect(page.locator(id)).toBeHidden();
+  await start(page, isMobile);
+  for (const id of hud) await expect(page.locator(id)).toBeVisible();
 });
 
 test('the overview is asked for with the data version', async ({ page }) => {

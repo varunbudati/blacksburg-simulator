@@ -14,11 +14,35 @@ Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DE
 
 ### three.js
 
-The 3D engine. MIT licence. Copyright © 2010-2026 three.js authors. https://threejs.org
+The 3D engine, https://threejs.org, released under the MIT licence:
+
+```
+The MIT License
+
+Copyright © 2010-2026 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
 
 ### Campus toolkit
 
-`src/world/look.js`, `src/world/sky.js`, `src/debug.js` and `src/landmarks/index.js` are adapted from the Campus toolkit, which is released under the MIT licence. So are the facade shader and the wall, cap and parapet builders in `src/world/buildings.js`:
+`src/world/look.js`, `src/world/sky.js`, `src/debug.js` and `src/landmarks/index.js` are adapted from the Campus toolkit, which is released under the MIT licence. So are the facade shader and the wall, cap and parapet builders in `src/world/buildings.js`, the building-height rule in `tools/lib/classify.mjs`, the rules that simplify outlines and drop slivers in `tools/lib/world.mjs`, and the loading bar styles in `index.html`:
 
 ```
 MIT License

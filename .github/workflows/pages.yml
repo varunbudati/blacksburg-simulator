@@ -8,9 +8,16 @@ on:
 permissions:
   contents: read
 
+# A newer run of a pull request replaces the older one. On main the running one finishes, so that nothing is cut off while
+# publishing, and only the newest waiting one is kept: an old run never publishes after a new one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -19,8 +26,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run check:data
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:smoke
+      - run: npm run build
       - run: npm run check:dist
       - run: npm run check:budget
       - uses: actions/upload-pages-artifact@v5
@@ -28,9 +34,26 @@ jobs:
         with:
           path: dist
 
+  # The browser tests draw on the CPU and are slow, so they run as eight jobs side by side.
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:smoke -- --shard=${{ matrix.shard }}/8
+
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: check
+    needs: [check, smoke]
     runs-on: ubuntu-latest
     permissions:
       pages: write

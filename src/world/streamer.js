@@ -5,7 +5,8 @@
 // and its coarse mesh comes back. At most two tiles download at once. Building is one job per layer (terrain, ground paint,
 // buildings, trees, landmarks), run within a
 // 4 ms budget a frame. The first load of a tile is tried 4 times (pauses of 1, 2 and 4 s, during which it holds no
-// download slot), then the tile is failed. A failed tile gets one single attempt every 10 s while it is wanted, and
+// download slot), then the tile is failed. An attempt that stalled (its error says `stalled`) is not repeated like that:
+// the tile is failed at once, so that nobody waits out four of them. A failed tile gets one single attempt every 10 s while it is wanted, and
 // stays failed until one succeeds. The player stands on the coarse ground while a tile is failed. A layer that throws
 // fails its tile the same way.
 import * as THREE from 'three';
@@ -147,26 +148,23 @@ export class TileStreamer {
     e.state = 'downloading';
     this.downloading++;
     e.abort = new AbortController();
-    let heights = null, json = null;
+    let heights = null, json = null, stalled = false;
     try {
       const got = await this.store.fetchTile(e.key, e.abort.signal); // { heights, json }
       ({ heights, json = null } = got);
-    } catch { /* handled below */ }
+    } catch (err) { stalled = err?.stalled === true; } // handled below
     if (e.dead) return; // released meanwhile; _release already corrected the counts
     this.downloading--;
     e.abort = null;
-    if (heights) {
-      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
-      this.store.addTile(e.key, e.data);
-      e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
-      e.data.walls = buildTileWalls(e.data.records, json, e.tx, e.tz);
-      for (const layer of this.layers) layer.prepare?.(e.data);
+    if (heights && this._prepare(e, heights, json)) {
       this._refreshAround(e.tx, e.tz);
       e.state = 'building';
       e.objects = [];
       e.group = new THREE.Group();
       e.job = 0;
       this.building.push(e);
+    } else if (heights || stalled) {
+      this._fail(e); // no quick retries: the same files would give the same error, and a stall has taken long enough
     } else if (!e.failedOnce && e.attempt < PAUSES.length) {
       e.state = 'waiting';
       this.waiting++;
@@ -180,6 +178,23 @@ export class TileStreamer {
       this._fail(e);
     }
     this._notify();
+  }
+
+  // Records and walls for a downloaded tile. An error here must not leave the tile loading for good.
+  _prepare(e, heights, json) {
+    try {
+      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
+      this.store.addTile(e.key, e.data);
+      e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
+      e.data.walls = buildTileWalls(e.data.records, json, e.tx, e.tz);
+      for (const layer of this.layers) layer.prepare?.(e.data);
+      return true;
+    } catch (err) {
+      console.error(`tile ${e.key}: could not be prepared`, err);
+      this.store.removeTile(e.key);
+      e.data = null;
+      return false;
+    }
   }
 
   _fail(e) {

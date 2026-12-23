@@ -26,7 +26,9 @@ import { createMinimap } from './ui/minimap.js';
 import { createMapScreen } from './ui/mapscreen.js';
 import { PLACES, arrivalBlocked, arrivalPoint } from './ui/places.js';
 import worldConfig from '../world.config.json';
-import { showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireQuality, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
+import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireQuality, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
+
+window.__mainRan = true; // from here on failures are handled below; index.html reports a script that never got this far
 
 const BURRUSS = { x: -138.9, z: -157.3 };   // the player starts at the origin facing this
 const FIXED_DT = 1 / 60;
@@ -129,9 +131,10 @@ async function main() {
 
   // ---- The maps. While the map screen is up, or a jump is under way, the player's keys and fingers do nothing.
   let travelling = null, booted = false; // booted: the first loading is over
+  const playing = () => started && booted && document.getElementById('error').hidden;
   const mapAllowed = () => booted && !travelling && document.getElementById('error').hidden;
-  // The button shows once the game has started, whenever it would do something.
-  const showMapButton = () => { document.getElementById('btn-map').hidden = !(started && mapAllowed()); };
+  // The minimap and the two buttons show once the game has started; the Map button only when it would do something.
+  const updateHud = () => showHud({ view: playing(), map: playing() && !travelling, minimap: playing() && minimap.ready() });
   const held = () => travelling !== null || mapscreen.isOpen();
   const holdInput = () => { const on = held(); input.setBlocked(on); touch.block(on); };
   const minimapCanvas = document.getElementById('minimap');
@@ -160,13 +163,14 @@ async function main() {
       travelling = null;
       hideLoading();
       holdInput();
-      showMapButton();
-      canvas.focus({ preventScroll: true }); // again: a tap's late mouse events can take focus from the game
+      updateHud();
+      // An error panel keeps the keyboard.
+      if (document.getElementById('error').hidden) canvas.focus({ preventScroll: true }); // again: a tap's late mouse events can take focus from the game
     });
     mapscreen.close();
     showLoading(`Going to ${place.name}`);
     holdInput();
-    showMapButton();
+    updateHud();
     return travelling;
   };
 
@@ -195,6 +199,7 @@ async function main() {
   store.fetchOverview().then(overview => {
     const picture = paintOverview(overview, palette, profile.mapPx, store.worldBounds);
     minimap.setPicture(picture, store.worldBounds);
+    updateHud();
     drawMinimap();
     mapscreen.setPicture(picture);
   }).catch(e => console.warn(`the map picture is not available: ${e.message}`));
@@ -205,6 +210,7 @@ async function main() {
     const w = innerWidth || 1280, h = innerHeight || 720; // a hidden pane can report 0 x 0
     renderer.setDrawingBufferSize(w, h, pixelRatio(devicePixelRatio, w, h, profile.pixelCap, renderScale));
     resizeCamera(camera, w, h);
+    minimap.resize(); // the style sheet makes it smaller on a short screen
   };
   addEventListener('resize', resize);
   addEventListener('orientationchange', () => { resize(); setTimeout(resize, SETTLE_SIZE_MS); });
@@ -294,7 +300,8 @@ async function main() {
       player.place(x, z);
       player.recover();
     },
-    state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible, camera: camera.position.toArray() }),
+    state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible, camera: camera.position.toArray(), swing: avatar.swing() }),
+    setIdleLimit: ms => { store.idleLimitMs = ms; },
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },
     look: (yaw, pitch) => player.setView(yaw, pitch),
     choice: () => ({ style: choice.style, quality: choice.quality, profile: profileName }),
@@ -309,7 +316,7 @@ async function main() {
 
   onStart(byTouch => {
     started = true;
-    showMapButton();
+    updateHud();
     input.enable({ lock: !byTouch });
   });
   setProgress(0.6, 'Building the ground');
@@ -317,11 +324,13 @@ async function main() {
   render();
   hideLoading();
   booted = true;
-  showMapButton();
+  updateHud();
   finish();
 }
 
 main().catch(e => {
   console.error(e);
-  showError(`Something went wrong while starting: ${e.message}`);
+  showError(e.download
+    ? 'The map could not be downloaded. Check your connection and reload.'
+    : `Something went wrong while starting: ${e.message}`);
 });

@@ -59,6 +59,7 @@ test('is a phone', async ({ page }) => {
   expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
   await expect(page.locator('#credit')).toBeVisible();
   await expect(page.locator('#start .go')).toContainText('Tap to play', { useInnerText: true });
+  await expect(page.locator('#start')).toContainText('The Map button jumps to places.', { useInnerText: true });
   expect(await page.evaluate(() => window.__sim.choice().profile)).toBe('smooth');
   const buffer = await page.evaluate(() => { const c = document.getElementById('game'); return c.width * c.height; });
   expect(buffer).toBeLessThanOrEqual(1_200_000);
@@ -170,12 +171,17 @@ test('context lost', async ({ page }) => {
 test('camera button', async ({ page }) => {
   await boot(page);
   await page.tap('#start .go');
+  const look = () => page.locator('#btn-camera').evaluate(b => { const s = getComputedStyle(b); return [s.backgroundColor, s.boxShadow]; });
+  const off = await look();
   await page.tap('#btn-camera');
   await expect.poll(async () => (await state(page)).mode).toBe('first');
   await step(page, 3);
   expect((await state(page)).mode).toBe('first'); // one tap, one switch
+  // The tap leaves no hover colour behind: the button shows the darker, ringed "on" look.
+  expect(await look()).toEqual(['rgb(107, 24, 51)', 'rgb(255, 255, 255) 0px 0px 0px 2px inset']);
   await page.tap('#btn-camera');
   await expect.poll(async () => (await state(page)).mode).toBe('third');
+  expect(await look()).toEqual(off);
 });
 
 // The middle of the view button.
@@ -238,6 +244,7 @@ test('camera button: a finger that slides off changes nothing', async ({ page })
 
 test('camera button: a browser that sends a click for a second finger too flips once', async ({ page }) => {
   await boot(page);
+  await page.tap('#start .go');
   await watchFlips(page);
   // What iOS may do: pointerup and then click, for a finger that is not the first.
   await page.evaluate(() => {
@@ -269,7 +276,7 @@ test('starts by tap', async ({ page }) => {
 });
 
 test('a finger drag scrolls the start panel on a short screen', async ({ page }) => {
-  await page.setViewportSize({ width: 740, height: 360 });
+  await page.setViewportSize({ width: 640, height: 240 });
   await boot(page);
   const last = page.locator('#start .panel p').last();
   const onScreen = () => last.evaluate(node => {
@@ -280,8 +287,8 @@ test('a finger drag scrolls the start panel on a short screen', async ({ page })
   const panelFits = () => page.locator('#start .panel').evaluate(node => node.getBoundingClientRect().bottom <= innerHeight);
   expect(await panelFits(), 'the screen is too short for the panel').toBe(false);
   const touch = await fingers(page);
-  await touch.down(1, 370, 300);
-  for (let y = 270; y >= 60; y -= 30) await touch.move(1, 370, y);
+  await touch.down(1, 320, 200);
+  for (let y = 180; y >= 20; y -= 20) await touch.move(1, 320, y);
   await touch.end();
   await expect.poll(() => page.evaluate(() => document.getElementById('start').scrollTop)).toBeGreaterThan(0);
   await expect.poll(panelFits).toBe(true);

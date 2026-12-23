@@ -23,8 +23,17 @@ export function showError(message) {
   $('error').hidden = false;
   $('start').hidden = true;
   $('map').hidden = true; // nothing may stand between the keyboard and the Reload button
-  $('btn-map').hidden = true;
+  showHud({ view: false, map: false, minimap: false });
   $('loading').classList.add('done');
+  document.exitPointerLock?.(); // a captured mouse has no cursor to press Reload with
+  $('reload').focus();
+}
+
+// The things on screen that belong to a game in play.
+export function showHud({ view, map, minimap }) {
+  $('btn-camera').hidden = !view;
+  $('btn-map').hidden = !map;
+  $('minimap').hidden = !minimap;
 }
 
 let toastTimer = 0;
@@ -44,7 +53,12 @@ export function setAreaLoading(on) {
 // The credits panel, opened from a link on the start overlay. The link must not start the game.
 export function wireCredits() {
   const panel = $('credits');
-  $('credits-link').addEventListener('click', e => { e.stopPropagation(); panel.hidden = false; $('credits-close').focus(); });
+  $('credits-link').addEventListener('click', e => {
+    e.stopPropagation();
+    panel.hidden = false;
+    $('credits-close').focus();
+    panel.querySelector('.panel').scrollTop = 0; // on a short screen the focus scrolls to Close: read from the top
+  });
   $('credits-close').addEventListener('click', () => { panel.hidden = true; });
   addEventListener('keydown', e => { if (e.code === 'Escape') panel.hidden = true; });
 }

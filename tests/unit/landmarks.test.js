@@ -244,3 +244,43 @@ test('the records of each landmark lie in one tile of the baked data', () => {
     assert.equal(holding.length, 1, `${module.id} is in ${holding.length} tiles`);
   }
 });
+
+// Each way a module can hand over something unusable, or throw: the generated building keeps its own walls and passage.
+const wrong = {
+  'a deck without a ring': { surfaces: () => [{ plane: [0, 0, 2] }] },
+  'a deck without a plane': { surfaces: () => [{ ring: RAMP.ring }] },
+  'surfaces that are not a list': { surfaces: () => ({ decks: [RAMP] }) },
+  'surfaces that throw': { surfaces: () => { throw new Error('boom'); } },
+  'rings that are not a list': { collision: () => ({ rings: [[10, 10, 30, 10, 30, 30]] }) },
+  'a missing ring in the list': { collision: () => [undefined] },
+  'a ring that is not numbers': { collision: () => [[{ x: 1 }, 2, 3, 4, 5, 6]] },
+  'collision that throws': { collision: () => { throw new Error('boom'); } },
+};
+for (const [what, over] of Object.entries(wrong)) {
+  test(`a module with ${what} leaves the ordinary building`, () => {
+    const { store, data } = passageWorld();
+    const before = Array.from(data.walls), seen = [];
+    const layer = landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ passageClear: 4.5, ...over })], onError: m => seen.push(m.id) });
+    layer.prepare(data);
+    assert.deepEqual(seen, ['test-hall']);
+    assert.deepEqual(Array.from(data.walls), before, 'the walls of the footprint and its passage');
+    assert.equal(data.records[0].solid, undefined);
+    assert.equal(store.ceilingAt(20, 20), 3, 'the passage height of the map');
+    assert.equal(store.inside(20, 25), true);
+    assert.equal(store.surfacesNear(5, 45).length, 0);
+    let meshes = 0;
+    layer.build(data).traverse(o => { if (o.isMesh) meshes += o.geometry.index ? 1 : 0; });
+    assert.equal(meshes, 1, 'the generated building');
+  });
+}
+
+test('a build that returns nothing to draw leaves the ordinary building', () => {
+  const { store, data } = world();
+  const seen = [];
+  const layer = landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ build: () => ({}) })], onError: m => seen.push(m.id) });
+  layer.prepare(data);
+  const object = layer.build(data);
+  assert.deepEqual(seen, ['test-hall']);
+  assert.ok(object.children[0]?.isMesh);
+  assert.equal(store.inside(20, 25), true);
+});

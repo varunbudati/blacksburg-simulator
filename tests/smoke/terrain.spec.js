@@ -145,3 +145,68 @@ test('credits panel works from the keyboard without starting the game', async ({
   await expect(page.locator('#credits')).toBeHidden();
   await expect(page.locator('#start')).toBeVisible();
 });
+
+test('on a short screen the credits open at the top, with Close focused and reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 300 });
+  await boot(page);
+  await page.click('#credits-link');
+  const panel = page.locator('#credits .panel'), close = page.locator('#credits-close');
+  await expect(close).toBeFocused();
+  await expect(panel.locator('h2')).toBeInViewport({ ratio: 1 });
+  await expect(close).not.toBeInViewport(); // the screen is too short for both
+  await panel.hover();
+  await page.mouse.wheel(0, 1000);
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await page.click('#credits-close');
+  await expect(page.locator('#credits')).toBeHidden();
+});
+
+// A request that is taken and never answered.
+const never = () => {};
+
+test('a jump into a tile that never answers gives up and says so', async ({ page }) => {
+  await boot(page);
+  await settled(page);
+  await recordToasts(page);
+  await page.evaluate(() => window.__sim.setIdleLimit(1000)); // one attempt: a stall is not retried at once
+  await page.route('**/data/t/1_3.h.bin*', never);
+  const before = await page.evaluate(() => window.__sim.state());
+  await page.evaluate(() => window.__sim.teleport('lane'));
+  await expect(page.locator('#loading')).toBeHidden();
+  expect(await toasts(page)).toContain("Couldn't load Lane Stadium. Try again in a moment.");
+  const after = await page.evaluate(() => window.__sim.state());
+  expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeLessThan(0.5);
+});
+
+test('walking into a tile that is still on its way waits for it', async ({ page }) => {
+  // On Smooth, tile 2_1 (from x 512) is first asked for when the walk reaches x 256.
+  await page.goto('./?quality=smooth');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.evaluate(() => window.__sim.ready);
+  let arrive;
+  const held = new Promise(r => { arrive = r; });
+  await page.route('**/data/t/2_1.*', async route => { await held; await route.continue(); });
+  await page.click('#start');
+  await page.evaluate(() => window.__sim.setIdleLimit(80_000)); // a slow machine's walk must not give the held tile up
+  await page.evaluate(() => window.__sim.teleport(250, 300)); // open ground all the way east from here
+  const walk = n => page.evaluate(k => {
+    window.__sim.look(Math.PI / 2, 0);
+    window.__sim.setIntent({ moveZ: 1, run: true });
+    window.__sim.step(k);
+    return window.__sim.state().x;
+  }, n);
+  await expect(page.locator('#area-loading')).toBeHidden();
+  let x = await walk(1);
+  for (let i = 0; i < 40 && x < 512; i++) { x = await walk(120); await page.waitForTimeout(20); }
+  expect(x).toBeGreaterThanOrEqual(512);
+  expect(x).toBeLessThan(515);
+  await walk(60);
+  await expect(page.locator('#area-loading')).toBeVisible();
+  await expect(page.locator('#area-loading')).toContainText('Loading this area');
+  const stopped = await walk(60);
+  expect(await walk(120) - stopped).toBeLessThan(0.05);
+  arrive();
+  await settled(page);
+  expect(await walk(60) - stopped).toBeGreaterThan(3);
+  await expect(page.locator('#area-loading')).toBeHidden();
+});

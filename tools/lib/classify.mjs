@@ -1,3 +1,4 @@
+// The building-height rule is adapted from the Campus toolkit's fetch_campus.py (MIT licence, see CREDITS.md).
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const num = (s) => {
   if (s === undefined || s === null) return NaN;

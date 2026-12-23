@@ -6,10 +6,10 @@ This document describes how it should look, what it covers, how fast it should r
 
 ## Styles and quality
 
-Two independent choices decide which version a person runs. Both are read once at start, and changing one reloads the page.
+Two independent choices decide which version a person runs. Both are read once at start.
 
-- **Style** is the art direction. It is a single module in `src/styles/` holding a palette, the light, the fog and a few facade switches. Code outside `src/styles/` never contains a colour; it asks the active style for a colour by role (`wall`, `roof`, `grass`, `accent` and so on). A new style is therefore a new file, with no change to the world or the character.
-- **Quality** is `auto`, `smooth` or `detailed`. `auto` picks a profile from the device: `smooth` favours frame rate, `detailed` favours richness.
+- **Style** is the art direction. It is a single module in `src/styles/` holding a palette, the light, the fog and a few facade switches. No other code in `src/` contains a colour; it asks the active style for a colour by role (`wall`, `roof`, `grass`, `accent` and so on). A new style is therefore a new file, added to the list in `src/styles/index.js`, with no change to the world or the character. The page's own buttons and panels are styled in `index.html`.
+- **Quality** is `auto`, `smooth` or `detailed`. `auto` picks a profile from the device: `smooth` favours frame rate, `detailed` favours richness. It can be picked on the start screen, which reloads the page.
 
 Both can be set in the address with `?style=classic&quality=smooth`. A valid address value wins, then the last stored choice, then the first style and `auto`.
 
@@ -21,7 +21,7 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 - **Roofs** are slate grey, with pale limestone trim.
 - **Ground** is green lawn, with paved areas in warm stone.
 - **Trees** are mostly green, with some orange and red ones for autumn.
-- **Maroon and orange** appear only on the character and the interface. They are never used on the world.
+- **Maroon and orange** as they are appear only on the character and the interface. On the world they are only mixed into a few small details of the hand-built landmarks, such as door wood and lamps.
 
 ### Palette
 
@@ -95,7 +95,19 @@ Most buildings are generated from their outlines. A few are built by hand:
 - **Burruss Hall**
 - **The War Memorial and the Pylons**, treated as one landmark
 
-The teleport map also lists the Drillfield, Lane Stadium and the Duck Pond.
+## The map
+
+A round minimap at the top left is 300 m across, with the player in the middle, turned so that the way they look is up. The map screen shows the whole area with north up. Choosing a place there, by its pin or its name, takes the player to it. It lists nine places:
+
+1. Drillfield
+2. Burruss Hall
+3. The Pylons and War Memorial Chapel
+4. Newman Library
+5. Torgersen Hall
+6. Squires Student Center
+7. Lane Stadium
+8. Cassell Coliseum
+9. Duck Pond
 
 ## Budgets
 
@@ -111,17 +123,37 @@ The teleport map also lists the Drillfield, Lane Stadium and the Duck Pond.
 
 ## Controls
 
+The player is seen from behind (third person) or through their eyes (first person).
+
+### Keyboard and mouse
+
 | Input | Action |
 |---|---|
+| Click, or Enter | Start |
 | W A S D or arrow keys | Walk |
 | Shift | Run |
 | Mouse | Look around (the pointer is captured; if the browser refuses, drag to look instead) |
+| V, or the view button | Switch between third and first person |
+| M | Open or close the map |
+| Map button | Open the map |
+| Click a pin or a place's name on the map | Go there |
+| Close button, or Escape | Close the map or the credits panel |
 
-Touch controls are planned for phones.
+### Touch
+
+| Input | Action |
+|---|---|
+| Tap | Start |
+| Thumb on the left of the screen | A stick appears under it: push to walk, push further to run |
+| Drag anywhere else | Look around |
+| View button | Switch between third and first person |
+| Map button | Open the map |
+| Tap a pin or a place's name on the map | Go there |
+| Close button | Close the map or the credits panel |
 
 ## Rules
 
 - "© OpenStreetMap contributors" is visible on screen at all times.
 - No official Virginia Tech logos, wordmarks or mascot art. The character and interface use original art in maroon and orange.
 - The start screen says the project is unofficial.
-- All links in the built site are relative, so it works from a sub-path such as GitHub Pages.
+- Links to the site's own files are relative, so it works from a sub-path such as GitHub Pages.

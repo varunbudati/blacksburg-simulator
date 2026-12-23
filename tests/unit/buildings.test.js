@@ -98,3 +98,16 @@ test('a passage with one band edge outside the footprint still gets a downward c
   }
   assert.ok(Math.abs(area - 80) < 0.8, `ceiling area ${area}, band inside the footprint is 80`);
 });
+
+test('a stadium’s walls are rows 0.9 m apart with no windows, in as many triangles as any building', () => {
+  const of = k => buildTileBuildings(tile({ id: 'w7', ...base, k, r: [sq(0, 0, 20)] }));
+  // The [floor height, window width, bay width, span of whole bays] of every windowed-wall vertex.
+  const styles = mesh => {
+    const { aFac: F, aStyle: S } = mesh.geometry.attributes, out = new Set();
+    for (let i = 0; i < F.count; i++) if (F.getW(i) === 1) out.add([+S.getX(i).toFixed(3), +S.getY(i).toFixed(3), S.getZ(i), S.getW(i)].join());
+    return [...out];
+  };
+  assert.deepEqual(styles(of('stadium')), ['0.9,0,1000000,0'], 'window width 0 and no bay on any wall');
+  assert.ok(styles(of('yes')).every(st => +st.split(',')[1] > 0 && +st.split(',')[3] > 0), 'other buildings keep their windows');
+  assert.equal(tris(of('stadium')), tris(of('yes')));
+});

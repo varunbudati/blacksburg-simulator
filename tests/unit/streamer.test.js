@@ -71,3 +71,42 @@ test('busy from the first download until the last tile is built', async () => {
   assert.ok(await run(streamer, ready));
   assert.equal(streamer.busy(), false);
 });
+
+for (const [what, spoil] of [
+  ['a layer that throws while preparing', { prepare: t => { if (t.key === '1_0') throw new Error('boom'); } }],
+  ['building data that cannot be read', {}],
+]) {
+  test(`${what} fails the tile instead of leaving it loading`, async () => {
+    const store = makeWorld();
+    if (!spoil.prepare) store.fetchTile = async key => ({ heights: new Int16Array(65 * 65), json: key === '1_0' ? { a: [], p: [], b: [null] } : null });
+    const errors = console.error; console.error = () => {};
+    const failed = [];
+    try {
+      const layers = [{ name: 'ok', build: () => new THREE.Object3D(), dispose() {}, ...spoil }];
+      const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers, onTileFailed: k => failed.push(k) });
+      assert.ok(await run(streamer, streamer.ensureNear(10, 10)), 'ensureNear resolved');
+      assert.deepEqual(failed, ['1_0']);
+      assert.equal(streamer.tileState(300, 10), 'failed');
+      assert.equal(store.tile('1_0'), undefined);
+      assert.deepEqual(streamer.stats(), { nearTiles: 1, loadingTiles: 0, failedTiles: 1 });
+    } finally { console.error = errors; }
+  });
+}
+
+test('a download that stalled fails its tile at once; another failure is tried again first', async () => {
+  const store = makeWorld(), attempts = { '0_0': 0, '1_0': 0 }, failed = [];
+  store.fetchTile = async key => {
+    attempts[key]++;
+    throw Object.assign(new Error('no'), key === '1_0' ? { stalled: true } : {});
+  };
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers: [], onTileFailed: k => failed.push(k) });
+  streamer.update(10, 10);
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(failed, ['1_0']);
+  assert.equal(streamer.tileState(300, 10), 'failed');
+  assert.equal(streamer.tileState(10, 10), 'loading', 'waiting for its quick retry');
+  await new Promise(r => setTimeout(r, 1200)); // past the first pause
+  streamer.update(10, 10);
+  assert.deepEqual(attempts, { '0_0': 2, '1_0': 1 });
+  streamer.update(5000, 5000); // let both go, so that no retry is left pending
+});

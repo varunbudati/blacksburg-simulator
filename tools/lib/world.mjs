@@ -1,3 +1,4 @@
+// The outline simplifying and sliver rules are adapted from the Campus toolkit's fetch_campus.py (MIT licence, see CREDITS.md).
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { makeProjector } from '../../src/shared/geo.js';
 import { latticeHeight } from '../../src/shared/heightfield.js';

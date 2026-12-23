@@ -4,7 +4,9 @@
 // public build on purpose, so the production site can be tested too.
 //
 //   await __sim.ready           resolves when the first frame has been drawn
-//   __sim.state()               the player's state plus viewYaw, viewPitch, fov, mode ('third' or 'first'), avatarVisible and camera [x, y, z]
+//   __sim.state()               the player's state plus viewYaw, viewPitch, fov, mode ('third' or 'first'), avatarVisible, camera [x, y, z]
+//                               and swing, the figure's angles [left leg, right leg, left arm, right arm]
+//   __sim.setIdleLimit(ms)      how long a later request for map data may go without a byte
 //   __sim.setIntent({ moveZ: 1 })   holds intent fields until __sim.setIntent(null); merged over keyboard and touch
 //   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
 //   __sim.choice()              { style, quality, profile }: profile is the one in use, 'smooth' or 'detailed'
@@ -24,13 +26,13 @@
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
 // stats().trees is the number of tree instances in the full-detail tiles that are built right now.
-export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks }) {
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
 
   window.__sim = {
-    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks,
+    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit,
     stats() {
       const { render: r, memory: m } = renderer.info;
       return {
