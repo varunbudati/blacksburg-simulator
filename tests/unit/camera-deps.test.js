@@ -21,3 +21,14 @@ test('the camera asks the store about walls with the height the player stands at
     assert.deepEqual(asked, [['boom', y], ['boom', y], ['low', y]]);
   }
 });
+
+// The camera's floor is a deck within reach of the player's head: the court for someone on it, the lawn from below.
+test('the camera looks for its floor from the height the player stands at', () => {
+  const deck = { ring: [-5, -5, 5, -5, 5, 5, -5, 5], plane: [0, 0, 9] };
+  const store = { heightAt: () => 1, surfacesNear: () => [deck] };
+  const player = { state: { y: 9 } };
+  const deps = cameraDeps(store, player);
+  assert.equal(deps.heightAt(0, 0), 9);
+  player.state = { y: 1 };
+  assert.equal(deps.heightAt(0, 0), 1);
+});

@@ -8,7 +8,7 @@ import { readPack } from '../../src/shared/binpack.js';
 import { makeStore } from '../../src/world/store.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
 import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
-import { stepPlayer, groundAt } from '../../src/shared/move.js';
+import { stepPlayer, groundAt, MOVE } from '../../src/shared/move.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
 import { toWorld, toLocal } from '../../src/landmarks/war-memorial.js';
@@ -61,6 +61,10 @@ test('from anywhere on the decks, walking any way, the player never drops over a
       const [x, z] = toWorld(a, b);
       let s = { x, y: walked(a, b), z, yaw, vx: 0, vz: 0, phase: 0 };
       assert.equal(store.inside(x, z), false, `starts inside at ${a}, ${b}`);
+      const [nx, nz] = resolveCircle(x, z, MOVE.RADIUS, store.wallsNear(x, z));
+      assert.ok(Math.hypot(nx - x, nz - z) < 1e-6, `starts in a wall at ${a}, ${b}`);
+      // and it stands where it is put
+      assert.ok(Math.abs(stepPlayer(s, { moveX: 0, moveZ: 0 }, yaw, 1 / 60, env).y - s.y) < 1e-6, `starts off the walked surface at ${a}, ${b}`);
       walks++;
       for (let i = 0, still = 0; i < 600; i++) {
         const n = stepPlayer(s, { moveX: 0, moveZ: 1, run: true }, yaw, 1 / 60, env);
