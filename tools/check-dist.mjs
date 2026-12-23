@@ -1,4 +1,4 @@
-// Fails if the built site contains absolute URLs, which break under /blacksburg-simulator/.
+// Fails if the built site contains absolute URLs, which break under /blacksburg-simulator/, or lacks the licence notices.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,12 @@ const assets = join(dist, 'assets');
 if (existsSync(assets)) files.push(...listFiles(assets));
 
 let bad = 0;
+// MIT asks that the notices travel with the copies, and the minified bundle carries none
+const notices = join(dist, 'licenses.txt');
+if (!existsSync(notices)) {
+  console.error(`Missing file: ${notices}`);
+  bad++;
+}
 for (const file of files) {
   if (!existsSync(file)) {
     console.error(`Missing file: ${file}`);
@@ -44,4 +50,4 @@ if (bad > 0) {
   console.error(`check-dist: ${bad} problem(s) found.`);
   process.exit(1);
 }
-console.log(`check-dist: ${files.length} file(s) checked, no absolute URLs.`);
+console.log(`check-dist: ${files.length} file(s) checked, no absolute URLs; licenses.txt is there.`);
