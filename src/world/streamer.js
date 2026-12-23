@@ -155,18 +155,15 @@ export class TileStreamer {
     if (e.dead) return; // released meanwhile; _release already corrected the counts
     this.downloading--;
     e.abort = null;
-    if (heights) {
-      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
-      this.store.addTile(e.key, e.data);
-      e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
-      e.data.walls = buildTileWalls(e.data.records, json, e.tx, e.tz);
-      for (const layer of this.layers) layer.prepare?.(e.data);
+    if (heights && this._prepare(e, heights, json)) {
       this._refreshAround(e.tx, e.tz);
       e.state = 'building';
       e.objects = [];
       e.group = new THREE.Group();
       e.job = 0;
       this.building.push(e);
+    } else if (heights) {
+      this._fail(e); // the same files would give the same error: no quick retries
     } else if (!e.failedOnce && e.attempt < PAUSES.length) {
       e.state = 'waiting';
       this.waiting++;
@@ -180,6 +177,23 @@ export class TileStreamer {
       this._fail(e);
     }
     this._notify();
+  }
+
+  // Records and walls for a downloaded tile. An error here must not leave the tile loading for good.
+  _prepare(e, heights, json) {
+    try {
+      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
+      this.store.addTile(e.key, e.data);
+      e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
+      e.data.walls = buildTileWalls(e.data.records, json, e.tx, e.tz);
+      for (const layer of this.layers) layer.prepare?.(e.data);
+      return true;
+    } catch (err) {
+      console.error(`tile ${e.key}: could not be prepared`, err);
+      this.store.removeTile(e.key);
+      e.data = null;
+      return false;
+    }
   }
 
   _fail(e) {

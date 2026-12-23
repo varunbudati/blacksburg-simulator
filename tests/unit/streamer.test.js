@@ -71,3 +71,24 @@ test('busy from the first download until the last tile is built', async () => {
   assert.ok(await run(streamer, ready));
   assert.equal(streamer.busy(), false);
 });
+
+for (const [what, spoil] of [
+  ['a layer that throws while preparing', { prepare: t => { if (t.key === '1_0') throw new Error('boom'); } }],
+  ['building data that cannot be read', {}],
+]) {
+  test(`${what} fails the tile instead of leaving it loading`, async () => {
+    const store = makeWorld();
+    if (!spoil.prepare) store.fetchTile = async key => ({ heights: new Int16Array(65 * 65), json: key === '1_0' ? { a: [], p: [], b: [null] } : null });
+    const errors = console.error; console.error = () => {};
+    const failed = [];
+    try {
+      const layers = [{ name: 'ok', build: () => new THREE.Object3D(), dispose() {}, ...spoil }];
+      const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers, onTileFailed: k => failed.push(k) });
+      assert.ok(await run(streamer, streamer.ensureNear(10, 10)), 'ensureNear resolved');
+      assert.deepEqual(failed, ['1_0']);
+      assert.equal(streamer.tileState(300, 10), 'failed');
+      assert.equal(store.tile('1_0'), undefined);
+      assert.deepEqual(streamer.stats(), { nearTiles: 1, loadingTiles: 0, failedTiles: 1 });
+    } finally { console.error = errors; }
+  });
+}

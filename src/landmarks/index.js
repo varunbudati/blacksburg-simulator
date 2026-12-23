@@ -22,6 +22,17 @@ function boxed(deck) {
   return { ...deck, box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] };
 }
 
+// What a module hands over is checked before any of it is used: a wrong shape would otherwise fail later, in the walls or
+// under the player's feet.
+const isList = Array.isArray;
+const isRing = r => (isList(r) || ArrayBuffer.isView(r)) && r.length >= 6 && r.length % 2 === 0 && Array.prototype.every.call(r, Number.isFinite);
+function check(rings, decks) {
+  if (rings && !(isList(rings) && rings.length && rings.every(isRing))) throw new Error('collision must return a list of rings');
+  if (decks && !(isList(decks) && decks.every(d => d && isRing(d.ring) && d.plane?.length === 3 && Array.prototype.every.call(d.plane, Number.isFinite)))) {
+    throw new Error('surfaces must return a list of { ring, plane }');
+  }
+}
+
 // The record ids the generated buildings leave out (an id with a suffix _k is left out with its relation).
 export const landmarkSkipIds = (modules = LANDMARKS) => new Set(modules.flatMap(m => m.osmIds));
 
@@ -54,20 +65,22 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
         const context = ctx(records);
         const rings = module.collision?.(context);
         const decks = module.surfaces?.(context);
+        check(rings, decks);
+        const walkable = (decks || []).map(boxed);
+        const raised = []; // this raises the camera's ceiling; collision only uses where the passage is
+        if (module.passageClear) {
+          for (const rec of records) {
+            for (const g of rec.gaps) raised.push([g, passageCeiling(rec.rings, { ...g, c: Math.max(g.c, module.passageClear) }, heightAt, rec.top)]);
+          }
+        }
+        // Nothing below can throw: a module that failed above has changed nothing.
         if (rings) {
           records[0].solid = { rings, gaps: [] };
           for (const rec of records.slice(1)) rec.solid = { rings: [], gaps: [] };
+          low.push(...rings.filter(r => r.low));
         }
-        if (decks) surfaces.push(...decks.map(boxed));
-        if (rings) low.push(...rings.filter(r => r.low));
-        if (module.passageClear) { // this raises the camera's ceiling; collision only uses where the passage is
-          for (const rec of records) {
-            for (const g of rec.gaps) {
-              g.mapCeil = g.ceil;
-              g.ceil = passageCeiling(rec.rings, { ...g, c: Math.max(g.c, module.passageClear) }, heightAt, rec.top);
-            }
-          }
-        }
+        surfaces.push(...walkable);
+        for (const [g, ceil] of raised) { g.mapCeil = g.ceil; g.ceil = ceil; }
       } catch (e) { fail(module, e); }
     }
     tileData.surfaces = surfaces;
@@ -91,10 +104,12 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
         if (!broken.has(module)) {
           try {
             object = module.build(ctx(records));
+            if (!object?.isObject3D) throw new Error('build must return an object to draw');
             object.name = `landmark:${module.id}`;
             shown.set(module, object);
             built.push([module, object]);
           } catch (e) {
+            object = null;
             fail(module, e);
             prepare(tileData); // its walls and surfaces go: the footprint is solid again
           }
