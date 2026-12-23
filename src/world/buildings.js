@@ -68,7 +68,7 @@ class Batch {
 
 const rgb = (c, k = 1) => { const o = new THREE.Color(c); return [o.r * k, o.g * k, o.b * k]; };
 
-// A vertical wall piece from (x0, z0) to (x1, z1), between heights ya and yb. The face points to the right of the
+// A vertical wall piece from (x0, z0) to (x1, z1), between heights ya and yb. The face points to the left of the
 // direction of travel on a north-up map, which is away from the solid for an outer ring and into the hole for a hole.
 function wall(B, x0, z0, x1, z1, ya, yb, base, top, col, kind, style) {
   const L = Math.hypot(x1 - x0, z1 - z0);
@@ -167,8 +167,8 @@ function addBuilding(B, rec, lv) {
     const clear = g.ceil, cdx = g.bx - g.ax, cdz = g.bz - g.az, cl = Math.hypot(cdx, cdz) || 1;
     const { sides, ends, ceilings } = passageParts(rings, g, gaps.filter(o => o !== g));
     for (const s of sides) {
-      // Sides run from a toward b, so a wall's face points to the right of the passage. The right-hand side's wall must
-      // face left, into the passage: it is drawn the other way round.
+      // Sides run from a toward b, so a wall's face points to the left of the passage. The left-hand side's wall must
+      // face right, into the passage: it is drawn the other way round.
       const off = (((s.x0 + s.x1) / 2 - g.ax) * cdz - ((s.z0 + s.z1) / 2 - g.az) * cdx) / cl;
       if (off > 0) wall(B, s.x1, s.z1, s.x0, s.z0, foot, clear, base, wallTop, wallCol, PLAIN, style);
       else wall(B, s.x0, s.z0, s.x1, s.z1, foot, clear, base, wallTop, wallCol, PLAIN, style);
