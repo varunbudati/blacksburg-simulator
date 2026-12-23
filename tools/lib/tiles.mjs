@@ -2,26 +2,13 @@ import { writeFileSync } from 'node:fs';
 import { clipLineToRect, clipRingToRect, ringArea, simplifyDP } from '../../src/shared/poly.js';
 import { tileKey, CLIP_MARGIN } from '../../src/shared/tilegrid.js';
 import { DATA, config } from './terrain.mjs';
+import { dmRing, toDm } from './outlines.mjs';
 
 const SIZE = config.tileSize;
 const MARGIN = CLIP_MARGIN;
 const { tx0, tz0, tx1, tz1 } = config.tileRange;
 const dm = (v) => Math.round(v * 10);
 
-function toDm(f, ox, oz) {
-  const out = [];
-  for (let i = 0; i < f.length; i += 2) {
-    const x = dm(f[i] - ox), z = dm(f[i + 1] - oz);
-    if (out.length >= 2 && out[out.length - 2] === x && out[out.length - 1] === z) continue;
-    out.push(x, z);
-  }
-  return out;
-}
-const dmRing = (f, ox, oz) => {
-  const r = toDm(f, ox, oz);
-  if (r.length > 2 && r[0] === r[r.length - 2] && r[1] === r[r.length - 1]) r.length -= 2;
-  return r;
-};
 function tileSpan(box) {
   const lo = (v) => Math.floor((v - MARGIN) / SIZE), hi = (v) => Math.floor((v + MARGIN) / SIZE);
   return [Math.max(lo(box.x0), tx0), Math.min(hi(box.x1), tx1), Math.max(lo(box.z0), tz0), Math.min(hi(box.z1), tz1)];
