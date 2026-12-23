@@ -113,18 +113,19 @@ test('unknown style', async ({ page }) => {
 
 // Every place on the map screen, in one game: arrive, walk, and hold the Detailed budgets there.
 test('whole tour', async ({ page }) => {
-  test.setTimeout(240_000); // about half a minute on a laptop's CPU; CI's is several times slower
+  test.setTimeout(360_000); // up to a minute on a laptop's CPU; CI's is several times slower
   const problems = watch(page);
   await boot(page, './?quality=detailed');
   expect((await page.evaluate(() => window.__sim.choice())).profile).toBe('detailed');
   for (const place of PLACES) {
     const { id } = place;
+    // Start far from every place: a jump that did nothing would leave the player here, free to walk on.
+    await page.evaluate(() => window.__sim.teleport(700, 700));
     const from = await page.evaluate(async id => {
       await window.__sim.teleport(id);
       await window.__sim.settled();
       return window.__sim.state();
     }, id);
-    // A jump that did nothing would leave the player at the place before, free to walk on.
     const [px, pz] = projector.toWorld(place.lat, place.lon);
     expect(Math.hypot(from.x - px, from.z - pz), `${id}: distance from the place on arrival`).toBeLessThan(150);
     const r = await page.evaluate(async () => {
