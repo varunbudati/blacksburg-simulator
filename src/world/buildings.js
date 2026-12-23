@@ -1,20 +1,23 @@
 // Adapted from the Campus toolkit's buildings.js (MIT licence, Copyright (c) 2026 Stanford Simulator contributors; see
-// CREDITS.md). The facade shader (windows, floor lines, base course, cornice band, faded with distance), the per-vertex
-// facade data (aFac, aStyle), the wall, cap and parapet builders and the inset helper come from there. What differs: the
+// CREDITS.md). The facade shader (windows, floor lines, base course, cornice band, faded with distance), the parapet
+// builder and the inset helper come from there, as do the wall and cap builders now in batch.js. What differs: the
 // footprints are Records in world metres with holes and passages (src/shared/tiledata.js), walls are split where a
 // passage runs through them, one mesh is built per streamed tile instead of per 250 m chunk, geometry is indexed, colours
 // come from the active style's palette by role, and far tiles get plain boxes from the coarse pack.
 //
 // buildings.js: every generated building of a tile in one merged mesh with one shared facade material, and the plain
-// boxes that stand in for a tile's buildings while it is only drawn coarse.
+// boxes that stand in for a tile's buildings while it is only drawn coarse. A building whose roof shape is known is drawn
+// by roofs.js; one without gets a flat roof here.
 import * as THREE from 'three';
 import { U, LIGHT, FOG, palette, facade } from './look.js';
 import { ringArea } from '../shared/poly.js';
 import { tileOrigin } from '../shared/tilegrid.js';
 import { decodeBuildings, wallSpans, passageParts, ceilingAt, isSkipped } from '../shared/tiledata.js';
+import { lowestRoofOver } from '../shared/roofs.js';
+import { Batch, FACADE, PLAIN, NO_STYLE, rgb, wall, cap } from './batch.js';
+import { addRoofed, facadesOf, PARAPET_H, PARAPET_W } from './roofs.js';
 
 const PARAPET_AREA = 80;   // m2: bigger footprints get a parapet
-const PARAPET_H = 0.7, PARAPET_INSET = 0.3;
 const FLOOR_H = 3.6;       // metres per floor when the building has no level count
 const SMALL = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'shed', 'garage', 'hut', 'cabin']);
 
@@ -25,72 +28,9 @@ export function hash(s) {
   return ((h >>> 0) % 100003) / 100003;
 }
 
-// Vertex kinds in aFac.w: 0 roof or ceiling (no facade detail), 1 facade wall, 2 plain wall (base course only).
-const ROOF = 0, FACADE = 1, PLAIN = 2;
-const NO_STYLE = [FLOOR_H, 0, 1, 0];
 // The outside of a stadium stand reads as rows of seats: floor lines 0.9 m apart (the floor height), no window width,
 // and a bay wider than any wall, so that no whole bay fits and no window is drawn.
 const STAND_STYLE = [0.9, 0, 1e6, 0];
-
-// Indexed triangles with per-vertex position, normal, colour, aFac (u along the wall, v above the pad, wall top above
-// the pad, kind) and aStyle (floor height, window width, bay width, span of whole bays).
-class Batch {
-  constructor() { this.P = []; this.N = []; this.C = []; this.F = []; this.S = []; this.I = []; this.n = 0; }
-  vert(x, y, z, nrm, col, u = 0, v = 0, top = 0, kind = ROOF, style = NO_STYLE) {
-    this.P.push(x, y, z); this.N.push(nrm[0], nrm[1], nrm[2]); this.C.push(col[0], col[1], col[2]);
-    this.F.push(u, v, top, kind); this.S.push(style[0], style[1], style[2], style[3]);
-    return this.n++;
-  }
-  // The triangle is wound so that its front face looks the way vertex a's normal points, whatever order it is given in.
-  tri(a, b, c) {
-    const P = this.P, N = this.N, i = 3 * a, j = 3 * b, k = 3 * c;
-    const ux = P[j] - P[i], uy = P[j + 1] - P[i + 1], uz = P[j + 2] - P[i + 2];
-    const vx = P[k] - P[i], vy = P[k + 1] - P[i + 1], vz = P[k + 2] - P[i + 2];
-    const d = (uy * vz - uz * vy) * N[i] + (uz * vx - ux * vz) * N[i + 1] + (ux * vy - uy * vx) * N[i + 2];
-    if (d < 0) this.I.push(a, c, b); else this.I.push(a, b, c);
-  }
-  quad(a, b, c, d) { this.tri(a, b, c); this.tri(a, c, d); }
-  get empty() { return this.I.length === 0; }
-  mesh(material) {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.P, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.N, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.C, 3));
-    g.setAttribute('aFac', new THREE.Float32BufferAttribute(this.F, 4));
-    g.setAttribute('aStyle', new THREE.Float32BufferAttribute(this.S, 4));
-    g.setIndex(new THREE.Uint32BufferAttribute(this.I, 1));
-    g.computeBoundingSphere();
-    const m = new THREE.Mesh(g, material);
-    m.matrixAutoUpdate = false; // never moves: it is built in world coordinates
-    return m;
-  }
-}
-
-const rgb = (c, k = 1) => { const o = new THREE.Color(c); return [o.r * k, o.g * k, o.b * k]; };
-
-// A vertical wall piece from (x0, z0) to (x1, z1), between heights ya and yb. The face points to the left of the
-// direction of travel on a north-up map, which is away from the solid for an outer ring and into the hole for a hole.
-function wall(B, x0, z0, x1, z1, ya, yb, base, top, col, kind, style) {
-  const L = Math.hypot(x1 - x0, z1 - z0);
-  if (L < 0.05 || yb - ya < 0.01) return;
-  const nrm = [(z1 - z0) / L, 0, -(x1 - x0) / L], bay = style[2];
-  // Window bays are centred on each wall piece, so a corner never cuts a window in half.
-  const count = Math.max(0, Math.floor((L - 1) / bay)), o = (L - count * bay) / 2;
-  const st = [style[0], style[1], bay, count * bay];
-  const va = ya - base, vb = yb - base, t = top - base;
-  B.quad(
-    B.vert(x0, ya, z0, nrm, col, -o, va, t, kind, st), B.vert(x1, ya, z1, nrm, col, L - o, va, t, kind, st),
-    B.vert(x1, yb, z1, nrm, col, L - o, vb, t, kind, st), B.vert(x0, yb, z0, nrm, col, -o, vb, t, kind, st),
-  );
-}
-
-// Flat cap over rings (outer first) at height y, facing up.
-function cap(B, rings, y, col, nrm = [0, 1, 0]) {
-  const V = THREE.Vector2, pts = r => { const o = []; for (let i = 0; i < r.length; i += 2) o.push(new V(r[i], r[i + 1])); return o; };
-  const contour = pts(rings[0]), holes = rings.slice(1).map(pts), all = [contour, ...holes].flat();
-  const at = all.map(p => B.vert(p.x, y, p.y, nrm, col));
-  for (const f of THREE.ShapeUtils.triangulateShape(contour, holes)) B.tri(at[f[0]], at[f[1]], at[f[2]]);
-}
 
 // Offset a ring by d metres toward its solid side, with mitred corners. Holes grow, outer rings shrink.
 function inset(r, d) {
@@ -132,7 +72,9 @@ function look(id, kind, h, lv) {
   new THREE.Color(pick).getHSL(hsl);
   const wallCol = new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l + (hash(`${id}j`) - 0.5) * 2 * palette.wallJitter).toArray();
   const small = SMALL.has(kind);
-  const fh = lv > 0 ? Math.min(5, Math.max(2.8, h / lv)) : small ? 2.9 : FLOOR_H;
+  // A whole number of floors fills the facade: the map's count where it fits the height, else one worked out from it.
+  const floors = lv > 0 && h / lv >= 2.4 && h / lv <= 5 ? lv : Math.max(1, Math.round(h / (small ? 2.9 : FLOOR_H)), Math.ceil(h / 4.4));
+  const fh = Math.min(5, Math.max(2.4, h / floors));
   const ww = small ? 1 : 1.2 + hash(`${id}w`) * 0.8;
   return { wallCol, style: [fh, ww, ww + (small ? 1.8 : 1.1 + hash(`${id}b`) * 1.4), 0] };
 }
@@ -141,14 +83,17 @@ function look(id, kind, h, lv) {
 function addBuilding(B, rec, lv) {
   const { rings, base, foot } = rec;
   const outer = rings[0], j = hash(rec.id);
-  const T = rec.top + j * 0.05; // roofs differ by up to 5 cm, so overlapping footprints do not flicker
-  const { wallCol, style } = look(rec.id, rec.kind, rec.top - base, lv);
+  const lift = j * 0.05; // roofs differ by up to 5 cm, so overlapping footprints do not flicker
+  const T = rec.top + lift;
+  const facades = rec.roof ? facadesOf(rec.roof) : null;
+  const { wallCol, style } = look(rec.id, rec.kind, (facades ? facades.height : rec.top) - base, lv);
   // A passage the streamer gave no ceiling (no ground heights were known): its clear height above the pad.
-  const gaps = rec.gaps.map(g => (g.ceil != null ? g : { ...g, ceil: Math.min(base + g.c, rec.top - 0.5) }));
+  const over = g => (rec.roof && lowestRoofOver(rec.roof, g)) ?? rec.top;
+  const gaps = rec.gaps.map(g => (g.ceil != null ? g : { ...g, ceil: Math.min(base + g.c, over(g) - 0.5) }));
   let ins = null;
-  if (Math.abs(ringArea(outer)) > PARAPET_AREA) {
+  if (!rec.roof && Math.abs(ringArea(outer)) > PARAPET_AREA) {
     // A mitred inset can fold over itself on thin shapes: then there is no parapet.
-    ins = rings.map(r => inset(r, PARAPET_INSET));
+    ins = rings.map(r => inset(r, PARAPET_W));
     // An inset past the middle of a thin shape also turns inside out, which flips the sign of its area.
     const ok = ins.every((s, k) => !selfIntersects(s) && ringArea(s) * ringArea(rings[k]) > 0 && (k > 0 || Math.abs(ringArea(s)) < Math.abs(ringArea(rings[0]))));
     if (!ok) ins = null;
@@ -157,7 +102,8 @@ function addBuilding(B, rec, lv) {
   const wallTop = parapet ? T + PARAPET_H : T, trim = rgb(palette.trim), roof = rgb(palette.roof, 0.94 + j * 0.12);
 
   const face = rec.kind === 'stadium' ? STAND_STYLE : style;
-  for (const ring of rings) {
+  if (rec.roof) addRoofed(B, rec, facades, gaps, lift, { wall: wallCol, roof, trim }, face);
+  else for (const ring of rings) {
     for (const s of wallSpans(ring, gaps)) {
       const ya = s.raised ? (ceilingAt(gaps, (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2) ?? foot) : foot;
       wall(B, s.x0, s.z0, s.x1, s.z1, ya, wallTop, base, wallTop, wallCol, FACADE, face);
@@ -197,7 +143,7 @@ function addBuilding(B, rec, lv) {
       }
     });
     cap(B, ins, T, roof);
-  } else {
+  } else if (!rec.roof) {
     cap(B, rings, T, roof);
   }
 }
@@ -233,23 +179,26 @@ export function buildingMaterial() {
           float fw = max(fwidth(u), fwidth(v)) + 1e-4;
           float detail = 1.0 - smoothstep(0.12, 0.5, fw);                       // fine lines fade out with distance
           #ifdef BASE_COURSE
-          col = mix(col, uBase, 1.0 - smoothstep(0.55 - fw, 0.55 + fw, v));
+          if (kind < 2.5) col = mix(col, uBase, 1.0 - smoothstep(0.55 - fw, 0.55 + fw, v));
           #endif
-          if (kind < 1.5) {
-            col = mix(col, uTrim, smoothstep(top - 0.5 - fw, top - 0.5 + fw, v)); // cornice band
+          if (kind < 1.5 || kind > 2.5) {
+            if (top > 0.0) col = mix(col, uTrim, smoothstep(top - 0.5 - fw, top - 0.5 + fw, v)); // cornice band
+            top = abs(top);                                                      // under a gable it is negative
             float fh = vStyle.x, ww = vStyle.y, bay = vStyle.z, span = vStyle.w;
             float fl = floor(v / fh), fy = v - fl * fh;
             #ifdef FLOOR_LINES
             col *= 1.0 - 0.08 * detail * step(0.5, fl) * (1.0 - smoothstep(0.05, 0.05 + fw, abs(fy - 0.06)));
             #endif
             #ifdef WINDOWS
+            // A window ends under the cornice. A row with less than 60% of its height left there is not drawn at all.
             float wh = fh * 0.52, cx = (fract(u / bay) - 0.5) * bay;
-            vec2 q = abs(vec2(cx, fy - fh * 0.3 - wh * 0.5)) - vec2(ww, wh) * 0.5;
-            float d = max(q.x, q.y), on = step(0.0, u) * step(u, span) * step(0.6, v) * step(v, top - 0.9);
+            float sill = fh * 0.3, high = min(sill + wh, top - 0.6 - fl * fh) - sill;
+            vec2 q = abs(vec2(cx, fy - sill - high * 0.5)) - vec2(ww, high) * 0.5;
+            float d = max(q.x, q.y), on = step(0.0, u) * step(u, span) * step(0.0, fl) * step(0.6 * wh, high) * step(v, top - 0.5);
             float glass = (1.0 - smoothstep(-fw, fw, d)) * on, frame = (1.0 - smoothstep(-fw, fw, d - 0.1)) * on - glass;
             vec3 g = mix(uGlass, uSkyMid, 0.3 * pow(1.0 - abs(dot(n, normalize(cameraPosition - vWorld))), 2.0));
             vec3 near = mix(mix(col, uTrim, frame), g, glass);
-            vec3 far = mix(col, uGlass, on * ww * wh / (bay * fh) * 0.8);       // what a distant facade averages to
+            vec3 far = mix(col, uGlass, on * ww * max(high, 0.0) / (bay * fh) * 0.8);       // what a distant facade averages to
             col = mix(far, near, detail);
             #endif
           }
