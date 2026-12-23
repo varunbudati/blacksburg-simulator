@@ -697,17 +697,18 @@ function chapel(M, C, L) {
 // A clump of clipped planting over a plan, on earth whose height at a is soil(a): upright sides, chamfered shoulders and
 // a flat crown that lies with the earth, `high` over it.
 function clump(M, plan, soil, high, colour) {
-  const cut = Math.min(0.14, high * 0.55), crown = grown(plan, -cut), [ca, cb] = middle(plan);
+  const [ca, cb] = middle(plan), crown = plan.map(p => [lerp(ca, p[0], 0.62), lerp(cb, p[1], 0.62)]);
+  const at_ = (c, h) => at(c, soil(c[0]) + h), side = high * 0.6, rim = high * 0.9;
   plan.forEach((p, i) => {
     const j = (i + 1) % plan.length, q = plan[j];
     let na = q[1] - p[1], nb = p[0] - q[0];
-    const l = Math.hypot(na, nb), sign = na * (p[0] - ca) + nb * (p[1] - cb) < 0 ? -1 : 1;
+    const l = Math.hypot(na, nb) || 1, sign = na * (p[0] - ca) + nb * (p[1] - cb) < 0 ? -1 : 1;
     na *= sign / l; nb *= sign / l;
-    const foot = c => at(c, soil(c[0])), shoulder = c => at(c, soil(c[0]) + high - cut), top = c => at(c, soil(c[0]) + high);
-    M.poly([foot(p), foot(q), shoulder(q), shoulder(p)], way(na, nb), colour);
-    M.poly([shoulder(p), shoulder(q), top(crown[j]), top(crown[i])], way(na * Math.SQRT1_2, nb * Math.SQRT1_2, Math.SQRT1_2), colour.clone().multiplyScalar(1.12));
+    const lean = way(na * Math.SQRT1_2, nb * Math.SQRT1_2, Math.SQRT1_2);
+    M.poly([at_(p, 0), at_(q, 0), at_(q, side), at_(p, side)], way(na, nb), colour);
+    M.poly([at_(p, side), at_(q, side), at_(crown[j], rim), at_(crown[i], rim)], lean, colour.clone().multiplyScalar(1.1));
+    M.poly([at_(crown[i], rim), at_(crown[j], rim), at_([ca, cb], high)], UP, colour.clone().multiplyScalar(1.18 + 0.05 * (i % 2)));
   });
-  M.poly(crown.map(c => at(c, soil(c[0]) + high)), UP, colour.clone().multiplyScalar(1.2));
 }
 
 // The paving before the door, the beds beside it, the two benches and the low wall toward the Drillfield.
@@ -740,10 +741,13 @@ function forecourt(M, C, L) {
     M.poly(corners, way(soil(front) - soil(0), 0, -front), C.soil);
     CLUMPS.forEach(([u0, u1, v0, v1, high, green], i) => {
       const along = u => lerp(front + 0.12, -0.08, u), across = (v, a) => s * lerp(3.3, stairB(a) - STAIR_HALF - KERB - 0.09, v);
-      // no two of its corners quite square
-      const skew = k => 0.09 * hash(i, k, s + 5);
-      const corner = (u, v, du, dv) => { const a = along(u) + du; return [a, across(v, a) + s * dv]; };
-      const plan = [corner(u0, v0, skew(0), skew(1)), corner(u1, v0, -skew(2) / 2, skew(3)), corner(u1, v1, -skew(4) / 2, -skew(5)), corner(u0, v1, skew(6), -skew(7))];
+      // eight uneven corners, kept inside the bed
+      const plan = [...Array(8).keys()].map(k => {
+        const turn = ((k + 0.5) / 8) * 2 * Math.PI, out = 1.02 + 0.22 * hash(i, k, s + 5);
+        const edge = (lo, hi, c) => Math.max(0, Math.min(1, (lo + hi) / 2 + ((hi - lo) / 2) * out * Math.sign(c) * Math.abs(c) ** 0.75));
+        const a = along(edge(u0, u1, Math.cos(turn)));
+        return [a, across(edge(v0, v1, Math.sin(turn)), a)];
+      });
       clump(M, plan, soil, high, shaded(green ? C.hedgeLight : C.hedge, 0.14, hash(i, s + 2, 31)));
     });
   }
