@@ -88,6 +88,10 @@ The map covers a 2 km by 2 km square of campus around the Drillfield. In metres 
 
 The player starts at the origin, facing Burruss Hall.
 
+### Buildings
+
+Each building stands on the outline OpenStreetMap gives it. Its height and the shape of its roof come from a public-domain laser scan flown by the U.S. Geological Survey in January 2018: gables and hips on houses and older halls, stepped flat roofs with parapets on the big buildings. A building finished after January 2018, or one the scan cannot make sense of, keeps the height on the map and has a flat roof. Walls have windows in rows fitted to the height of the facade, and a cornice along the eaves.
+
 ### Landmarks
 
 Most buildings are generated from their outlines. A few are built by hand:
