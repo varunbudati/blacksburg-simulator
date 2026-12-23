@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeBuildings, wallSpans, isSkipped, passageParts, passageCeiling, BAND_REACH } from '../../src/shared/tiledata.js';
+import { outlineKey, outlineList, outlineRings } from '../../tools/lib/outlines.mjs';
+import { emitTiles } from '../../tools/lib/tiles.mjs';
+import { attachRoofs } from '../../tools/lib/world.mjs';
 
 const polyArea = f => { let a = 0; for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) a += f[j] * f[i + 1] - f[i] * f[j + 1]; return a / 2; };
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs ${b}`);
@@ -132,4 +135,87 @@ test('a ceiling is kept where one band edge lies outside the footprint, and a ho
   const hole = [8, 1, 8, 3, 12, 3, 12, 1].reverse().reduce((a, v, i, r) => (i % 2 ? a : [...a, r[i + 1], v]), []);
   const [withHole] = passageParts([square, hole], g).ceilings;
   assert.equal(withHole.length, 2);
+});
+
+// -- roofs ----------------------------------------------------------------------------------
+
+// A building of the model, 20 m square in tile 1, -1, at the map's 10 m.
+const hall = (more) => ({
+  id: 'w1', name: null, h: 10, source: 'levels', y: 3, y0: 2.5, lv: null, k: 'yes', tx: 1, tz: -1, area: 400,
+  rings: [[256, -256, 276, -256, 276, -236, 256, -236]], g: [{ a: [261, -256], b: [261, -236], w: 6, c: 3 }], ...more,
+});
+// Its roof as tools/roofs.json holds it (world decimetres, cm above the world's zero): the west half flat at `low` cm
+// above the pad, the east half flat at 12 m above it.
+function roofFor(b, low = 400, from = 'scan') {
+  const [x, z] = [2560, -2560], pad = 300;
+  const v = [[0, 0, low], [100, 0, low], [100, 200, low], [0, 200, low], [100, 0, 1200], [200, 0, 1200], [200, 200, 1200], [100, 200, 1200]]
+    .flatMap(([dx, dz, y]) => [x + dx, z + dz, pad + y]);
+  return { v: 1, buildings: { [b.id]: { key: outlineKey(outlineRings(b)), from, v, p: [['flat', [0, 1, 2, 3]], ['flat', [4, 5, 6, 7]]] } } };
+}
+const recordOf = (b) => emitTiles({ buildings: [b], paths: [], areas: [], trees: [] }).tiles.get('1_-1').b[0];
+
+test('a roof goes into the tile and comes out in world metres', () => {
+  const b = hall();
+  assert.deepEqual(attachRoofs([b], roofFor(b)), { used: 1, stale: [], gone: [], low: [] });
+  assert.equal(b.h, 12);
+  assert.equal(b.mapH, 10);
+  assert.equal(b.source, 'scan');
+  const json = recordOf(b);
+  assert.deepEqual(json.f.v.slice(0, 6), [0, 0, 400, 100, 0, 400]); // from the tile's corner and the record's y
+  assert.deepEqual(json.f.f, [[0, 1, 2, 3], [4, 5, 6, 7]]);
+  const [rec] = decodeBuildings(tileJson(json), 1, -1);
+  assert.equal(rec.top, 15);
+  assert.deepEqual(rec.roof.faces[0].xz, [256, -256, 266, -256, 266, -236, 256, -236]);
+  assert.deepEqual(rec.roof.faces[0].y, [7, 7, 7, 7]);
+  assert.equal(rec.roof.loops[0].side.length, 6);
+  assert.equal(rec.roof.steps.length, 1);
+});
+
+test('a record without a roof says so', () => {
+  const [rec] = decodeBuildings(tileJson(recordOf(hall())), 1, -1);
+  assert.equal(rec.roof, null);
+});
+
+test('a passage under a low wing is limited by the roof over it, not by the top', () => {
+  const b = hall();
+  attachRoofs([b], roofFor(b, 320));
+  assert.equal(b.g[0].c, 2.7); // 3.2 m of roof less half a metre, though the building reaches 12 m
+  const [rec] = decodeBuildings(tileJson(recordOf(b)), 1, -1, () => 4);
+  near(rec.gaps[0].ceil, 3 + 3.2 - 0.5, 'ceil'); // the ground is 1 m above the pad here
+});
+
+test('a passage gets back its full height under a roof higher than the map said', () => {
+  const b = hall({ h: 3, g: [{ a: [261, -256], b: [261, -236], w: 6, c: 2.5, clear: 4.5 }] });
+  attachRoofs([b], roofFor(b, 800));
+  assert.equal(b.g[0].c, 4.5);
+});
+
+test('a passage left under 2.5 m by its roof is reported', () => {
+  const b = hall();
+  assert.deepEqual(attachRoofs([b], roofFor(b, 280)).low, ['w1']);
+  assert.equal(b.g[0].c, 2.3);
+});
+
+test('a roof made for another outline is dropped: the building stays as the map has it', () => {
+  const made = roofFor(hall());
+  const b = hall({ rings: [[256, -256, 278, -256, 278, -236, 256, -236]] });
+  const before = structuredClone(b);
+  assert.deepEqual(attachRoofs([b], made), { used: 0, stale: ['w1'], gone: [], low: [] });
+  assert.deepEqual(b, before);
+  assert.equal(recordOf(b).f, undefined);
+});
+
+test('a roof whose building is gone, or gets no roof, is reported', () => {
+  const made = roofFor(hall());
+  made.buildings.r1074686 = made.buildings.w1;
+  const result = attachRoofs([hall({ id: 'r1074686' })], made); // drawn by hand: world.config.json noRoof
+  assert.deepEqual(result, { used: 0, stale: [], gone: ['w1', 'r1074686'], low: [] });
+});
+
+test('the outline list reads the same with a roof as without', () => {
+  const list = (b) => outlineList({ buildings: [b], originElevM: 620 }).buildings;
+  const b = hall();
+  attachRoofs([b], roofFor(b, 400, 'rule'));
+  assert.equal(b.source, 'rule');
+  assert.deepEqual(list(b), list(hall()));
 });

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { makeProjector } from '../../src/shared/geo.js';
 import { latticeHeight } from '../../src/shared/heightfield.js';
 import { ringArea, ringCentroid, pointInRings, simplifyDP } from '../../src/shared/poly.js';
+import { decodeRoof, lowestRoofOver } from '../../src/shared/roofs.js';
 import { tileOf } from '../../src/shared/tilegrid.js';
 import { DATA, G, ROOT, config, loadGrid, originElevation, toCm } from './terrain.mjs';
 import { loadOsm } from './overpass.mjs';
@@ -10,9 +11,11 @@ import { areaKind, buildingHeight, keepsPlain, pathKind, skipBuilding } from './
 import { passageThrough } from './passages.mjs';
 import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
+import { hasRoof, outlineKey, outlineRings } from './outlines.mjs';
 import { assembleTrees } from './treelist.mjs';
 
 const OVERRIDES = `${ROOT}tools/overrides.json`;
+const ROOFS = `${ROOT}tools/roofs.json`; // made by tools/roofs/; the bake works without it
 const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 const SIZE = config.tileSize;
 
@@ -83,6 +86,44 @@ function groundSampler(grid) {
     for (let i = 0; i < nx; i++) cm[j * nx + i] = toCm(grid[j * G.stride * G.width + i * G.stride], originElevM);
   }
   return { originElevM, at: (x, z) => latticeHeight(cm, nx, step, x - G.minX, z - G.minZ, nz) };
+}
+
+// -- roofs ----------------------------------------------------------------------------------
+
+const PASSAGE_LOW = 2.5; // metres: a roof that leaves a passage lower than this is probably wrong there
+
+// Gives each building the roof made for it, as its tile will hold it (b.roof), and its highest point (b.h). A roof is
+// made for one outline: where the map has changed it since, the building keeps its flat roof at the map's height.
+// b.mapH and b.mapSource keep what the map said. `low` lists buildings whose roof squeezes a passage.
+export function attachRoofs(buildings, roofs) {
+  const unused = new Set(Object.keys(roofs.buildings));
+  const stale = [], low = [];
+  let used = 0;
+  for (const b of buildings) {
+    if (!unused.has(b.id) || !hasRoof(b.id)) continue;
+    unused.delete(b.id);
+    const made = roofs.buildings[b.id], rings = outlineRings(b);
+    if (made.key !== outlineKey(rings)) { stale.push(b.id); continue; }
+    // from world decimetres and centimetres above zero to the tile's corner and the record's y
+    const corner = [b.tx * SIZE * 10, b.tz * SIZE * 10], from = [...corner, Math.round(b.y * 100)];
+    const v = made.v.map((n, i) => n - from[i % 3]);
+    const f = made.p.flatMap(([, ...faces]) => faces);
+    b.roof = { v, f };
+    b.mapH ??= b.h;
+    b.mapSource ??= b.source;
+    b.h = Math.max(...f.flat().map((i) => v[3 * i + 2])) / 100;
+    b.source = made.from;
+    used++;
+    if (!b.g.length) continue;
+    const tileRings = rings.map((r) => r.map((n, i) => n - corner[i % 2]));
+    const roof = decodeRoof(b.roof, b.tx * SIZE, b.tz * SIZE, b.y, tileRings);
+    for (const g of b.g) {
+      const lowest = lowestRoofOver(roof, { ax: g.a[0], az: g.a[1], bx: g.b[0], bz: g.b[1], w: g.w }) ?? b.y + b.h;
+      g.c = round(Math.max(0, Math.min(g.clear ?? g.c, lowest - b.y - 0.5)), 1);
+      if (g.c < PASSAGE_LOW && !low.includes(b.id)) low.push(b.id);
+    }
+  }
+  return { used, stale, gone: [...unused], low };
 }
 
 // -- the model ------------------------------------------------------------------------------
@@ -201,7 +242,6 @@ export function buildModel() {
   }
 
   const buildings = [];
-  const bySource = {};
   for (const r of records) {
     const tags = r.c.tags;
     const outer = r.rings[0];
@@ -212,20 +252,31 @@ export function buildModel() {
     const y = round(median, 2), y0 = round(sorted[0], 2), top = sorted[sorted.length - 1];
     const { h: base, source } = buildingHeight(tags, r.area, overrides[r.c.id]);
     const h = round(Math.max(base, top + 3 - y), 2);
-    bySource[source] = (bySource[source] || 0) + 1;
     const lv = parseFloat(tags['building:levels']);
     const g = [];
     for (const pw of passageWays) {
       if (!overlap(pw.box, bboxes.get(r))) continue;
       const hit = passageThrough(pw.pts, outer);
       if (!hit) continue;
-      g.push({ a: hit.a, b: hit.b, w: round(pw.kind.w + 2, 1), c: round(Math.min(pw.kind.k === 'road' ? 4.5 : 3, h - 0.5), 1) });
+      const clear = pw.kind.k === 'road' ? 4.5 : 3; // what the passage wants; `c` is what fits under the roof
+      g.push({ a: hit.a, b: hit.b, w: round(pw.kind.w + 2, 1), c: round(Math.min(clear, h - 0.5), 1), clear });
     }
     buildings.push({
       id: r.c.id, name: tags.name || null, h, source, y, y0, lv: Number.isFinite(lv) ? lv : null,
       k: r.c.part ? tags['building:part'] : tags.building, rings: r.rings, area: r.area, tx: r.tx, tz: r.tz, g,
     });
   }
+
+  // roofs, before anything reads a height
+  const roofWarnings = [];
+  if (existsSync(ROOFS)) {
+    const { stale, gone, low } = attachRoofs(buildings, JSON.parse(readFileSync(ROOFS, 'utf8')));
+    for (const id of stale) roofWarnings.push(`the roof of ${id} was made for another outline: flat at the map's height`);
+    for (const id of gone) roofWarnings.push(`there is a roof for ${id}, but no building on the map takes it`);
+    for (const id of low) roofWarnings.push(`the roof of ${id} leaves a passage under ${PASSAGE_LOW} m high: check the roof`);
+  }
+  const bySource = {};
+  for (const b of buildings) bySource[b.source] = (bySource[b.source] || 0) + 1;
 
   // paths -----------------------------------------------------------------------------------
   const paths = [];
@@ -285,7 +336,7 @@ export function buildModel() {
   });
 
   const lost = [...warnings].map(([id, n]) => `relation ${id} lost ${n} way(s) that did not close into a ring`);
-  memo = { warnings: lost, osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM: ground.originElevM, buildings, paths, areas, trees, treeStats, bySource };
+  memo = { warnings: [...lost, ...roofWarnings], osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM: ground.originElevM, buildings, paths, areas, trees, treeStats, bySource };
   return memo;
 }
 

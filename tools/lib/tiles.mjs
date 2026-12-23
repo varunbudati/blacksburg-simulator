@@ -43,6 +43,7 @@ export function emitTiles(model) {
     rec.k = b.k;
     rec.r = b.rings.map((r) => dmRing(r, ox, oz));
     if (b.g.length) rec.g = b.g.map((q) => ({ a: [dm(q.a[0] - ox), dm(q.a[1] - oz)], b: [dm(q.b[0] - ox), dm(q.b[1] - oz)], w: q.w, c: q.c }));
+    if (b.roof) rec.f = b.roof;
     tile.b.push(rec);
     b.outerDm = rec.r[0];
   }

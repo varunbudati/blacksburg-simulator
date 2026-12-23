@@ -44,7 +44,7 @@ export function outlineList(model) {
   const buildings = model.buildings.filter((b) => hasRoof(b.id)).map((b) => {
     const rings = outlineRings(b);
     return {
-      id: b.id, key: outlineKey(rings), name: b.name, k: b.k, h: b.mapH ?? b.h, source: b.source, lv: b.lv, y: b.y, y0: b.y0,
+      id: b.id, key: outlineKey(rings), name: b.name, k: b.k, h: b.mapH ?? b.h, source: b.mapSource ?? b.source, lv: b.lv, y: b.y, y0: b.y0,
       area: Math.round(b.area), rings,
     };
   });

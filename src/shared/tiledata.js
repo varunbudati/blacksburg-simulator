@@ -2,11 +2,13 @@
 // through them. No DOM, no three.js, so Node tests can load it.
 import { BAND_REACH, passageReach, clipRing, splitSegmentByBand, pointInRings } from './poly.js';
 import { tileOrigin } from './tilegrid.js';
+import { decodeRoof, lowestRoofOver } from './roofs.js';
 
 export { BAND_REACH };
 const FOOT_BELOW = 0.6; // walls reach this far under the lowest ground along the outline
-// Record: { id, name, kind, rings, gaps, base, foot, top } in world metres. Rings stay open, outer first. When
-// `heightAt(x, z)` (ground height in metres) is given, each gap also gets `ceil`: see passageCeiling.
+// Record: { id, name, kind, rings, gaps, base, foot, top, roof } in world metres. Rings stay open, outer first. `top` is
+// the highest point; `roof` is what decodeRoof gives, or null for a flat roof at `top`. When `heightAt(x, z)` (ground
+// height in metres) is given, each gap also gets `ceil`: see passageCeiling.
 export function decodeBuildings(tileJson, tx, tz, heightAt) {
   const list = tileJson && tileJson.b;
   if (!list) return [];
@@ -19,8 +21,10 @@ export function decodeBuildings(tileJson, tx, tz, heightAt) {
   return list.map(b => {
     const rings = b.r.map(toWorld), top = b.y + b.h;
     const gaps = (b.g || []).map(g => ({ ax: ox + g.a[0] / 10, az: oz + g.a[1] / 10, bx: ox + g.b[0] / 10, bz: oz + g.b[1] / 10, w: g.w, c: g.c }));
-    if (heightAt) for (const g of gaps) g.ceil = passageCeiling(rings, g, heightAt, top);
-    return { id: b.id, name: b.n ?? null, kind: b.k ?? 'yes', rings, gaps, base: b.y, foot: b.y0 - FOOT_BELOW, top };
+    const roof = b.f ? decodeRoof(b.f, ox, oz, b.y, b.r) : null;
+    // under a roof the passage has to stay below its lowest part there, which can be far under the top
+    if (heightAt) for (const g of gaps) g.ceil = passageCeiling(rings, g, heightAt, (roof && lowestRoofOver(roof, g)) ?? top);
+    return { id: b.id, name: b.n ?? null, kind: b.k ?? 'yes', rings, gaps, base: b.y, foot: b.y0 - FOOT_BELOW, top, roof };
   });
 }
 
@@ -71,7 +75,7 @@ export function ceilingAt(gaps, x, z) {
 }
 
 // Ceiling of a passage in world metres: the highest ground along its band inside the footprint plus its clear height
-// `c`, and never above top - 0.5. The clear height is measured from the ground, so a sloping site does not bury the
+// `c`, and never above top - 0.5 (`top`: the lowest roof over the passage). The clear height is measured from the ground, so a sloping site does not bury the
 // opening. `heightAt(x, z)` is the ground height.
 export function passageCeiling(rings, gap, heightAt, top) {
   const { ax, az, bx, bz } = passageReach(gap), dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
