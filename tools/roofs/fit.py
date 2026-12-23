@@ -590,9 +590,34 @@ def plane_of(m, region):
 
 def part(frame, poly, model, seen):
     """A part as shape.build takes it. seen: the heights of its returns, which its planes keep near."""
-    faces = [(frame.back(r), frame.plane(*plane_of(model, r))) for r in regions(poly, model) if r.area >= 0.1]
     lo, hi = (float(seen.min()), float(seen.max())) if len(seen) else (model['e'], model['r'])
-    return {'type': model['type'], 'faces': faces, 'range': (lo - 0.5, hi + 0.5)}
+    lo, hi = lo - 0.5, hi + 0.5
+    faces = [face for r in regions(poly, model) if r.area >= 0.1
+             for face in held(frame.back(r), frame.plane(*plane_of(model, r)), lo, hi)]
+    return {'type': model['type'], 'faces': faces, 'range': (lo, hi)}
+
+
+def held(poly, plane, lo, hi):
+    """A face, levelled off where its plane would leave the heights lo to hi."""
+    a, b, c = plane
+    steep = b * b + c * c
+    if steep < 1e-12:
+        return [(poly, (min(max(a, lo), hi), 0.0, 0.0))]
+    out, rest = [], pieces(shapely.make_valid(poly))
+    x0, z0 = poly.centroid.x, poly.centroid.y
+    uphill = np.array([b, c]) / np.sqrt(steep) * 1e4
+    along = np.array([-c, b]) / np.sqrt(steep) * 1e4
+    for limit, side in ((lo, -1), (hi, 1)):
+        # the half of the ground where the plane is beyond the limit
+        t = (limit - a - b * x0 - c * z0) / steep
+        start = np.array([x0 + b * t, z0 + c * t])
+        beyond = Polygon([start + along, start - along, start - along + uphill * side, start + along + uphill * side])
+        kept = []
+        for r in rest:
+            out += [(q, (limit, 0.0, 0.0)) for q in pieces(shapely.intersection(r, beyond, grid_size=0.001)) if q.area >= 0.1]
+            kept += pieces(shapely.difference(r, beyond, grid_size=0.001))
+        rest = kept
+    return out + [(q, plane) for q in rest if q.area >= 0.1]
 
 
 # ---------- the whole building ----------
