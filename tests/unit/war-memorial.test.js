@@ -113,21 +113,25 @@ test('eight pylons stand in two rows, all one height over the court', () => {
   }
 });
 
-test('the reliefs are on the road faces, wider on the pylon at the road end of each row, and low on it', () => {
-  // the width of what stands out from a road face at figure height
-  const width = (s, a, inner, outer) => {
+test('the reliefs are on the road faces, two forms on the pylon at the road end of each row and one on the others', () => {
+  // the forms that stand out from a road face at chest height, as the width of each
+  const forms = (s, a, inner, outer) => {
+    const runs = [];
     let n = 0;
-    for (let b = inner + 0.05; b < outer - 0.05; b += 0.05) {
+    for (let b = inner + 0.02; b < outer; b += 0.02) {
       const p = hit([a + 3, s * b, COURT + 1.5], [a - 1, s * b, COURT + 1.5]);
       const face = a + 0.25 + (0.25 * (b - inner)) / (outer - inner);
-      if (p && toLocal(p.point.x, p.point.z)[0] > face + 0.1) n++;
+      if (p && toLocal(p.point.x, p.point.z)[0] > face + 0.07) n++;
+      else if (n) { runs.push(n * 0.02); n = 0; }
     }
-    return n * 0.05;
+    return runs;
   };
   for (const s of [1, -1]) {
-    const widths = PYLONS.map(p => width(s, ...p));
-    assert.ok(widths[0] > 0.9 && widths[0] < 1.35, `road end: ${widths}`);
-    for (const w of widths.slice(1)) assert.ok(w > 0.45 && w < 0.8, `single figures: ${widths}`);
+    PYLONS.forEach((p, i) => {
+      const found = forms(s, ...p);
+      assert.equal(found.length, i ? 1 : 2, `side ${s}, pylon ${i} from the road: ${found}`);
+      for (const w of found) assert.ok(w > 0.3 && w < 0.52, `side ${s}, pylon ${i}: ${found}`);
+    });
     // and nothing on the face that looks at the Drillfield
     for (const [a, inner, outer] of PYLONS) {
       const p = hit([a - 3, s * (inner + 1), COURT + 1.5], [a + 1, s * (inner + 1), COURT + 1.5]);
@@ -648,4 +652,99 @@ test('the planting beside the chapel door is low and broken into clumps', () => 
       assert.ok(edge > 0 && edge <= 0.3, `side ${s}: the front edge stands ${edge.toFixed(2)} at b ${b}`);
     }
   }
+});
+
+// Where a pylon's road face is: s along it from the court side and p out of it, of a point [a, b].
+const onFace = (side, [a, inner, outer], x, z) => {
+  const [pa, pb] = toLocal(x, z), run = outer - inner, length = Math.hypot(0.25, run);
+  const da = pa - (a + 0.25), db = side * pb - inner;
+  return [(0.25 * da + run * db) / length, (run * da - 0.25 * db) / length];
+};
+
+test('the carvings keep their limits: narrow, shallow, under the crown height, and cheap', () => {
+  const colour = new THREE.Color(), C = new Proxy({}, { get: () => colour });
+  let figures = 0;
+  for (const side of [1, -1]) {
+    PYLONS.forEach((spec, i) => {
+      const M = new Mesh3({ ox: 141.15, oz: -128.25, cos: 0.775, sin: 0.632, y0: 0 });
+      relief(M, C, side, spec, i === 0, i + (side > 0 ? 1 : 5));
+      const run = spec[2] - spec[1];
+      for (let k = 0; k < M.P.length; k += 3) {
+        const [along, out] = onFace(side, spec, M.P[k], M.P[k + 2]), h = M.P[k + 1] - COURT;
+        assert.ok(along > 0.1 && along < Math.min(run - 0.1, 1.7), `pylon ${i}: across the face at ${along.toFixed(2)}`);
+        assert.ok(out > -0.005 && out <= 0.281, `pylon ${i}: ${out.toFixed(3)} out of the face`);
+        assert.ok(h >= 0.89 && h <= 3.2, `pylon ${i}: at ${h.toFixed(2)} over the court`);
+      }
+      // the ledge and its shadow are two closed blocks of 12 triangles
+      const count = i === 0 ? 2 : 1, each = (M.I.length / 3 - 24) / count;
+      assert.ok(each > 100 && each <= 205, `pylon ${i}: ${each} triangles a figure`);
+      figures += count;
+    });
+  }
+  assert.equal(figures, 10);
+});
+
+test('the carvings are closed from every side a visitor can see them from', () => {
+  const bad = [];
+  let rays = 0;
+  const random = seeded(1070);
+  for (const side of [1, -1]) {
+    PYLONS.forEach(([a, inner, outer], i) => {
+      const middle = inner + 0.24 + (i === 0 ? 0.57 : 0.31);
+      for (let n = 0; n < 2500; n++) {
+        // from in front and well to either side, between the court and overhead, at a point in the carving
+        const turn = (random() - 0.5) * 2.7, far = 0.8 + random() * 5;
+        const from = [...toWorld(a + 0.4 + far * Math.cos(turn), side * (middle + far * Math.sin(turn)))];
+        const eye = [from[0], COURT + 0.9 + random() * 3, from[1]]; // over the low walls between the pylons
+        const [x, z] = toWorld(a + 0.3 + random() * 0.2, side * (middle + (random() - 0.5) * (i === 0 ? 1.1 : 0.6)));
+        const d = [x - eye[0], COURT + 0.95 + random() * 2.2 - eye[1], z - eye[2]], length = Math.hypot(...d);
+        if (store.inside(eye[0], eye[2])) continue;
+        const h = tree(eye, d.map(v => v / length));
+        rays++;
+        if (h.back < h.front - 0.002) bad.push(`side ${side}, pylon ${i}: from ${toLocal(eye[0], eye[2]).map(v => v.toFixed(1))} at ${(eye[1] - COURT).toFixed(1)}`);
+      }
+    });
+  }
+  assert.ok(rays > 15_000, `${rays}`);
+  assert.deepEqual(bad.slice(0, 5), [], `${bad.length} of ${rays}`);
+});
+
+// The faces are in shade, where the tone of the stone is nearly all there is to tell a carving from its slab.
+test('from the arrival each carving has light and dark that stand off the slab beside it', () => {
+  const spot = layer.spawn('war-memorial', { aspect: 16 / 9 });
+  const y = groundAt(spot.x, spot.z, Infinity, store.heightAt, store.surfacesNear(spot.x, spot.z));
+  const c = cameraAt(...toLocal(spot.x, spot.z), y, spot.yaw, 0);
+  const colour = mesh.geometry.attributes.color.array, index = mesh.geometry.index.array;
+  // the tone met on the way to a point, or null when something else stands in the way
+  const toneAt = (x, h, z) => {
+    const d = [x - c.x, h - c.y, z - c.z], far = Math.hypot(...d);
+    const hit = tree([c.x, c.y, c.z], d.map(v => v / far));
+    if (Math.abs(hit.front - far) > 0.3) return null;
+    const v = index[3 * hit.frontTri];
+    return 0.2126 * colour[3 * v] + 0.7152 * colour[3 * v + 1] + 0.0722 * colour[3 * v + 2];
+  };
+  const spreads = [];
+  for (const side of [1, -1]) {
+    PYLONS.forEach((spec, i) => {
+      const [a, inner, outer] = spec, run = outer - inner, length = Math.hypot(0.25, run);
+      // a point s along the face and p out of it
+      const at = (along, h, out) => {
+        const [x, z] = toWorld(a + 0.25 + (0.25 * along + run * out) / length, side * (inner + (run * along - 0.25 * out) / length));
+        return toneAt(x, COURT + h, z);
+      };
+      for (const centre of i === 0 ? [0.528, 1.092] : [0.55]) {
+        const figure = [], slab = [];
+        for (let h = 1.2; h < 2.9; h += 0.04) {
+          for (let off = -0.21; off <= 0.21; off += 0.015) figure.push(at(centre + off, h, 0.09));
+          slab.push(at(0.1, h, 0), at(run - 0.12, h, 0));
+        }
+        const seen = figure.filter(v => v !== null).sort((p, q) => p - q), beside = slab.filter(v => v !== null);
+        if (seen.length < 200 || beside.length < 20) continue;
+        const stone = beside.reduce((sum, v) => sum + v, 0) / beside.length;
+        spreads.push((seen[Math.floor(seen.length * 0.95)] - seen[Math.floor(seen.length * 0.05)]) / stone);
+      }
+    });
+  }
+  assert.ok(spreads.length >= 8, `${spreads.length} figures in sight`);
+  assert.ok(Math.min(...spreads) > 0.4, `the flattest: ${spreads.map(v => v.toFixed(2))}`);
 });
