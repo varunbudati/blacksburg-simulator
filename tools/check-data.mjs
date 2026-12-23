@@ -13,9 +13,24 @@ const fail = (m) => problems.push(m);
 const manifest = JSON.parse(readFileSync(`${DATA}manifest.json`, 'utf8'));
 const { tx0, tz0, tx1, tz1 } = config.tileRange;
 if (JSON.stringify(manifest.tileRange) !== JSON.stringify(config.tileRange)) fail('manifest.json tileRange differs from world.config.json');
+const grid = { v: 1, tileSize: config.tileSize, nearStep: config.nearStep, farStep: config.farStep };
+for (const [name, want] of Object.entries(grid)) if (manifest[name] !== want) fail(`manifest.json ${name} is ${manifest[name]}, expected ${want}`);
+const o = manifest.origin ?? {};
+if (o.e !== config.origin.e || o.n !== config.origin.n || o.zone !== config.utmZone) fail('manifest.json origin differs from world.config.json');
+// every data address carries ?v=bakedAt, so without it browsers keep old files
+if (Number.isNaN(Date.parse(manifest.bakedAt))) fail('manifest.json has no bakedAt date');
 const keys = [];
 for (let tz = tz0; tz <= tz1; tz++) for (let tx = tx0; tx <= tx1; tx++) keys.push(tileKey(tx, tz));
 const M = G.samplesPerTile;
+
+const expected = new Set(keys.flatMap((k) => [`${k}.h.bin`, `${k}.json`]));
+for (const f of readdirSync(`${DATA}t`)) if (!expected.has(f)) fail(`stray file t/${f}`);
+
+// paths are { pts: [x, z, x, z, ...] }, two points or more
+function checkPaths(name, paths) {
+  const bad = paths.findIndex((p) => !(Array.isArray(p.pts) && p.pts.length >= 4 && p.pts.length % 2 === 0 && p.pts.every(Number.isFinite)));
+  if (bad >= 0) fail(`${name} path ${bad} is not a list of at least two points`);
+}
 
 // terrain
 const tiles = new Map();
@@ -93,6 +108,7 @@ for (const k of keys) {
   }
   pathCount += t.p.length;
   areaCount += t.a.length;
+  checkPaths(`${k}.json`, t.p);
   const boxesHere = [];
   for (const b of t.b) {
     allBuildings++;
@@ -117,7 +133,7 @@ for (const k of keys) {
     if (!(b.y0 <= b.y)) fail(`building ${b.id} has y0 ${b.y0} above y ${b.y}`);
     const world = b.r[0].map((v, i) => v / 10 + (i % 2 ? tz : tx) * config.tileSize);
     const box = obb(world);
-    boxesHere.push([box.cx, box.cz, box.halfW, box.halfD, b.y0, b.y + b.h]);
+    boxesHere.push([box.cx, box.cz, box.halfW, box.halfD, b.y0, b.y + b.h, box.angle]);
   }
   boxesFromJson.push(boxesHere);
 }
@@ -132,11 +148,17 @@ else {
 if (!buildingsById.has('w49151374')) fail('w49151374 (The Pylons) is missing');
 const torgersen = buildingsById.get('r1074689');
 if (!torgersen || (torgersen.g?.length ?? 0) < 2) fail(`r1074689 (Torgersen Hall) has ${torgersen?.g?.length ?? 0} passages, expected at least 2`);
+if (pathCount < 4000) fail(`${pathCount} path pieces, expected at least 4,000`);
+if (areaCount < 600) fail(`${areaCount} area pieces, expected at least 600`);
 if (treeCount < 4500 || treeCount > 6000) fail(`${treeCount} trees, expected 4,500 to 6,000 (mapped trees plus scattered woods)`);
 
 if (existsSync(`${DATA}overview.json`)) {
   const ov = JSON.parse(readFileSync(`${DATA}overview.json`, 'utf8'));
   if (ov.v !== 1 || ov.b.length !== allBuildings) fail(`overview.json has ${ov.b?.length} buildings, tiles have ${allBuildings}`);
+  const paths = ov.p ?? [], areas = ov.a ?? [];
+  if (paths.length < 1500) fail(`overview.json has ${paths.length} paths, expected at least 1,500`);
+  if (areas.length < 400) fail(`overview.json has ${areas.length} areas, expected at least 400`);
+  checkPaths('overview.json', paths);
 } else fail('overview.json is missing');
 
 if (existsSync(`${DATA}far.bin`)) {
@@ -153,7 +175,7 @@ if (existsSync(`${DATA}far.bin`)) {
       here.forEach((e, n) => {
         const o = (arrays.tileStart[slot] + n) * 7;
         const b = arrays.boxes;
-        if (!near(b[o], e[0], 0.01) || !near(b[o + 1], e[1], 0.01) || !near(b[o + 2], e[2], 0.01) || !near(b[o + 3], e[3], 0.01) || !near(b[o + 5], e[4], 0.01) || !near(b[o + 6], e[5], 0.01)) bad++;
+        if (!near(b[o], e[0], 0.01) || !near(b[o + 1], e[1], 0.01) || !near(b[o + 2], e[2], 0.01) || !near(b[o + 3], e[3], 0.01) || !near(b[o + 5], e[4], 0.01) || !near(b[o + 6], e[5], 0.01) || !near(b[o + 4], e[6], 0.01)) bad++;
       });
     });
     if (bad) fail(`${bad} far.bin boxes or tile ranges disagree with the tile JSON`);
@@ -161,6 +183,7 @@ if (existsSync(`${DATA}far.bin`)) {
     if (bsum !== allBuildings) fail('manifest building counts do not add up to the tile JSON');
   }
   if (arrays.cover.length !== meta0.n ** 2) fail('far.bin cover has the wrong size');
+  else if (new Set(arrays.cover).size < 2) fail('far.bin cover is all one class');
 }
 if (!manifest.osmBase) fail('manifest.json has no osmBase');
 const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).'];

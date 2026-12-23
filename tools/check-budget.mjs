@@ -29,6 +29,13 @@ function listFiles(dir) {
 const tilesDir = join(dist, 'data', 't');
 const [stx, stz] = tileOf(0, 0);
 const near = new Set(nearSet(stx, stz, 2, config.tileRange).flatMap((k) => [join(tilesDir, `${k}.h.bin`), join(tilesDir, `${k}.json`)]));
+// a sum over whatever is there would get smaller, and pass, when the game's data is missing
+const needed = ['index.html', 'data/manifest.json', 'data/far.bin', 'data/overview.json'].map((f) => join(dist, f));
+const missing = [...needed, ...near].filter((f) => !existsSync(f));
+if (missing.length) {
+  for (const f of missing) console.error(`FAIL: missing ${f}`);
+  process.exit(1);
+}
 let total = 0, count = 0, tileBytes = 0;
 for (const f of listFiles(dist)) {
   const inTiles = f.startsWith(tilesDir);
