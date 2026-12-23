@@ -98,3 +98,11 @@ test('a passage with one band edge outside the footprint still gets a downward c
   }
   assert.ok(Math.abs(area - 80) < 0.8, `ceiling area ${area}, band inside the footprint is 80`);
 });
+
+test('a stadium has plain walls, with no windows or floor lines, and as many triangles as any building', () => {
+  const of = k => buildTileBuildings(tile({ id: 'w7', ...base, k, r: [sq(0, 0, 20)] }));
+  const kinds = mesh => { const F = mesh.geometry.attributes.aFac, out = new Set(); for (let i = 0; i < F.count; i++) out.add(F.getW(i)); return [...out].sort(); };
+  assert.deepEqual(kinds(of('yes')), [0, 1, 2], 'roof, windowed wall, plain parapet');
+  assert.deepEqual(kinds(of('stadium')), [0, 2]);
+  assert.equal(tris(of('stadium')), tris(of('yes')));
+});

@@ -153,10 +153,11 @@ function addBuilding(B, rec, lv) {
   const parapet = ins !== null;
   const wallTop = parapet ? T + PARAPET_H : T, trim = rgb(palette.trim), roof = rgb(palette.roof, 0.94 + j * 0.12);
 
+  const skin = rec.kind === 'stadium' ? PLAIN : FACADE; // the outside of a stand has no windows or floors
   for (const ring of rings) {
     for (const s of wallSpans(ring, gaps)) {
       const ya = s.raised ? (ceilingAt(gaps, (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2) ?? foot) : foot;
-      wall(B, s.x0, s.z0, s.x1, s.z1, ya, wallTop, base, wallTop, wallCol, FACADE, style);
+      wall(B, s.x0, s.z0, s.x1, s.z1, ya, wallTop, base, wallTop, wallCol, skin, style);
     }
   }
   for (const g of gaps) {
