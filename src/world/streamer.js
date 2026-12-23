@@ -2,7 +2,7 @@
 //
 // A tile moves queued -> downloading -> building -> ready, or to failed. Within `nearRadius` tiles of the player it is
 // wanted; once it is more than nearRadius + 1 away it is released: its meshes are disposed, its heights leave the store
-// and its coarse mesh comes back. At most two tiles download at once. Building is one job per layer (terrain, ground paint,
+// and it is drawn coarse again. At most two tiles download at once. Building is one job per layer (terrain, ground paint,
 // buildings, trees, landmarks), run within a
 // 4 ms budget a frame. The first load of a tile is tried 4 times (pauses of 1, 2 and 4 s, during which it holds no
 // download slot), then the tile is failed. An attempt that stalled (its error says `stalled`) is not repeated like that:
@@ -11,8 +11,7 @@
 // fails its tile the same way.
 import * as THREE from 'three';
 import { tileOf, tileKey, parseKey, inRange, updateLoaded } from '../shared/tilegrid.js';
-import { buildFarTerrain } from './terrain.js';
-import { buildFarBoxes } from './buildings.js';
+import { FarLand } from './far.js';
 import { decodeBuildings } from '../shared/tiledata.js';
 import { buildTileWalls } from '../shared/collide.js';
 
@@ -39,18 +38,8 @@ export class TileStreamer {
     this.settledWaiters = [];
     this.centre = { tx: NaN, tz: NaN };
     this.focus = null;          // while ensureNear is pending, the area it asked for wins over the player's position
-    this.far = new Map();
-    this.farBoxes = new Map();  // key -> the tile's plain building boxes, only for tiles that have buildings
-    const r = store.manifest.tileRange;
-    for (let tz = r.tz0; tz <= r.tz1; tz++) {
-      for (let tx = r.tx0; tx <= r.tx1; tx++) {
-        const mesh = buildFarTerrain(store, tx, tz);
-        this.far.set(tileKey(tx, tz), mesh);
-        scene.add(mesh);
-        const boxes = buildFarBoxes(store, tx, tz);
-        if (boxes) { this.farBoxes.set(tileKey(tx, tz), boxes); scene.add(boxes); }
-      }
-    }
+    this.far = new FarLand(store); // the coarse ground and boxes of every tile that is not shown in full detail
+    for (const mesh of this.far.meshes) scene.add(mesh);
   }
 
   // Call every frame with the player's position: it decides what is wanted, starts downloads and runs build jobs.
@@ -102,9 +91,7 @@ export class TileStreamer {
 
   // A tile's coarse terrain and its boxes show and hide together.
   _showFar(key, on) {
-    this.far.get(key).visible = on;
-    const boxes = this.farBoxes.get(key);
-    if (boxes) boxes.visible = on;
+    this.far.show(key, on);
   }
 
   _disposeObjects(e) {
@@ -288,9 +275,8 @@ export class TileStreamer {
   }
 
   tileLod(key) {
-    const e = this.entries.get(key), far = this.far.get(key), boxes = this.farBoxes.get(key);
-    // A tile without buildings has no boxes to hide; its farBoxes still follows its far state.
-    return { detail: !!e && e.state === 'ready', farTerrain: !!far && far.visible, farBoxes: boxes ? boxes.visible : !!far && far.visible };
+    const e = this.entries.get(key), coarse = this.far.shown(key); // the boxes are part of the coarse tile
+    return { detail: !!e && e.state === 'ready', farTerrain: coarse, farBoxes: coarse };
   }
 
   // True while a tile is queued, downloading or building. No allocation.

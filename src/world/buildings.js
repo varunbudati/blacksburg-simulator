@@ -8,7 +8,7 @@
 // buildings.js: every generated building of a tile in one merged mesh with one shared facade material, and the plain
 // boxes that stand in for a tile's buildings while it is only drawn coarse.
 import * as THREE from 'three';
-import { U, LIGHT, FOG, palette, facade, solidMaterial } from './look.js';
+import { U, LIGHT, FOG, palette, facade } from './look.js';
 import { ringArea } from '../shared/poly.js';
 import { tileOrigin } from '../shared/tilegrid.js';
 import { decodeBuildings, wallSpans, passageParts, ceilingAt, isSkipped } from '../shared/tiledata.js';
@@ -284,10 +284,8 @@ export const buildingsLayer = (skipIds = new Set(), heightAt) => ({
   dispose: object => { if (object.geometry) object.geometry.dispose(); }, // the facade material is shared: never disposed
 });
 
-let farMaterial = null;
-
-// A tile's buildings as plain boxes (from the coarse pack) in one mesh, from 0.6 m under the lowest ground to the top.
-// Null when the tile has none, or when the pack has no boxes.
+// A tile's buildings as plain boxes (from the coarse pack) in one geometry, from 0.6 m under the lowest ground to the
+// top. Null when the tile has none, or when the pack has no boxes. far.js merges these with the coarse ground.
 export function buildFarBoxes(store, tx, tz) {
   const { boxes, tileStart } = store.far;
   const r = store.manifest.tileRange;
@@ -316,8 +314,5 @@ export function buildFarBoxes(store, tx, tz) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(B.N, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(B.C, 3));
   g.setIndex(new THREE.Uint32BufferAttribute(B.I, 1));
-  g.computeBoundingSphere();
-  const mesh = new THREE.Mesh(g, farMaterial ||= solidMaterial());
-  mesh.matrixAutoUpdate = false;
-  return mesh;
+  return g;
 }

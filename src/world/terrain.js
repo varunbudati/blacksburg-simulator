@@ -1,9 +1,10 @@
 // terrain.js: the ground meshes. A near mesh is 64 x 64 cells at 4 m from a tile's own heights; a far mesh is 16 x 16
 // cells at 16 m from the coarse grid. Both use the index order of the shared height function (a, c, b, c, d, b), so the
-// surface matches latticeHeight exactly. Each has a 3 m skirt on all four edges, which hides the hairline between a
-// near tile and its far neighbour. On a side that is the edge of the baked area the skirt reaches down to the floor
-// disc, so there is no empty space past the edge. Colours come from the active style's palette: a far mesh is coloured
-// per vertex from the coarse land-cover grid, a near mesh takes the tile's painted canvas (ground-paint.js) as a texture.
+// surface matches latticeHeight exactly. The far meshes are not drawn one by one: far.js merges them into blocks. Each
+// has a 3 m skirt on all four edges, which hides the hairline between a near tile and its far neighbour. On a side that
+// is the edge of the baked area the skirt reaches down to the floor disc, so there is no empty space past the edge.
+// Colours come from the active style's palette: a far mesh is coloured per vertex from the coarse land-cover grid, a
+// near mesh takes the tile's painted canvas (ground-paint.js) as a texture.
 import * as THREE from 'three';
 import { TILE_SIZE, tileOrigin, tileKey } from '../shared/tilegrid.js';
 import { palette, solidMaterial, groundMaterial, paint } from './look.js';
@@ -139,7 +140,7 @@ export function buildNearTerrain(tileData, store) {
   return mesh;
 }
 
-// Coarse: the 16 m grid only.
+// Coarse: the 16 m grid only. far.js takes the geometry.
 export function buildFarTerrain(store, tx, tz) {
   const [ox, oz] = tileOrigin(tx, tz);
   const kinds = COVER_KINDS.map(k => new THREE.Color(palette[k] ?? palette.grass));
