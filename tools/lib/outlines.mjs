@@ -45,7 +45,7 @@ export function outlineList(model) {
     const rings = outlineRings(b);
     return {
       id: b.id, key: outlineKey(rings), name: b.name, k: b.k, h: b.mapH ?? b.h, source: b.mapSource ?? b.source, lv: b.lv, y: b.y, y0: b.y0,
-      area: Math.round(b.area), rings,
+      area: Math.round(b.area), rings, ...(b.new ? { new: true } : {}),
     };
   });
   buildings.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

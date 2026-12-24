@@ -2,7 +2,7 @@
 // so these do not depend on the rules.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { RealBatch } from '../../src/realistic/batch.js';
 import { hash } from '../../src/world/buildings.js';
 import { addParts } from '../../src/realistic/parts.js';
@@ -13,6 +13,7 @@ import { roofHeightAt } from '../../src/shared/roofs.js';
 import { pointInRing } from '../../src/shared/poly.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { HAND, V } from './hand-roofs.js';
+import { shippedTiles } from './shipped.js';
 
 const colour = (i) => [i / 20, 0.5, 1 - i / 20];
 const DRESS = {
@@ -283,7 +284,7 @@ test('the same building twice gives the same bytes', () => {
 
 test('no building adds more than its triangle limit', () => {
   const data = new URL('../../public/data/t/', import.meta.url);
-  const tiles = readdirSync(data).filter((f) => f.endsWith('.json')).map((f) => {
+  const tiles = shippedTiles().map((f) => {
     const [tx, tz] = parseKey(f.slice(0, -5));
     return { tx, tz, json: JSON.parse(readFileSync(new URL(f, data), 'utf8')) };
   });

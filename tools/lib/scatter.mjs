@@ -92,7 +92,7 @@ function insideAny(rings, x, z) {
 // blockers: { rings, lines, points }. rings: flat rings, or polygons given as an array of flat rings (outer first, then
 //           holes), for buildings and for water, pitch, paving and parking areas; lines: [{ pts, w }] path lines with
 //           their width in metres; points: [[x, z], ...] mapped trees, each keeping 3 m clear.
-// Returns [[x, z, h, kind], ...] sorted by x then z. At most `cap` trees per tile of `size` metres, counting the
+// Returns [[x, z, h, kind], ...] sorted by x then z. At most `cap` trees (or `cap("tx_tz")`) per tile of `size` metres, counting the
 // `reserved` trees already there (a Map of "tx_tz" -> count, for mapped trees): when a tile is over, the ones that
 // ranked thinnest go first, so the thinning is even across the tile.
 export function scatterTrees(woods, blockers, seed = 1, { cap = 1200, reserved = new Map(), size = TILE } = {}) {
@@ -161,7 +161,7 @@ export function scatterTrees(woods, blockers, seed = 1, { cap = 1200, reserved =
   }
   const kept = [];
   for (const [k, list] of perTile) {
-    const room = Math.max(0, cap - (reserved.get(k) || 0));
+    const room = Math.max(0, (typeof cap === 'function' ? cap(k) : cap) - (reserved.get(k) || 0));
     if (list.length > room) list.sort((p, q) => p.rank - q.rank || p.x - q.x || p.z - q.z);
     kept.push(...list.slice(0, room));
   }

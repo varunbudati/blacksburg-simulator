@@ -8,7 +8,7 @@ import { readPack } from '../shared/binpack.js';
 import { latticeHeight } from '../shared/heightfield.js';
 import { pointInRings, pointInside } from '../shared/poly.js';
 import { ceilingAt, BAND_REACH } from '../shared/tiledata.js';
-import { tileOf, tileKey, tileOrigin, TILE_SIZE } from '../shared/tilegrid.js';
+import { tileOf, tileKey, parseKey, inRange, tileOrigin, TILE_SIZE } from '../shared/tilegrid.js';
 
 const NEAR_N = 65; // heights per side of a tile: 64 cells of 4 m, plus the shared edge
 export const IDLE_LIMIT_MS = 20_000; // how long a request may go without a byte: a slow connection may take longer in all
@@ -21,6 +21,11 @@ export const AREA_ORDER = ['grass', 'wood', 'pitch', 'parking', 'paving', 'water
 export function makeStore(manifest, farPack) {
   const { tileRange: r } = manifest;
   const tileSize = manifest.tileSize || TILE_SIZE;
+  // The coarse land may reach past the area, and the area may have holes: tiles the manifest does not list have no
+  // files and are plain land.
+  const farRange = manifest.farRange || r;
+  const listed = manifest.tiles ? new Set(Object.keys(manifest.tiles)) : null;
+  const has = listed ? key => listed.has(key) : key => inRange(...parseKey(key), r);
   const nearStep = manifest.nearStep || 4, farStep = manifest.farStep || 16;
   const far = farPack.arrays.h, { nx, nz, x0, z0 } = farPack.meta;
   const tiles = new Map();
@@ -270,7 +275,7 @@ export function makeStore(manifest, farPack) {
   };
 
   return {
-    manifest, worldBounds, coverAt, wallsNear, boomWallsNear, lowNear, surfacesNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
+    manifest, worldBounds, farRange, has, coverAt, wallsNear, boomWallsNear, lowNear, surfacesNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt, groundFrom,
     far: { h: far, nx, nz, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },
@@ -348,7 +353,7 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
   const farPack = readPack(farBytes);
   // A page or a far.bin kept from another release would give heights that are not numbers. A reload fetches both again.
   const { v: format, nx, nz } = farPack.meta;
-  if (format !== 2 || farPack.arrays.h.length !== nx * nz) {
+  if ((format !== 2 && format !== 3) || farPack.arrays.h.length !== nx * nz) {
     throw Object.assign(new Error('The map has been updated. Reload the page.'), { stale: true });
   }
   const store = makeStore(manifest, farPack);

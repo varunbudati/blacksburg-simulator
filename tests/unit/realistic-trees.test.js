@@ -7,6 +7,7 @@ import { treeShape, SEEN } from '../../src/realistic/tree-shapes.js';
 import { realTrees } from '../../src/realistic/trees.js';
 import { LOD, FADE } from '../../src/realistic/layout.js';
 import { parseKey, tileKey } from '../../src/shared/tilegrid.js';
+import { shippedTiles } from './shipped.js';
 
 const root = new URL('../../', import.meta.url);
 const SHAPES = [0, 1, 2, 3, 4], LEVELS = [0, 1, 2], DETAILS = [0, 1];
@@ -178,7 +179,7 @@ test('the worst shipped 5 x 5 sums under 300,000 with the bands', () => {
   const { scene, trees, add } = make();
   const meshes = scene.children.filter(m => !m.userData.depth);
   let worst = 0;
-  for (const centre of tiles.keys()) {
+  for (const centre of shippedTiles().map(f => f.slice(0, -5))) {
     const [cx, cz] = parseKey(centre), built = [];
     let count = 0;
     for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
@@ -206,4 +207,32 @@ test('the leaf atlas is 1024 square WebP with alpha under 700 KB', () => {
   assert.equal(file.readUIntLE(24, 3) + 1, 1024);
   assert.equal(file.readUIntLE(27, 3) + 1, 1024);
   assert.ok(file.length < 700_000, `${file.length} bytes`);
+});
+
+test('a town wood stays within 300,000 tree triangles, thinned only far off', () => {
+  for (const profile of PROFILE) {
+    const { scene, trees, add } = make(profile), list = [];
+    for (let i = 0; i < 400; i++) list.push((i % 20) * 128 + 64, ((i / 20) | 0) * 128 + 64, 9, 0); // every 12.8 m
+    for (let z = -2; z <= 2; z++) for (let x = -2; x <= 2; x++) add(x, z, list);
+    const meshes = scene.children.filter(m => !m.userData.depth);
+    const places = () => {
+      const all = new Set();
+      for (const m of meshes) for (let i = 0; i < m.count; i++) all.add(`${m.instanceMatrix.array[16 * i + 12].toFixed(1)} ${m.instanceMatrix.array[16 * i + 14].toFixed(1)}`);
+      return all;
+    };
+    trees.update(new THREE.Vector3(128, 1.7, 128));
+    const triangles = meshes.reduce((sum, m) => sum + m.count * m.geometry.index.count / 3, 0);
+    assert.ok(triangles < 300_000 && triangles > 100_000, `${profile}: ${triangles} triangles`);
+    const before = places();
+    assert.ok(before.size < 10_000, 'thinned');
+    for (let x = 6.4 - 512; x < 768; x += 12.8) {
+      for (let z = 6.4 - 512; z < 768; z += 12.8) {
+        const at = `${x.toFixed(1)} ${z.toFixed(1)}`;
+        if (Math.hypot(x - 128, z - 128) < 140) assert.ok(before.has(at), `${profile}: a near tree is missing at ${at}`);
+      }
+    }
+    trees.update(new THREE.Vector3(131, 1.7, 128)); // a step on: the same trees, or nearly
+    const after = places(), changed = [...before].filter(p => !after.has(p)).length;
+    assert.ok(changed < before.size / 50, `${profile}: ${changed} of ${before.size} trees went`);
+  }
 });

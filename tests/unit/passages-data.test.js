@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { pointInRings } from '../../src/shared/poly.js';
 import { decodeBuildings, wallSpans, passageParts, BAND_REACH } from '../../src/shared/tiledata.js';
+import { shippedTiles } from './shipped.js';
 
 // For every passage in the baked map: each end that lies within BAND_REACH of the outer ring must open the wall the
 // passage crosses nearest that end. Baked ends sit on either side of the wall, so this guards the reach.
@@ -27,7 +28,7 @@ function cross(px, pz, qx, qz, ax, az, bx, bz) {
 test('every passage end near the outline opens the wall it crosses', () => {
   let checked = 0, passages = 0;
   const failures = [];
-  for (const f of readdirSync(dir).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const [tx, tz] = f.replace('.json', '').split('_').map(Number);
     for (const rec of decodeBuildings(JSON.parse(readFileSync(dir + f, 'utf8')), tx, tz)) {
       const ring = rec.rings[0];
@@ -62,7 +63,7 @@ test('every passage has a ceiling over its band inside the footprint', () => {
   const V = THREE.Vector2, pts = r => { const o = []; for (let i = 0; i < r.length; i += 2) o.push(new V(r[i], r[i + 1])); return o; };
   let lowest = Infinity, lowestId = '', count = 0;
   const bad = [];
-  for (const f of readdirSync(dir).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const [tx, tz] = f.replace('.json', '').split('_').map(Number);
     for (const rec of decodeBuildings(JSON.parse(readFileSync(dir + f, 'utf8')), tx, tz)) {
       rec.gaps.forEach((g, gi) => {

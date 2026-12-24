@@ -22,7 +22,7 @@ test('a mapped trunk in the drawn strip of a walk, steps or a narrow road is dro
   assert.ok(dropsAt(line('steps', 2), 0.5));
   assert.ok(dropsAt(line('road', 3.3), 1.5), 'narrow road');
   assert.ok(!dropsAt(line('road', 24), 9.5), 'a 24 m road keeps its verge trees');
-  assert.ok(!dropsAt(line('road', 6), 2), 'a 6 m road is not narrow');
+  assert.ok(!dropsAt(line('road', 6), 2.5), 'a 6 m road is not narrow');
   assert.ok(!dropsAt(line('stream', 2), 0.5));
   assert.ok(!dropsAt(line('mall', 5), 1));
   assert.equal(run({ paths: [line('walk', 2)], mapped: [at(100, 100.5), at(100, 110)] }).stats.droppedOnPaths, 1);
@@ -71,3 +71,27 @@ test('scattered trees keep 3 m from the mapped trees that stayed, and out of blo
   assert.equal(dropped.stats.droppedInBuildings, 1);
   assert.ok(dropped.trees.some((t) => Math.hypot(t.x - 50, t.z - 50) < 3) === false, 'the building keeps trees out anyway');
 });
+
+test('the cap may differ by tile', () => {
+  const woods = [{ rings: [sq(0, 0, 512, 256)] }];
+  const { trees } = run({ woods, cap: (key) => (key === '0_0' ? 100 : 40) });
+  assert.equal(trees.filter((t) => t.tx === 0 && t.tz === 0).length, 100);
+  assert.equal(trees.filter((t) => t.tx === 1 && t.tz === 0).length, 40);
+});
+
+test('trees are only put in the baked tiles', () => {
+  const woods = [{ rings: [sq(0, 0, 512, 256)] }];
+  const { trees, stats } = run({ woods, mapped: [at(10, 10), at(300, 10)], keys: new Set(['0_0']) });
+  assert.ok(trees.length > 100 && trees.every((t) => t.tx === 0 && t.tz === 0));
+  assert.equal(stats.mapped, 1);
+});
+
+test('a mapped tree well inside a town street is dropped, one at its edge or on a wide road stays', () => {
+  const dropped = (w, dz) => run({ paths: [{ k: 'road', w, pts: [50, 100, 150, 100] }], mapped: [at(100, 100 + dz)] }).trees.length === 0;
+  for (const w of [6.6, 7, 8]) {
+    assert.ok(dropped(w, 0.1) && dropped(w, -(w / 2 - 0.85)), `${w} m road`);
+    assert.ok(!dropped(w, w / 2 - 0.65), `edge of a ${w} m road`);
+  }
+  assert.ok(!dropped(9, 0.1), 'a wide road keeps its median trees');
+});
+

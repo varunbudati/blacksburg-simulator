@@ -1,6 +1,6 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readPack } from '../../src/shared/binpack.js';
 import { makeStore } from '../../src/world/store.js';
@@ -13,6 +13,7 @@ import { parseKey } from '../../src/shared/tilegrid.js';
 import { makeProjector } from '../../src/shared/geo.js';
 import { PLACES, arrivalPoint, arrivalBlocked } from '../../src/ui/places.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
+import { shippedTiles } from './shipped.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const projector = makeProjector(JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8')));
@@ -24,7 +25,7 @@ before(() => {
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
   records = [];
   landmarks = landmarksLayer({ heightAt: store.heightAt });
-  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const key = f.slice(0, -5), [tx, tz] = parseKey(key);
     const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
     const heights = new Int16Array(toBuffer(readFileSync(`${data}t/${key}.h.bin`)));
@@ -91,7 +92,7 @@ test('a place with a landmark is arrived at where that landmark says', () => {
 
 test('no tree trunk stands on or just ahead of a landmark arrival', () => {
   const spot = landmarks.spawn('burruss-hall');
-  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const [tx, tz] = parseKey(f.slice(0, -5)), t = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8')).t;
     for (let i = 0; i < t.length; i += 4) {
       const x = tx * 256 + t[i] / 10, z = tz * 256 + t[i + 1] / 10;

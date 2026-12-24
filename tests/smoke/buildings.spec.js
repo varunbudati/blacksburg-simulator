@@ -1,9 +1,14 @@
 import { test, expect } from '@playwright/test';
 
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
+
 async function boot(page) {
   await page.goto('./');
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   await page.evaluate(() => window.__sim.settled());
 }
 
@@ -59,6 +64,7 @@ async function bootRealistic(page, quality) {
   await page.goto(`./?style=realistic&quality=${quality}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   await page.evaluate(() => window.__sim.settled());
   expect((await page.evaluate(() => window.__sim.choice())).style).toBe('realistic');
 }
@@ -101,7 +107,7 @@ test('Realistic gives its textures back after walking away and back', async ({ p
 
 test('a house in Realistic still stands under its roof', async ({ page }) => {
   test.slow(); // two areas of this look on a software renderer
-  await bootRealistic(page, 'detailed');
+  await bootRealistic(page, 'smooth'); // the roof is the same shape in both, and fewer tiles load
   const at = await page.evaluate(async () => {
     await window.__sim.teleport(564.6, 370);
     await window.__sim.settled();

@@ -1,7 +1,7 @@
 // The Realistic tile as a whole, over the tiles that are shipped: the rules, the front walls and the shapes joined up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { buildRealisticTile } from '../../src/realistic/index.js';
 import { surroundings } from '../../src/realistic/site.js';
@@ -12,11 +12,12 @@ import { roofHeightAt } from '../../src/shared/roofs.js';
 import { pointInRing, pointInRings } from '../../src/shared/poly.js';
 import { parseKey, tileOrigin } from '../../src/shared/tilegrid.js';
 import { landmarkSkipIds } from '../../src/landmarks/index.js';
+import { shippedTiles } from './shipped.js';
 
 const root = new URL('../../', import.meta.url);
 const read = (path) => JSON.parse(readFileSync(new URL(path, root), 'utf8'));
 const config = read('world.config.json');
-const tiles = readdirSync(new URL('public/data/t/', root)).filter((n) => n.endsWith('.json')).map((name) => {
+const tiles = shippedTiles().map((name) => {
   const [tx, tz] = parseKey(name.slice(0, -5));
   return { tx, tz, json: read(`public/data/t/${name}`) };
 });

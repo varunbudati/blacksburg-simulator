@@ -1,9 +1,14 @@
 import { test, expect } from '@playwright/test';
 
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
+
 async function boot(page) {
   await page.goto('./');
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   await page.evaluate(() => window.__sim.settled());
 }
 
@@ -20,7 +25,7 @@ test('trees stand around the spawn and the budgets still hold', async ({ page })
 test('trees are released with their tiles', async ({ page }) => {
   await boot(page);
   const before = await page.evaluate(() => window.__sim.stats());
-  await page.evaluate(() => window.__sim.teleport(-900, 1100)); // far corner: the spawn's tiles fall out of range
+  await page.evaluate(() => window.__sim.teleport(2000, 2000)); // far off, and with few trees: the spawn's tiles fall out of range
   await page.evaluate(() => window.__sim.settled());
   const after = await page.evaluate(() => window.__sim.stats());
   expect(after.nearTiles).toBeLessThanOrEqual(before.nearTiles + 2);

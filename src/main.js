@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { STYLES, getStyle } from './styles/index.js';
 import { readChoice } from './settings.js';
-import { applyStyle, palette } from './world/look.js';
+import { applyStyle, palette, setFogBase, updateFogBase } from './world/look.js';
 import { buildSky } from './world/sky.js';
 import { createPlayer, mergeIntent } from './player/player.js';
 import { createCamera, createRig, resizeCamera, updateCamera } from './player/camera.js';
@@ -21,10 +21,10 @@ import { buildingsLayer, buildingMaterial } from './world/buildings.js';
 import { treesLayer } from './world/trees.js';
 import { makeProjector } from './shared/geo.js';
 import { installDebug } from './debug.js';
-import { paintOverview } from './ui/mapdata.js';
+import { indexOverview, paintOverview, townScale } from './ui/mapdata.js';
 import { createMinimap } from './ui/minimap.js';
 import { createMapScreen } from './ui/mapscreen.js';
-import { PLACES, arrivalBlocked, arrivalPoint } from './ui/places.js';
+import { PLACES, arrivalBlocked, arrivalPoint, listedPlaces } from './ui/places.js';
 import worldConfig from '../world.config.json';
 import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireChoice, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
 
@@ -36,6 +36,7 @@ const EDGE_MARGIN = 8;                      // the player stops this far inside 
 const TOAST_QUIET_MS = 30_000;              // a failed-tile message at most this often
 const STORAGE_KEY = 'blacksburg-simulator';
 const SETTLE_SIZE_MS = 300;                 // after a rotation, some browsers report the new size late
+const START = [0, 0];                       // x, z where the player first stands
 const CHUNK_LIMIT_MS = 25_000;              // how long the Realistic look's script may take to arrive
 
 function storedChoice() {
@@ -106,7 +107,10 @@ async function main() {
     setProgress(0.4, 'Loading the materials');
     try {
       const { loadRealistic } = await within(import('./realistic/index.js'), CHUNK_LIMIT_MS, 'the Realistic script');
-      realistic = await loadRealistic({ base: import.meta.env.BASE_URL, store, config: worldConfig, profileName, renderer, scene });
+      realistic = await loadRealistic({
+        base: import.meta.env.BASE_URL, store, config: worldConfig, profileName, renderer, scene,
+        nearRadius: quality.nearRadius, start: START,
+      });
     } catch (e) {
       console.warn(`the Realistic look is not available: ${e.message}`);
       materialsFailed = true;
@@ -132,9 +136,9 @@ async function main() {
     worldBounds: { minX: wb.minX + EDGE_MARGIN, maxX: wb.maxX - EDGE_MARGIN, minZ: wb.minZ + EDGE_MARGIN, maxZ: wb.maxZ - EDGE_MARGIN },
   };
   const faceYaw = Math.atan2(BURRUSS.x, -BURRUSS.z); // viewYaw 0 looks north; this turns toward Burruss Hall
-  const player = createPlayer({ env, x: 0, z: 0, faceYaw });
+  const player = createPlayer({ env, x: START[0], z: START[1], faceYaw });
   let lastFailToast = -Infinity, atEdge = false, holding = false;
-  const trees = realistic ? realistic.trees : treesLayer(store.heightAt);
+  const trees = realistic ? realistic.trees : treesLayer(store.heightAt, worldConfig.treeCap?.full);
   const landmarks = landmarksLayer({
     heightAt: store.heightAt,
     onError: (module, e) => {
@@ -146,7 +150,8 @@ async function main() {
   });
   const buildings = realistic ? realistic.layer(landmarkSkipIds()) : buildingsLayer(landmarkSkipIds(), store.heightAt);
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(), buildings, trees, landmarks],
+    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(texture => renderer.initTexture(texture)), buildings, trees, landmarks],
+    needs: realistic?.needs, onCentre: realistic?.onCentre,
     onTileReady: tileData => {
       realistic?.tileReady(tileData);
       player.refit(); player.recover(); // the ground, and the walls, under the player may have changed
@@ -174,8 +179,17 @@ async function main() {
   const held = () => travelling !== null || mapscreen.isOpen();
   const holdInput = () => { const on = held(); input.setBlocked(on); touch.block(on); };
   const minimapCanvas = document.getElementById('minimap');
-  const minimap = createMinimap(minimapCanvas, palette);
-  const drawMinimap = () => minimap.draw(player.state.x, player.state.z, player.view.yaw);
+  const minimap = createMinimap(minimapCanvas, palette, store.worldBounds);
+  let overviewPart = null, nearPicture; // the overview's index, and the canvas round the player
+  const drawMinimap = () => {
+    const { x, z } = player.state;
+    if (overviewPart && minimap.needs(x, z)) {
+      const area = minimap.around(x, z);
+      nearPicture = paintOverview(overviewPart(area), palette, profile.mapPx, area, nearPicture);
+      minimap.setPicture(nearPicture, area);
+    }
+    minimap.draw(x, z, player.view.yaw);
+  };
   const isBlocked = arrivalBlocked(store);
 
   // Jump to a place. A second jump asked for while one is under way is ignored.
@@ -193,6 +207,7 @@ async function main() {
       }
       player.place(x, z, yaw);
       player.recover();
+      setFogBase(store.heightAt(x, z));
       player.setView(yaw, 0);
       await realistic?.settled();
     };
@@ -212,7 +227,7 @@ async function main() {
   };
 
   const mapscreen = createMapScreen({
-    places: PLACES, projector, bounds: store.worldBounds, palette,
+    places: listedPlaces(PLACES, projector, store.worldBounds), projector, bounds: store.worldBounds, palette,
     whereAmI: () => ({ x: player.state.x, z: player.state.z, yaw: player.view.yaw }),
     choose: (place, byMouse) => {
       if (travelling) return;
@@ -234,11 +249,13 @@ async function main() {
 
   // Not awaited: the game starts without the map picture, and goes on without it if it cannot be had.
   store.fetchOverview().then(overview => {
-    const picture = paintOverview(overview, palette, profile.mapPx, store.worldBounds);
-    minimap.setPicture(picture, store.worldBounds);
-    updateHud();
+    overviewPart = indexOverview(overview);
     drawMinimap();
-    mapscreen.setPicture(picture);
+    updateHud();
+    mapscreen.setPainter((view, area) => {
+      const town = view === 'town';
+      return paintOverview(overviewPart(area), palette, town ? townScale(area, profile.townPx) : profile.mapPx, area, undefined, { town });
+    });
   }).catch(e => console.warn(`the map picture is not available: ${e.message}`));
 
   const scaler = createScaler();
@@ -268,6 +285,7 @@ async function main() {
     avatar.update(player.state);
     updateCamera(camera, player.state, player.view, camDeps, rig.mode);
     sky.update(camera.position);
+    trees.follow?.(player.state.x, player.state.z); // Classic's; the Realistic trees follow in realistic.frame
     if (realistic) {
       realistic.blob.object.visible = avatar.object.visible;
       realistic.frame(player.state, camera, streamer.busy(), force);
@@ -289,6 +307,7 @@ async function main() {
     if (loading !== holding) { holding = loading; setAreaLoading(loading); }
     player.update(intent, dt);
     const p = player.state, b = env.worldBounds;
+    updateFogBase(store.heightAt(p.x, p.z), dt);
     const edge = wants && (p.x <= b.minX || p.x >= b.maxX || p.z <= b.minZ || p.z >= b.maxZ);
     if (edge && !atEdge) toast('This is the edge of the map for now.');
     atEdge = edge;
@@ -351,6 +370,7 @@ async function main() {
       await streamer.ensureNear(x, z);
       player.place(x, z);
       player.recover();
+      setFogBase(store.heightAt(x, z));
     },
     state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible, camera: camera.position.toArray(), swing: avatar.swing() }),
     setIdleLimit: ms => { store.idleLimitMs = ms; },
@@ -371,6 +391,7 @@ async function main() {
     updateHud();
     input.enable({ lock: !byTouch });
   });
+  setFogBase(store.heightAt(player.state.x, player.state.z));
   setProgress(0.6, 'Building the ground');
   await streamer.ensureNear(player.state.x, player.state.z); // the animation loop builds the tiles
   await realistic?.settled();

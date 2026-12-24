@@ -1,13 +1,16 @@
-// minimap.js: the round map at the top left, turned so the view direction is up. It copies from the picture that
-// paintOverview made, and a redraw allocates nothing.
+// minimap.js: the round map at the top left, turned so the view direction is up. It copies from a picture of the ground
+// round the player that paintOverview made, and a redraw allocates nothing.
 import { drawArrow } from './mapdata.js';
 
 const SIZE = 160;      // CSS pixels across, unless index.html makes the canvas smaller
 const SPAN = 300;      // metres across
+const PICTURE = 1024;  // metres across the picture it copies from
+const DRIFT = 300;     // further than this from the picture's middle, a new one is wanted
 const TAU = 2 * Math.PI;
 const FONT = '700 12px system-ui, sans-serif';
 
-export function createMinimap(canvas, palette) {
+// Nothing is drawn outside `limit`, the area the player can walk in.
+export function createMinimap(canvas, palette, limit) {
   const dpr = Math.min(devicePixelRatio || 1, 2);
   let size = 0;
   // Draw at the size it is shown at, so it stays sharp. The computed width is there while the canvas is hidden too.
@@ -24,6 +27,9 @@ export function createMinimap(canvas, palette) {
   return {
     resize,
     ready: () => picture !== null,
+    needs: (x, z) => picture === null || Math.hypot(x - minX - width / 2, z - minZ - depth / 2) > DRIFT,
+    // The world area a new picture should cover for a player at (x, z).
+    around: (x, z) => ({ minX: x - PICTURE / 2, maxX: x + PICTURE / 2, minZ: z - PICTURE / 2, maxZ: z + PICTURE / 2 }),
     // `bounds` is the world area the picture covers.
     setPicture(image, bounds) {
       picture = image;
@@ -43,6 +49,9 @@ export function createMinimap(canvas, palette) {
       ctx.rotate(-yaw);
       ctx.scale(size / SPAN, size / SPAN);
       ctx.translate(-x, -z);
+      ctx.beginPath();
+      ctx.rect(limit.minX, limit.minZ, limit.maxX - limit.minX, limit.maxZ - limit.minZ);
+      ctx.clip();
       ctx.drawImage(picture, minX, minZ, width, depth);
       ctx.restore();
       const nx = r - Math.sin(yaw) * northR, ny = r - Math.cos(yaw) * northR;

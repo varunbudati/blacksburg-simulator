@@ -175,3 +175,52 @@ test('a layer that throws between pieces fails its tile', async () => {
     assert.equal(streamer.tileState(10, 10), 'failed');
   } finally { console.error = errors; }
 });
+
+// Four tiles by one: only 0_0 has files.
+function holes() {
+  const nx = 4 * 16 + 1, nz = 17;
+  const store = makeStore({ ...manifest, tileRange: { tx0: 0, tz0: 0, tx1: 3, tz1: 0 }, tiles: { '0_0': {} } },
+    { meta: { nx, nz, x0: 0, z0: 0, farStep: 16 }, arrays: { h: new Int16Array(nx * nz) } });
+  const asked = [];
+  store.fetchTile = async key => { asked.push(key); return { heights: new Int16Array(65 * 65), json: null }; };
+  return { store, asked };
+}
+const plainLayer = [{ name: 'ok', build: () => new THREE.Object3D(), dispose() {} }];
+
+test('a tile without files is never requested and counts as ready', async () => {
+  const { store, asked } = holes(), failed = [];
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 2 }, layers: plainLayer, onTileFailed: k => failed.push(k) });
+  assert.ok(await run(streamer, streamer.ensureNear(10, 10)), 'ensureNear resolved');
+  assert.deepEqual(asked, ['0_0']);
+  assert.deepEqual(failed, []);
+  assert.equal(streamer.tileState(300, 10), 'ready');
+  assert.deepEqual(streamer.tileLod('1_0'), { detail: false, farTerrain: true, farBoxes: true });
+  assert.deepEqual(streamer.stats(), { nearTiles: 1, loadingTiles: 0, failedTiles: 0 });
+});
+
+test('teleporting onto plain land settles', async () => {
+  const { store, asked } = holes();
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers: plainLayer });
+  assert.ok(await run(streamer, streamer.ensureNear(900, 10), 900), 'ensureNear resolved');
+  assert.ok(await run(streamer, streamer.settled(), 900), 'settled resolved');
+  assert.deepEqual(asked, []);
+  assert.equal(streamer.tileState(900, 10), 'ready');
+  assert.equal(streamer.busy(), false);
+});
+
+test('settled waits for the far land', async () => {
+  const nx = 40 * 16 + 1, nz = 17;
+  const store = makeStore({ ...manifest, tileRange: { tx0: 0, tz0: 0, tx1: 39, tz1: 0 }, tiles: {} },
+    { meta: { nx, nz, x0: 0, z0: 0, farStep: 16 }, arrays: { h: new Int16Array(nx * nz) } });
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers: [] });
+  streamer.update(10, 10);
+  let done = false;
+  streamer.settled().then(() => { done = true; });
+  await new Promise(r => setTimeout(r, 1));
+  assert.equal(streamer.far.complete, false);
+  assert.equal(streamer.busy(), true);
+  assert.equal(done, false);
+  for (let i = 0; i < 100 && !streamer.far.complete; i++) streamer.update(10, 10);
+  await new Promise(r => setTimeout(r, 1));
+  assert.equal(done, true);
+});

@@ -1,9 +1,14 @@
 import { test, expect } from '@playwright/test';
 
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
+
 async function boot(page, query = '') {
   await page.goto(`./${query}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   await page.evaluate(() => window.__sim.settled());
 }
 
@@ -191,57 +196,53 @@ test('on a narrow screen the arrival is further back, so the rows still show', a
 });
 
 // The sweep of many starts and headings is a unit test; this shows that the game uses the same walls and surfaces.
-test('walking from the arrival, toward the Drillfield and to one side, never drops over an edge', async ({ page }) => {
-  test.setTimeout(240_000);
-  await page.setViewportSize(SMALL);
-  await boot(page, QUICK);
-  for (const turn of [0, Math.PI / 2]) {
-    await toMemorial(page);
-    const worst = await page.evaluate(turn => {
-      const sim = window.__sim;
-      sim.look(sim.state().viewYaw + turn, 0);
-      sim.setIntent({ moveZ: 1 });
-      let last = sim.state().y, worst = 0;
-      for (let i = 0; i < 900; i++) {
-        sim.step(1);
-        const { y } = sim.state();
-        worst = Math.max(worst, last - y);
-        last = y;
-      }
-      sim.setIntent(null);
-      return worst;
-    }, turn);
-    expect(worst, `turned ${turn}`).toBeLessThanOrEqual(0.2);
-  }
-});
-
-test('the side stairs lead from the lower level to the court and back', async ({ page }) => {
+for (const [toward, turn] of [['the Drillfield', 0], ['one side', Math.PI / 2]]) test(`walking from the arrival toward ${toward} never drops over an edge`, async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize(SMALL);
   await boot(page, QUICK);
   await toMemorial(page);
-  for (const s of [1, -1]) {
-    const way = [WM(-7.5, s * 10.4), WM(-5, s * 10.4), WM(15.3, s * 12.9), WM(20.5, s * 12.3), WM(22, s * 11.5)];
-    for (const up of [true, false]) {
-      const path = up ? way : [...way].reverse();
-      await page.evaluate(([x, z]) => window.__sim.teleport(x, z), path[0]);
-      await page.evaluate(() => window.__sim.settled());
-      const { start, end } = await page.evaluate(path => {
-        const sim = window.__sim, start = sim.state();
-        sim.setIntent({ moveZ: 1 });
-        for (let next = 1, i = 0; next < path.length && i < 1200; i++) {
-          const p = sim.state(), [x, z] = path[next];
-          if (Math.hypot(x - p.x, z - p.z) < 0.25) { next++; continue; }
-          sim.look(Math.atan2(x - p.x, -(z - p.z)), 0);
-          sim.step(3); // about 0.18 m, under the 0.25 m that counts as reached
-        }
-        sim.setIntent(null);
-        return { start, end: sim.state() };
-      }, path);
-      expect(Math.hypot(end.x - path.at(-1)[0], end.z - path.at(-1)[1])).toBeLessThan(0.6);
-      expect(up ? start.y < 4.3 : Math.abs(start.y - COURT) < 0.05).toBe(true);
-      expect(up ? Math.abs(end.y - COURT) < 0.05 : end.y < 4.3).toBe(true);
+  const worst = await page.evaluate(turn => {
+    const sim = window.__sim;
+    sim.look(sim.state().viewYaw + turn, -1); // down: less in view, so each of the many frames is quicker to draw
+    sim.setIntent({ moveZ: 1 });
+    let last = sim.state().y, worst = 0;
+    for (let i = 0; i < 900; i++) {
+      sim.step(1);
+      const { y } = sim.state();
+      worst = Math.max(worst, last - y);
+      last = y;
     }
+    sim.setIntent(null);
+    return worst;
+  }, turn);
+  expect(worst, `turned ${turn}`).toBeLessThanOrEqual(0.2);
+});
+
+for (const [side, s] of [['south-east', 1], ['north-west', -1]]) test(`the ${side} side stairs lead from the lower level to the court and back`, async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize(SMALL);
+  await boot(page, QUICK);
+  await toMemorial(page);
+  const way = [WM(-7.5, s * 10.4), WM(-5, s * 10.4), WM(15.3, s * 12.9), WM(20.5, s * 12.3), WM(22, s * 11.5)];
+  for (const up of [true, false]) {
+    const path = up ? way : [...way].reverse();
+    await page.evaluate(([x, z]) => window.__sim.teleport(x, z), path[0]);
+    await page.evaluate(() => window.__sim.settled());
+    const { start, end } = await page.evaluate(path => {
+      const sim = window.__sim, start = sim.state();
+      sim.setIntent({ moveZ: 1 });
+      for (let next = 1, i = 0; next < path.length && i < 1200; i++) {
+        const p = sim.state(), [x, z] = path[next];
+        if (Math.hypot(x - p.x, z - p.z) < 0.25) { next++; continue; }
+        sim.look(Math.atan2(x - p.x, -(z - p.z)), -1); // down: quicker to draw
+        sim.step(3); // about 0.18 m, under the 0.25 m that counts as reached
+      }
+      sim.setIntent(null);
+      return { start, end: sim.state() };
+    }, path);
+    expect(Math.hypot(end.x - path.at(-1)[0], end.z - path.at(-1)[1])).toBeLessThan(0.6);
+    expect(up ? start.y < 4.3 : Math.abs(start.y - COURT) < 0.05).toBe(true);
+    expect(up ? Math.abs(end.y - COURT) < 0.05 : end.y < 4.3).toBe(true);
   }
 });
 

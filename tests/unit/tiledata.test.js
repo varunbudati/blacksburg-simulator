@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { decodeBuildings, wallSpans, isSkipped, passageParts, passageCeiling, BAND_REACH } from '../../src/shared/tiledata.js';
 import { outlineKey, outlineList, outlineRings } from '../../tools/lib/outlines.mjs';
 import { emitTiles } from '../../tools/lib/tiles.mjs';
-import { attachRoofs } from '../../tools/lib/world.mjs';
+import { attachRoofs, markParts } from '../../tools/lib/world.mjs';
 
 const polyArea = f => { let a = 0; for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) a += f[j] * f[i + 1] - f[i] * f[j + 1]; return a / 2; };
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs ${b}`);
@@ -19,6 +19,16 @@ test('decodes to world metres', () => {
   near(rec.foot, 1.9, 'foot');
   assert.equal(rec.top, 13);
   assert.deepEqual(rec.gaps, []);
+});
+
+test('a smaller part of a relation knows its largest', () => {
+  const part = (id, area, roof) => ({ id, area, roof, y: 0, rings: [[0, 0, 10, 0, 10, 10, 0, 10]], tx: 0, tz: 0 });
+  const ridge = { v: [0, 0, 300, 100, 0, 300, 100, 100, 600, 0, 100, 600], f: [[0, 1, 2, 3]] };
+  const list = [part('r1_1', 80), part('r1', 700.4, ridge), part('r1_2', 90), part('w1', 50), part('r2', 900), part('r2_1', 30, ridge)];
+  markParts(list);
+  assert.deepEqual(list.map(b => b.main), [[700, 1], undefined, [700, 1], undefined, undefined, [900, 0]]);
+  const [rec] = decodeBuildings(tileJson({ id: 'r1_1', h: 10, y: 3, y0: 2.5, k: 'yes', m: [700, 1], r: [[0, 0, 100, 0, 100, 100, 0, 100]] }), 0, 0);
+  assert.deepEqual(rec.main, { area: 700, pitched: true });
 });
 
 test('decodes a passage', () => {
@@ -225,4 +235,15 @@ test('the outline list reads the same with a roof as without', () => {
   attachRoofs([b], roofFor(b, 400, 'rule'));
   assert.equal(b.source, 'rule');
   assert.deepEqual(list(b), list(hall()));
+});
+
+test('a tiny shed takes no roof that stands far over it, which is the tree above it', () => {
+  const shed = hall({ k: 'shed', area: 20, h: 3.5, g: [] });
+  assert.equal(attachRoofs([shed], roofFor(shed)).used, 0); // 9 m
+  assert.equal(shed.h, 3.5);
+  assert.equal(shed.roof, undefined);
+  const low = hall({ k: 'shed', area: 20, h: 3.5, g: [] });
+  assert.equal(attachRoofs([low], roofFor(low, 400, 'rule')).used, 0, 'its highest point is what counts');
+  const barn = hall({ k: 'garage', area: 90, g: [] });
+  assert.equal(attachRoofs([barn], roofFor(barn)).used, 1);
 });

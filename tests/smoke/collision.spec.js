@@ -1,9 +1,14 @@
 import { test, expect } from '@playwright/test';
 
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
+
 async function boot(page) {
   await page.goto('./');
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   await page.evaluate(() => window.__sim.settled());
 }
 
@@ -11,6 +16,10 @@ async function go(page, x, z) {
   await page.evaluate(([a, b]) => window.__sim.teleport(a, b), [x, z]);
   await page.evaluate(() => window.__sim.settled());
 }
+
+// Waiting for tiles is waiting for frames, and without a graphics card a large one is slow: a small window, and time.
+test.use({ viewport: { width: 640, height: 360 } });
+test.describe.configure({ timeout: 180_000 });
 
 // Squires (tile 1_-1), Cassell (tile 1_2) and Newman Library (tile 1_-1), with a point in each tile to load it by.
 const BUILDINGS = [

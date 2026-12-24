@@ -89,24 +89,38 @@ A second style, with a look and a light of its own: the generated buildings look
 - **Light and shadows.** One sun, the light of the sky and the ground, a haze with distance and one tone curve, the same for everything in the look (`src/realistic/light.js`); there is no pass over the finished picture. The sun casts shadows round the player, which fade out with distance and are drawn again only when the player has moved a few metres or a tile has come or gone. The figure casts none and has a soft patch under its feet instead.
 - **Ground.** Grass, woodland floor, sports fields, car parks, paving, water, roads and walks, with patches and stripes in the lawn and a soft shade along walls and under trees. A small map of each tile is worked out from the map data while the game runs, in a Worker (on the page, a tile a frame, if the Worker cannot be had), and keeps edges sharp up close. The pictures are in `public/materials/ground.webp`. Ground kept plain is plain lawn.
 - **Trees** stand where Classic puts them, with a trunk, limbs and leaves, in three levels of detail by distance. The leaf and bark pictures are in `public/materials/leaves.webp`.
-- **Sky and hills.** A dome with clouds and the sun. The wooded hills on the horizon are invented scenery round the area covered, until the town is mapped.
+- **Sky and hills.** A dome with clouds and the sun. The wooded hills on the horizon are invented scenery, and start where the mapped land ends.
 - **Materials.** Walls and roofs are Hokie Stone, brick, siding, plaster, concrete, sheet metal, shingle, slate or gravel, each tinted with a colour from the style. The pictures are in one sheet, `public/materials/walls.webp`, made by `tools/materials/make.py`. The stone is our own generated pattern, and the other sources are CC0 (see `CREDITS.md`).
 - **Windows** are drawn by the shader, in the rows Classic uses: house, hall, modern, shop and tall windows, with frames, a depth that shifts as you move, rooms, blinds or curtains behind the glass and the sky mirrored on it. A parking deck has open floors.
 - **Shapes** are added by rule: a door on the wall that faces the street where the ground allows (with steps up to it where the floor is higher; a shop or hall whose floor is more than a metre up has its door on another street wall that is level with it, or at ground level), porches or hoods on houses, eaves on pitched roofs, copings and bracket cornices along parapets, and chimneys. A window the door would cut is left out, and a porch is built only where it stays clear of the windows and the eaves. The shapes are not solid, and nothing new is built on ground kept plain.
 - **The hand-built landmarks** are the same models as in Classic, which name what each surface is (stone, limestone, slate, wood and so on). Here each takes a picture from the same sheet, a colour from the style and a finish from the shader: blocks and joints, small panes that mirror the sky, wood grain, metal and polished stone. They add shape where a photo shows it, such as window surrounds, the entrance and the tower's carving on Burruss Hall, and the copings and steps of the War Memorial, which has no lettering or emblem. The walls, the walkable surfaces and the arrivals are Classic's. The stone's rough face is the same on the landmarks and on the generated stone halls.
 - **Choice by rule.** What a building is made of follows from its kind, size, roof and whether it is on campus, and from a hash of its id, so it is the same on every visit. None of it is surveyed: a real building may well be of another material or colour.
 
-The new shapes go into the same mesh as the walls, so a tile is still one draw call for its buildings. This look reads every tile's data before the first one is built, so that a door knows the roads, neighbours and ground across a tile edge. If that or the pictures cannot be loaded, the Classic look is shown with a note. The shadows count against the draw call and triangle budgets in the frames that draw them. Smooth quality leaves out the depth of the windows, the rooms, curtains, porch rails, eave undersides and cornice blocks; its shadows are coarser and reach less far, its trees change to plainer shapes sooner and have no smoothed leaf edges, and its clouds are simpler.
+The new shapes go into the same mesh as the walls, so a tile is still one draw call for its buildings. A tile is built once the data of the eight tiles round it has arrived, so that a door knows the roads, neighbours and ground across a tile edge; only the tiles near the player are fetched and kept. If the data near the start or the pictures cannot be loaded, the Classic look is shown with a note. The shadows count against the draw call and triangle budgets in the frames that draw them. Smooth quality leaves out the depth of the windows, the rooms, curtains, porch rails, eave undersides and cornice blocks; its shadows are coarser and reach less far, its trees change to plainer shapes sooner and have no smoothed leaf edges, and its clouds are simpler.
 
 ## The area covered
 
-The map covers a 2 km by 2 km square of campus around the Drillfield. In metres from the origin (the centre of the Drillfield), it runs from 1024 m west to 1024 m east, and from 768 m north to 1280 m south. Terrain comes from public elevation data, and buildings, paths and land cover come from OpenStreetMap, all prepared ahead of time by scripts in `tools/` and served as static files.
+The detailed map is the Town of Blacksburg and 300 m past its limits, cut into square tiles of 256 m: 1,078 of them, with about 11,200 buildings. About 10,700 of the buildings have a shaped roof, nearly all from the laser scan and the rest by rule. The boundary is OpenStreetMap relation 206542. The tiles lie in a rectangle that runs, in metres from the origin (the centre of the Drillfield), from 5,632 m west to 4,352 m east, and from 5,888 m north to 5,376 m south. The player can walk anywhere in that rectangle; past it a note says that this is the edge of the map. Terrain comes from public elevation data, and buildings, paths and land cover come from OpenStreetMap, all prepared ahead of time by scripts in `tools/` and served as static files.
+
+### Far land
+
+A wider rectangle, 2 km more on each side, holds only coarse land: heights every 16 m, painted with woods and water. A tile inside the walkable rectangle but farther than 300 m from the town is that plain ground too: it has no files, and nothing is asked for. Where a detailed tile meets plain ground, its edge is brought onto the straight line between the 16 m points, so the two meet.
+
+Every tile that is not shown in detail is drawn from this coarse grid. Near the player it uses every point, so the ground walked on is the ground drawn. Further off, a tile with files uses every second point and a plain one every fourth, and fewer still where the ground is of one kind and its height would nowhere be off by as much as a pixel. A tile has a skirt on a side only where what lies beside it is drawn differently. The tiles are merged into blocks of 8 x 8, one draw call each, and the blocks are built a few tiles a frame, the nearest first.
+
+The haze that lies near the ground follows the ground: while the ground under the player is within 30 m of the origin's level it lies at that level, and beyond that it moves up or down with them, over about two seconds, so that hills do not stand clear of it and hollows do not fill.
 
 The player starts at the origin, facing Burruss Hall.
 
+### What is not exact
+
+The map is made from public data and rules, not surveyed. Where the laser scan cannot make out a roof, a plain one is chosen by rule. A building finished after the scan was flown has a height from the map, the town's list or a rule, and a flat or rule-made roof. Plain land beyond the detailed tiles has no roads, buildings or standing trees. The hills on the horizon of the Realistic look are invented.
+
+Trees are the ones on the map, with more scattered through the woods: at most 1,200 in a tile on campus and 400 elsewhere.
+
 ### Buildings
 
-Each building stands on the outline OpenStreetMap gives it. Its height and the shape of its roof come from a public-domain laser scan flown by the U.S. Geological Survey in January 2018: gables and hips on houses and older halls, stepped flat roofs with parapets on the big buildings. A building finished after January 2018, or one the scan cannot make sense of, keeps the height on the map and has a flat roof. Small houses, garages and churches that the scan cannot show get a plain pitched roof. Walls have windows in rows fitted to the height of the facade, and a cornice along the eaves.
+Each building stands on the outline OpenStreetMap gives it. Its height and the shape of its roof come from a public-domain laser scan flown by the U.S. Geological Survey in January 2018: gables and hips on houses and older halls, stepped flat roofs with parapets on the big buildings. A building finished after January 2018, or one the scan cannot make sense of, takes the height the map gives, or else the one in the Town of Blacksburg's building list, or else one worked out from its floors, kind and size, and has a flat roof. Small houses, garages and churches that the scan cannot show, new houses among them, get a plain pitched roof instead. Walls have windows in rows fitted to the height of the facade, and a cornice along the eaves.
 
 ### Landmarks
 
@@ -117,17 +131,17 @@ Most buildings are generated from their outlines. A few are built by hand:
 
 ## The map
 
-A round minimap at the top left is 300 m across, with the player in the middle, turned so that the way they look is up. The map screen shows the whole area with north up. Choosing a place there, by its pin or its name, takes the player to it. It lists nine places:
+A round minimap at the top left is 300 m across, with the player in the middle, turned so that the way they look is up. It copies from a picture of the 1,024 m square round the player, which is painted again once they are 300 m from its middle.
 
-1. Drillfield
-2. Burruss Hall
-3. The Pylons and War Memorial Chapel
-4. Newman Library
-5. Torgersen Hall
-6. Squires Student Center
-7. Lane Stadium
-8. Cassell Coliseum
-9. Duck Pond
+The map screen has two views, north up, and one button that changes between them:
+
+- **Campus and downtown**, with a pin for every place inside it. It opens on this view when the player is inside it.
+- **Town**, the whole walkable area, painted when it is first shown. One "Campus" pin stands for everything the first view shows.
+
+Choosing a place, by its pin or its name, takes the player to it. A place outside the walkable rectangle is left out. The list has two headings:
+
+- **Campus:** Drillfield, Burruss Hall, The Pylons and War Memorial Chapel, Newman Library, Torgersen Hall, Squires Student Center, Lane Stadium, Cassell Coliseum, Duck Pond
+- **Town:** College Avenue and Main Street, Market Square Park, Blacksburg Library, Smithfield Plantation, Municipal Park and Aquatic Center, Hethwood, Corporate Research Center
 
 ## Budgets
 

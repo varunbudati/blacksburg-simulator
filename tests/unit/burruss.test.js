@@ -1,6 +1,6 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { readPack } from '../../src/shared/binpack.js';
@@ -16,6 +16,7 @@ import { landmarkDress } from '../../src/realistic/dress.js';
 import style from '../../src/styles/realistic.js';
 import { cameraPose } from '../../src/player/camera.js';
 import { pointInRing } from '../../src/shared/poly.js';
+import { shippedTiles } from './shipped.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
@@ -26,7 +27,7 @@ before(() => {
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
   layer = landmarksLayer({ heightAt: store.heightAt, onError: (m, e) => { throw e; } });
   const tiles = [];
-  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const key = f.slice(0, -5), [tx, tz] = parseKey(key);
     const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
     const heights = new Int16Array(toBuffer(readFileSync(`${data}t/${key}.h.bin`)));

@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
+
 // Collect page errors for the whole test.
 function watch(page) {
   const problems = [];
@@ -12,6 +16,7 @@ async function boot(page) {
   await page.goto('./');
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
 }
 
 // Record every time #toast becomes visible, and its text, in window.__toasts.
@@ -24,6 +29,10 @@ const recordToasts = page => page.evaluate(() => {
 const toasts = page => page.evaluate(() => window.__toasts);
 
 const settled = page => page.evaluate(() => window.__sim.settled());
+
+// Waiting for tiles is waiting for frames, and without a graphics card a large one is slow: a small window, and time.
+test.use({ viewport: { width: 800, height: 520 } });
+test.describe.configure({ timeout: 180_000 });
 
 test('streams the near ring', async ({ page }) => {
   await boot(page);
@@ -113,14 +122,14 @@ test('stops at the edge', async ({ page }) => {
   await boot(page);
   await page.click('#start');
   await recordToasts(page);
-  await page.evaluate(() => window.__sim.teleport(1010, 0));
+  await page.evaluate(() => window.__sim.teleport(4340, 0));
   const x = await page.evaluate(() => {
     window.__sim.look(0, 0);
     window.__sim.setIntent({ moveX: 1 });
     window.__sim.step(600);
     return window.__sim.state().x;
   });
-  expect(x).toBeLessThanOrEqual(1016);
+  expect(x).toBeLessThanOrEqual(4344);
   expect(await toasts(page)).toContain('This is the edge of the map for now.');
 });
 
@@ -130,6 +139,7 @@ test('credits panel opens and keeps the map credit', async ({ page }) => {
   await expect(page.locator('#credits')).toBeVisible();
   await expect(page.locator('#start')).toBeVisible(); // the link did not start the game
   await expect(page.locator('#credits')).toContainText('Elevation data courtesy of the U.S. Geological Survey');
+  await expect(page.locator('#credits')).toContainText('Building heights: Town of Blacksburg (CC0)');
   await expect(page.locator('#credit')).toBeVisible();
   await page.click('#credits-close');
   await expect(page.locator('#credits')).toBeHidden();
@@ -183,6 +193,7 @@ test('walking into a tile that is still on its way waits for it', async ({ page 
   await page.goto('./?quality=smooth');
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   let arrive;
   const held = new Promise(r => { arrive = r; });
   await page.route('**/data/t/2_1.*', async route => { await held; await route.continue(); });

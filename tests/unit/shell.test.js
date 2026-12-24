@@ -3,7 +3,7 @@
 // stands anywhere else. Checked on the triangles that are drawn, for the hand-made roofs and every shipped building.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildTileBuildings, hash } from '../../src/world/buildings.js';
 import { palette } from '../../src/world/look.js';
@@ -13,6 +13,7 @@ import { decodeBuildings, ceilingAt, wallSpans } from '../../src/shared/tiledata
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { lowestRoofOver } from '../../src/shared/roofs.js';
 import { HAND, Y, Y0 } from './hand-roofs.js';
+import { shippedTiles } from './shipped.js';
 
 const TOL = 0.003; // m: positions are 32-bit floats
 const trim = rgb(palette.trim);
@@ -146,7 +147,7 @@ test('the shell of every shipped building with a roof is closed', () => {
   const dir = fileURLToPath(new URL('../../public/data/t/', import.meta.url));
   const problems = [];
   let count = 0;
-  for (const file of readdirSync(dir).filter((f) => f.endsWith('.json'))) {
+  for (const file of shippedTiles()) {
     const json = JSON.parse(readFileSync(dir + file, 'utf8')), [tx, tz] = parseKey(file.slice(0, -5));
     for (const rec of decodeBuildings(json, tx, tz)) {
       if (!rec.roof) continue;

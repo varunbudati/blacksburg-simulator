@@ -12,6 +12,7 @@ import { rlMaterial } from './light.js';
 import { FINISH } from './surfaces.js';
 import style from '../styles/realistic.js';
 import { getBytes, IDLE_LIMIT_MS } from '../world/store.js';
+import { freeImageOnUpload } from '../world/upload.js';
 
 const COUNT = 10;
 // Metres covered by one image, across and up, in the order of the layers. The shingles and the metal are stretched a
@@ -53,7 +54,8 @@ export async function loadMaterials(url, anisotropy, count = COUNT, idleMs = IDL
   texture.generateMipmaps = true;
   texture.anisotropy = anisotropy;
   texture.needsUpdate = true;
-  return texture;
+  canvas.width = canvas.height = 0;
+  return freeImageOnUpload(texture);
 }
 
 // aMat is (layer, type, seed) on a building and (layer, finish, scale) with SURFACE.

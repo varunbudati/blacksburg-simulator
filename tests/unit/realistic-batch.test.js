@@ -12,6 +12,7 @@ import { FACADE } from '../../src/world/batch.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { HAND } from './hand-roofs.js';
+import { shippedTiles } from './shipped.js';
 
 const sq = (x, z, s) => [x, z, x + s, z, x + s, z + s, x, z + s].map(v => v * 10); // decimetres
 const base = { h: 10, y: 3, y0: 2.5, k: 'yes' };
@@ -93,7 +94,7 @@ test('a box faces outward, and skip leaves faces out', () => {
 test('every drawn parapet top is in parapetEdges', () => {
   const dir = new URL('../../public/data/t/', import.meta.url), up = [0, 1, 0];
   let edges = 0;
-  for (const name of readdirSync(dir).filter(n => n.endsWith('.json'))) {
+  for (const name of shippedTiles()) {
     const json = JSON.parse(readFileSync(new URL(name, dir), 'utf8'));
     const [tx, tz] = parseKey(name.slice(0, -5));
     const B = new RealBatch();
@@ -181,7 +182,7 @@ test('the door position is the same along one wall', () => {
 test('Realistic holds every Classic triangle at the same place', () => {
   const dir = new URL('../../public/data/t/', import.meta.url), heightAt = () => 0;
   const config = JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8'));
-  const tiles = readdirSync(dir).filter(n => n.endsWith('.json')).map(name => {
+  const tiles = shippedTiles().map(name => {
     const [tx, tz] = parseKey(name.slice(0, -5));
     return { tx, tz, json: JSON.parse(readFileSync(new URL(name, dir), 'utf8')) };
   });

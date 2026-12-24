@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
+
 async function boot(page, url = './') {
   await page.goto(url);
   await ready(page);
@@ -8,6 +12,7 @@ async function boot(page, url = './') {
 async function ready(page) {
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
 }
 
 // Without a graphics card a frame of the Realistic look takes over a second at full size: its tests use a quarter of the
@@ -22,6 +27,9 @@ async function choose(page, name) {
   await reloaded;
   await ready(page);
 }
+
+// Without a graphics card a frame is slow, and every test here waits for some.
+test.describe.configure({ timeout: 180_000 });
 
 test('smooth by link', async ({ page }) => {
   await boot(page, './?quality=smooth');
@@ -88,7 +96,7 @@ test("the profile's antialias and ground paint size reach the game", async ({ pa
     await page.evaluate(() => window.__sim.settled());
     const got = await page.evaluate(() => ({
       antialias: document.getElementById('game').getContext('webgl2').getContextAttributes().antialias,
-      sides: [...new Set(window.__painted.filter(w => w > 200 && w < 600))],
+      sides: [...new Set(window.__painted.filter(w => w > 200 && w < 600 && w % 256 === 8))], // the map's pictures have other sizes
     }));
     expect(got, quality).toEqual({ antialias, sides: [side] });
   }
@@ -102,16 +110,22 @@ function realisticRequests(page) {
 }
 
 test('the look is kept', async ({ page }) => {
-  test.slow(); // two loads of the Realistic look and a jump
+  test.slow(); // a load of each look
   await smallWindow(page);
-  await boot(page);
+  await boot(page, './?quality=smooth'); // fewer tiles to wait for
   expect((await choice(page)).style).toBe('classic');
   await choose(page, 'Realistic');
   await expect(page.locator('#start')).toBeVisible();
-  await boot(page);
+  await boot(page, './?quality=smooth');
   expect((await choice(page)).style).toBe('realistic');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('blacksburg-simulator')))).toEqual({ style: 'realistic' });
   await expect(page.getByRole('button', { name: 'Realistic' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the debug ray meets the Realistic buildings, after a jump', async ({ page }) => {
+  test.slow(); // the Realistic look and a jump
+  await smallWindow(page);
+  await boot(page, './?style=realistic&quality=smooth');
   // the debug ray meets its buildings too: the ridge of a church that stands where it does in Classic
   const ridge = await page.evaluate(async () => {
     await window.__sim.teleport(564.6, 370);
@@ -169,10 +183,10 @@ const changed = (page, one, two) => page.evaluate(async urls => {
 }, [one, two]);
 
 test('a blocked ground sheet gives the Classic picture', async ({ page }) => {
-  await boot(page, './?style=classic');
+  await boot(page, './?style=classic&quality=smooth');
   const classic = await snap(page);
   await page.route('**/materials/ground.webp', route => route.fulfill({ status: 404 }));
-  await boot(page, './?style=realistic');
+  await boot(page, './?style=realistic&quality=smooth');
   await expect(page.locator('#toast')).toHaveText('The materials could not be loaded, so this is the Classic look.');
   expect((await choice(page)).style).toBe('classic');
   expect(await changed(page, classic, await snap(page))).toBeLessThan(500);
@@ -200,7 +214,7 @@ test('a browser without AbortSignal.timeout gets the Realistic look', async ({ p
 test('one failed tile is asked for again', async ({ page }) => {
   let failed = 0;
   await smallWindow(page);
-  await page.route('**/data/t/3_4.json*', route => (failed++ ? route.continue() : route.fulfill({ status: 503 })));
+  await page.route('**/data/t/1_1.json*', route => (failed++ ? route.continue() : route.fulfill({ status: 503 })));
   await boot(page, './?style=realistic');
   expect((await choice(page)).style).toBe('realistic');
   expect(failed).toBeGreaterThan(1);

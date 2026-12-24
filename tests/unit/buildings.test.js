@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildTileBuildings, hash } from '../../src/world/buildings.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
@@ -10,6 +10,7 @@ import { rgb } from '../../src/world/batch.js';
 import { triangulate } from '../../src/world/roofs.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { HAND, V } from './hand-roofs.js';
+import { shippedTiles } from './shipped.js';
 
 const tile = (b, heightAt) => {
   const json = { v: 1, b: Array.isArray(b) ? b : [b], p: [], a: [], t: [] };
@@ -290,7 +291,7 @@ test('a passage under a roof stays below its lowest part there, with or without 
 });
 
 const DATA = fileURLToPath(new URL('../../public/data/t/', import.meta.url));
-const shipped = () => readdirSync(DATA).filter((f) => f.endsWith('.json')).map((file) => {
+const shipped = () => shippedTiles().map((file) => {
   const json = JSON.parse(readFileSync(DATA + file, 'utf8')), [tx, tz] = parseKey(file.slice(0, -5));
   return { json, records: decodeBuildings(json, tx, tz) };
 });

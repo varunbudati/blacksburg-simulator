@@ -1,7 +1,11 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { PLACES } from '../../src/ui/places.js';
+import { PLACES, listedPlaces } from '../../src/ui/places.js';
 import { makeProjector } from '../../src/shared/geo.js';
+
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
 
 const projector = makeProjector(JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8')));
 
@@ -17,6 +21,7 @@ async function boot(page, url = './') {
   await page.goto(url);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
 }
 
 test('boots clean', async ({ page }) => {
@@ -113,13 +118,23 @@ test('unknown style', async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
-// Every place on the map screen, in one game: arrive, walk, and hold the Detailed budgets there.
-test('whole tour', async ({ page }) => {
-  test.setTimeout(360_000); // up to a minute on a laptop's CPU; CI's is several times slower
+// Every place on the map screen: arrive, walk, and hold the Detailed budgets there. A few places to a game, so that no one
+// test is long on a machine that draws on its processor.
+const { tileRange, tileSize } = JSON.parse(readFileSync(new URL('../../public/data/manifest.json', import.meta.url), 'utf8'));
+const world = { minX: tileRange.tx0 * tileSize, maxX: (tileRange.tx1 + 1) * tileSize, minZ: tileRange.tz0 * tileSize, maxZ: (tileRange.tz1 + 1) * tileSize };
+const PER_TOUR = 2;
+const tours = ['campus', 'town'].flatMap(area => {
+  const places = listedPlaces(PLACES, projector, world).filter(p => p.area === area);
+  return Array.from({ length: Math.ceil(places.length / PER_TOUR) }, (_, i) =>
+    ({ name: `${area} tour ${i + 1}`, places: places.slice(i * PER_TOUR, (i + 1) * PER_TOUR) }));
+});
+
+for (const tour of tours) test(tour.name, async ({ page }) => {
+  test.setTimeout(360_000); // CI draws on its processor and is several times slower than a laptop
   const problems = watch(page);
   await boot(page, './?quality=detailed');
   expect((await page.evaluate(() => window.__sim.choice())).profile).toBe('detailed');
-  for (const place of PLACES) {
+  for (const place of tour.places) {
     const { id } = place;
     // Start far from every place: a jump that did nothing would leave the player here, free to walk on.
     await page.evaluate(() => window.__sim.teleport(700, 700));

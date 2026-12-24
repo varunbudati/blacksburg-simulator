@@ -81,18 +81,32 @@
     padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left)); }
   /* The title and Close stay put; the picture and the list below them scroll when the screen is short. */
   #map .panel { box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; max-height: 100%; margin: auto; padding: 10px; border-radius: 14px; background: #f3eee6; box-shadow: 0 8px 32px rgb(0 0 0 / .35); }
-  #map header { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0 4px; }
-  #map-body { --side: clamp(240px, min(100vw - 48px, 100vh - 420px), 640px); display: grid; grid-template-columns: var(--side); gap: 10px 14px; align-content: start; min-height: 0; overflow: auto; padding: 4px; touch-action: pan-y; overscroll-behavior: contain; }
+  #map header { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; padding: 0 4px; }
+  /* One button showing both views, the one on screen filled in like the choices on the start screen. */
+  #map-view { display: flex; gap: 2px; padding: 2px; border: 1px solid rgb(0 0 0 / .15); border-radius: 999px; background: #fff; color: #861F41; font: inherit; font-size: 13px; cursor: pointer; touch-action: manipulation; }
+  #map-view span { padding: 5px 12px; border: 1px solid transparent; border-radius: 999px; white-space: nowrap; }
+  #map-view[data-view="campus"] span:first-child, #map-view[data-view="town"] span:last-child { border-color: #E5751F; background: #861F41; color: #fff; font-weight: 600; }
+  #map-body { --side: clamp(240px, min(100vw - 48px, (100vh - 460px) * var(--aspect, 1)), 640px); display: grid; grid-template-columns: var(--side); gap: 10px 14px; align-content: start; justify-content: center; min-height: 0; overflow: auto; padding: 4px; touch-action: pan-y; overscroll-behavior: contain; }
   @media (min-aspect-ratio: 1/1) {
-    #map-body { --side: clamp(220px, min(100vw - 340px, 100vh - 130px), 720px); grid-template-columns: var(--side) minmax(180px, 260px); }
+    #map-body { --side: clamp(220px, min(100vw - 340px, (100vh - 130px) * var(--aspect, 1)), 720px); grid-template-columns: var(--side) minmax(180px, 260px); }
+  }
+  /* Upright, the switch has a row of its own under the title. */
+  @media (max-aspect-ratio: 1/1) {
+    #map-view { order: 1; flex: 1 0 100%; justify-content: center; }
+    #map-view span { flex: 1; text-align: center; }
   }
   #map h2 { margin: 0; font-size: 18px; }
   #map-close { padding: 8px 16px; border: 0; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
   #map .view { position: relative; align-self: start; }
   #map-canvas { display: block; width: 100%; border-radius: 8px; }
   #map-pins button { position: absolute; width: 22px; height: 22px; padding: 0; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; background: #861F41; color: #fff; font: 700 11px/1 system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
+  #map-pins button.word { width: auto; padding: 0 8px; border-radius: 999px; margin-top: -26px; } /* beside its point: the player's arrow is often on it */
+  #map-pins button.word[data-side="below"] { margin-top: 26px; }
   #map-me { position: absolute; width: 28px; height: 28px; transform: translate(-50%, -50%); pointer-events: none; }
-  #map-places { display: grid; align-content: start; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  #map-places { display: grid; align-content: start; gap: 4px; }
+  #map-places h3 { margin: 4px 0 0; font-size: 13px; color: #861F41; }
+  #map-places h3:first-child { margin-top: 0; }
+  #map-places ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
   #map-places button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid rgb(0 0 0 / .15); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; touch-action: pan-y; }
   #map-places span { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #861F41; color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; }
   #map button:focus-visible { outline: 3px solid #E5751F; outline-offset: 1px; }
@@ -142,6 +156,7 @@
     <ul>
       <li>© OpenStreetMap contributors. Map data under the Open Database Licence (ODbL). <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">openstreetmap.org/copyright</a></li>
       <li>Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).</li>
+      <li>Building heights: Town of Blacksburg (CC0).</li>
       <li>Building, ground and bark pictures from ambientCG (ambientcg.com) and Poly Haven (polyhaven.com), CC0 1.0.</li>
       <li>three.js, MIT licence.</li>
       <li>Campus toolkit, MIT licence. Parts of the lighting, sky, building, landmark, debug, map-bake and loading screen code are adapted from it.</li>
@@ -156,11 +171,15 @@
 <button id="btn-map" type="button" aria-haspopup="dialog" hidden>Map<span class="mouse-only"> (M)</span></button>
 <canvas id="minimap" aria-hidden="true" hidden></canvas>
 <div id="map" tabindex="-1" hidden>
-  <div class="panel" role="dialog" aria-modal="true" aria-label="Campus map">
-    <header><h2>Campus map</h2><button id="map-close" type="button">Close</button></header>
+  <div class="panel" role="dialog" aria-modal="true" aria-label="Map">
+    <header>
+      <h2>Map</h2>
+      <button id="map-view" type="button" data-view="campus"><span>Campus and downtown</span><span>Town</span></button>
+      <button id="map-close" type="button">Close</button>
+    </header>
     <div id="map-body">
       <div class="view"><canvas id="map-canvas" aria-hidden="true"></canvas><div id="map-pins" aria-hidden="true"></div><canvas id="map-me" aria-hidden="true"></canvas></div>
-      <ol id="map-places"></ol>
+      <div id="map-places"></div>
     </div>
   </div>
 </div>

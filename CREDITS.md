@@ -4,9 +4,23 @@
 
 Map data comes from OpenStreetMap contributors, © OpenStreetMap contributors, and is available under the Open Database Licence (ODbL): https://www.openstreetmap.org/copyright
 
+The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/town-heights.json` (keyed by the map's ids) and `tools/boundary.json`: all are also available under the ODbL.
+
+## Town boundary
+
+The boundary that decides which tiles are detailed is OpenStreetMap relation 206542, © OpenStreetMap contributors, under the Open Database Licence. It is kept in `tools/boundary.json`.
+
+## Building heights
+
+Building heights: Town of Blacksburg (CC0)
+
+Where a building has no roof from the laser scan and the map gives no height for it, its height comes from the Town of Blacksburg's public Building layer, released under CC0 1.0. Only the height, the date of the certificate of occupancy and the outline, for matching, are read. What is used is kept in `tools/town-heights.json`. https://tobmaps.blacksburg.gov/server/rest/services/base_layers/OpenGovLayers/MapServer/4
+
+The town states the licence in the information of the same data's Address_Road_Building service: https://tobmaps.blacksburg.gov/server/rest/services/base_layers/Address_Road_Building/MapServer/info/iteminfo
+
 ## Elevation data
 
-The terrain is baked from the U.S. Geological Survey 3D Elevation Program (3DEP) 1 m lidar elevation data, which is in the U.S. public domain.
+The terrain is baked from the U.S. Geological Survey 3D Elevation Program (3DEP) elevation data, sampled every 2 m in the detailed area and every 16 m beyond it, which is in the U.S. public domain.
 
 Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). https://www.usgs.gov/3d-elevation-program
 

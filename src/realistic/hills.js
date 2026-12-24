@@ -1,8 +1,11 @@
 // hills.js (Realistic): the distant land: the material of the far terrain and boxes, the material of the floor disc,
-// and the wooded hills on the horizon. The hills are invented scenery, round the baked area, until the town is baked.
+// and the wooded hills on the horizon. The hills are invented scenery, beyond where the coarse land ends.
 import * as THREE from 'three';
 import { rlMaterial } from './light.js';
+import { LAWN_GLSL } from './ground.js';
+import { GROUND } from './layout.js';
 import { COVER_KINDS } from '../world/store.js';
+import { TILE_SIZE } from '../shared/tilegrid.js';
 
 const vertexShader = /* glsl */`
 #ifdef HILLS
@@ -23,18 +26,31 @@ void main() {
 // Woods are seen as tree tops: their colour is mottled with crowns and clumps of crowns and their normal tipped, or
 // they would be flat green. The hills (`hills`) grow bluer with distance; their inner edge is drawn exactly as the far
 // land beside it.
-export function farMaterial(style, hills = false) {
+//
+// The far land also lies round the player, on plain land with no files. Given the ground `sheet`, it is drawn there as
+// a near tile is, lawn or forest floor, and the painted tree tops come in only some way off, at a distance that the
+// noise shifts so that no ring shows.
+export function farMaterial(style, hills = false, sheet) {
   const linear = hex => ({ value: new THREE.Color(hex) });
   const warm = style.foliage.warm;
   return rlMaterial({
     vertexColors: true,
-    defines: hills ? { HILLS: 1 } : {},
+    defines: hills ? { HILLS: 1 } : sheet ? { DETAIL: 1 } : {},
     uniforms: {
+      ...(!hills && sheet ? {
+        uSheet: { value: sheet }, uGrass: linear(style.ground.grass), uLitter: linear(style.ground.litter),
+        uDry: linear(style.ground.dryGrass), uLush: linear(style.ground.lushGrass),
+      } : {}),
       uCanopy: linear(style.farCover.wood), uWarmA: linear(warm[0]), uWarmB: linear(warm[1]),
       uWall: linear(style.palette.wall), uSlate: linear(style.materials.roof.slate[0][0]),
     },
     vertexShader,
     fragmentShader: /* glsl */`
+      #ifdef DETAIL
+      precision highp sampler2DArray;
+      uniform vec3 uGrass, uLitter;
+      ${LAWN_GLSL}
+      #endif
       uniform vec3 uCanopy, uWarmA, uWarmB, uWall, uSlate;
       #ifdef HILLS
       varying float vFar, vWood;
@@ -49,10 +65,29 @@ export function farMaterial(style, hills = false) {
         // a level face in the wall colour is the top of a plain box: slate, not stone
         col = mix(col, uSlate, step(0.99, n.y) * (1.0 - step(0.02, distance(col, uWall))));
         #endif
+        #ifdef DETAIL
+        // the fetches and the noise are the near ground's (ground.js)
+        vec2 w = vWorld.xz, gx = dFdx(w), gy = dFdy(w), g = abs(gx) + abs(gy);
+        float dist = length(vWorld - cameraPosition);
+        vec3 nA = texture(uNoise, w / 57.0).rgb - 0.5, nB = texture(uNoise, w.yx / 470.0 + 0.3).rgb - 0.5;
+        vec3 nC = texture(uNoise, w / 11.0 + 0.61).rgb - 0.5;
+        // land is coloured on the line from grass to wood; boxes are not
+        vec3 span = uCanopy - uGrass;
+        float woods = clamp(dot(vCol - uGrass, span) / dot(span, span), 0.0, 1.0);
+        float land = (1.0 - smoothstep(0.02, 0.05, distance(vCol, uGrass + woods * span))) * step(0.5, n.y);
+        float crowns = smoothstep(110.0, 520.0, dist + 260.0 * nA.b + 120.0 * nC.g);
+        float floorHere = smoothstep(0.35, 0.65, woods + 0.6 * nC.b + 0.4 * nA.g); // a wood's ragged edge
+        vec3 litter = uLitter * sheetAt(${GROUND.litter}.0, vec2(2.0), 1.0, w, gx, gy, dist) * (1.0 + 0.11 * (nA.r + nB.g) + 0.09 * nC.g);
+        vec3 turf = lawn(uGrass * sheetAt(${GROUND.grass}.0, vec2(1.4), 1.0, w, gx, gy, dist), uGrass.g, 1.0, nA, nB, nC, max(g.x, g.y));
+        wood *= mix(1.0, crowns, land);
+        #endif
         vec3 clump = texture(uNoise, vWorld.xz / 232.0).rgb - 0.5, crown = texture(uNoise, vWorld.xz / 74.0 + 0.37).rgb - 0.5;
         col *= 1.0 + wood * clamp(clump.r * 1.1 + crown.g * 1.6, -0.55, 0.7);
         col = mix(col, mix(uWarmA, uWarmB, step(0.12, crown.b)) * 0.45, wood * 0.45 * smoothstep(0.09, 0.22, clump.g + crown.r * 0.5));
         n = normalize(n + wood * vec3(crown.r, 0.0, crown.b) * 1.8);
+        #ifdef DETAIL
+        col = mix(col, mix(turf, mix(litter, col, crowns), floorHere), land);
+        #endif
         vec3 c = rlLit(col, n, 1.0, 1.0);
         // haze as rlFinishCapped, and on the far ridges more of it, toward the blue of the sky overhead
         vec3 v = vWorld - cameraPosition;
@@ -82,8 +117,12 @@ export function floorMaterial() {
 
 // ---- The ring of hills ------------------------------------------------------------------------------------------------
 
-const STEP = 16;   // m between points round the area's edge, as the coarse land's grid
-const HANG = 6;    // the edge row hangs this far down: a near tile's finer heights may dip below the coarse ones
+// Points round the land's edge are as far apart as the coarse land's grid, 16 m; round a whole town that would be many
+// triangles for a line this far off, so there they are 64 m apart.
+const STEP = 16, WIDE_STEP = 64, WIDE = 8192; // metres; WIDE is the longest edge walked in short steps
+// The edge row hangs this far down: the coarse land can run under its 16 m heights. Drawn every 32 or 64 m it does so by
+// less than this; every 128 or 256 m it is drawn only where it is off by less than a pixel (far.js), which is less too.
+export const HANG = 32;
 const OUT = [200, 420, 700, 1100, 1350, 1850]; // m beyond the edge: a low foothill line, a dip, the ridge, its back
 
 // Seeded noise round the circle, 0 to 1, the same at u and u + 1.
@@ -101,13 +140,15 @@ const ridge = seed => {
 };
 
 export function buildHills(store, style) {
-  const { minX, maxX, minZ, maxZ } = store.worldBounds;
+  const range = store.farRange;
+  const minX = range.tx0 * TILE_SIZE, maxX = (range.tx1 + 1) * TILE_SIZE, minZ = range.tz0 * TILE_SIZE, maxZ = (range.tz1 + 1) * TILE_SIZE;
+  const apart = 2 * (maxX - minX + maxZ - minZ) > WIDE ? WIDE_STEP : STEP;
   // once round the edge, clockwise seen from above
   const rim = [];
-  for (let x = minX; x < maxX; x += STEP) rim.push([x, minZ]);
-  for (let z = minZ; z < maxZ; z += STEP) rim.push([maxX, z]);
-  for (let x = maxX; x > minX; x -= STEP) rim.push([x, maxZ]);
-  for (let z = maxZ; z > minZ; z -= STEP) rim.push([minX, z]);
+  for (let x = minX; x < maxX; x += apart) rim.push([x, minZ]);
+  for (let z = minZ; z < maxZ; z += apart) rim.push([maxX, z]);
+  for (let x = maxX; x > minX; x -= apart) rim.push([x, maxZ]);
+  for (let z = maxZ; z > minZ; z -= apart) rim.push([minX, z]);
   const n = rim.length, cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2, half = Math.min(maxX - minX, maxZ - minZ) / 2;
   const heights = rim.map(([x, z]) => store.farHeightAt(x, z));
   const mean = heights.reduce((s, h) => s + h, 0) / n;

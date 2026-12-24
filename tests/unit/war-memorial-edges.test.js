@@ -2,7 +2,7 @@
 // other tests (war-memorial.test.js) because it is the slowest of them, and test files run side by side.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readPack } from '../../src/shared/binpack.js';
 import { makeStore } from '../../src/world/store.js';
@@ -12,6 +12,7 @@ import { stepPlayer, groundAt, MOVE } from '../../src/shared/move.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
 import { toWorld, toLocal } from '../../src/landmarks/war-memorial.js';
+import { shippedTiles } from './shipped.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
@@ -21,7 +22,7 @@ before(() => {
   const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
   const layer = landmarksLayer({ heightAt: store.heightAt, onError: (m, e) => { throw e; } });
-  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const key = f.slice(0, -5), [tx, tz] = parseKey(key);
     const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
     const heights = new Int16Array(toBuffer(readFileSync(`${data}t/${key}.h.bin`)));

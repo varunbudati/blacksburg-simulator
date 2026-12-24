@@ -1,6 +1,6 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readPack } from '../../src/shared/binpack.js';
 import { makeStore } from '../../src/world/store.js';
@@ -10,6 +10,7 @@ import { stepPlayer, MOVE } from '../../src/shared/move.js';
 import { createPlayer } from '../../src/player/player.js';
 import { pointInRings } from '../../src/shared/poly.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
+import { shippedTiles } from './shipped.js';
 
 // The whole baked map, with every tile loaded the way the streamer builds TileData: the store, then records, then walls.
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
@@ -22,7 +23,7 @@ before(() => {
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
   records = [];
   tiles = [];
-  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const key = f.slice(0, -5), [tx, tz] = parseKey(key);
     const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
     const heights = new Int16Array(toBuffer(readFileSync(`${data}t/${key}.h.bin`)));
@@ -100,7 +101,10 @@ test('no water wall stands on dry ground', () => {
       // Away from the ends: at a sharp vertex of a real shore both sides can be dry.
       for (let d = Math.min(0.5, L / 2); d <= L - Math.min(0.5, L / 2) + 1e-9; d += 1) {
         const x = w[i] + (dx * d) / L, z = w[i + 1] + (dz * d) / L;
-        if (!wet(x + nx * 0.45, z + nz * 0.45) && !wet(x - nx * 0.45, z - nz * 0.45)) { bad.push(`${t.key} at ${x.toFixed(1)},${z.toFixed(1)}`); break; }
+        const sides = [[x + nx * 0.45, z + nz * 0.45], [x - nx * 0.45, z - nz * 0.45]];
+        // a clipped shore reaches a little past its tile, and the neighbour that would say it is wet may not be loaded
+        if (sides.some(([px, pz]) => !tiles.some(q => q.tx === Math.floor(px / 256) && q.tz === Math.floor(pz / 256)))) continue;
+        if (!sides.some(([px, pz]) => wet(px, pz))) { bad.push(`${t.key} at ${x.toFixed(1)},${z.toFixed(1)}`); break; }
       }
     }
   }

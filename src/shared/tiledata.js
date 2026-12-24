@@ -6,8 +6,9 @@ import { decodeRoof, lowestRoofOver } from './roofs.js';
 
 export { BAND_REACH };
 const FOOT_BELOW = 0.6; // walls reach this far under the lowest ground along the outline
-// Record: { id, name, kind, rings, gaps, base, foot, top, roof } in world metres. Rings stay open, outer first. `top` is
-// the highest point; `roof` is what decodeRoof gives, or null for a flat roof at `top`. When `heightAt(x, z)` (ground
+// Record: { id, name, kind, main, rings, gaps, base, foot, top, roof } in world metres. Rings stay open, outer first.
+// `main` is { area, pitched } of the largest part, on a smaller part of the same relation, else null. `top` is the
+// highest point; `roof` is what decodeRoof gives, or null for a flat roof at `top`. When `heightAt(x, z)` (ground
 // height in metres) is given, each gap also gets `ceil`: see passageCeiling.
 export function decodeBuildings(tileJson, tx, tz, heightAt) {
   const list = tileJson && tileJson.b;
@@ -24,7 +25,7 @@ export function decodeBuildings(tileJson, tx, tz, heightAt) {
     const roof = b.f ? decodeRoof(b.f, ox, oz, b.y, b.r) : null;
     // under a roof the passage has to stay below its lowest part there, which can be far under the top
     if (heightAt) for (const g of gaps) g.ceil = passageCeiling(rings, g, heightAt, (roof && lowestRoofOver(roof, g)) ?? top);
-    return { id: b.id, name: b.n ?? null, kind: b.k ?? 'yes', rings, gaps, base: b.y, foot: b.y0 - FOOT_BELOW, top, roof };
+    return { id: b.id, name: b.n ?? null, kind: b.k ?? 'yes', main: b.m ? { area: b.m[0], pitched: b.m[1] === 1 } : null, rings, gaps, base: b.y, foot: b.y0 - FOOT_BELOW, top, roof };
   });
 }
 

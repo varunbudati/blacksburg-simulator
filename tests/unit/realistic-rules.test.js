@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dressFor, contrast, LAYER, LEAF_CONTRAST } from '../../src/realistic/rules.js';
 import realistic from '../../src/styles/realistic.js';
@@ -11,6 +11,7 @@ import { rgb, FACADE } from '../../src/world/batch.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
 import { pointInRings } from '../../src/shared/poly.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
+import { shippedTiles } from './shipped.js';
 
 const DATA = fileURLToPath(new URL('../../public/data/t/', import.meta.url));
 const config = JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url)));
@@ -23,7 +24,7 @@ function onCampus({ rings: [ring] }) {
 }
 const given = (rec, lv) => ({ height: (rec.roof ? facadesOf(rec.roof, rec.base).height : rec.top) - rec.base, lv, campus: onCampus(rec) });
 
-const shipped = readdirSync(DATA).filter(f => f.endsWith('.json')).flatMap(file => {
+const shipped = shippedTiles().flatMap(file => {
   const json = JSON.parse(readFileSync(DATA + file, 'utf8')), [tx, tz] = parseKey(file.slice(0, -5));
   const lv = new Map(json.b?.map(b => [b.id, b.lv ?? 0]));
   return decodeBuildings(json, tx, tz).map(rec => ({ rec, ctx: given(rec, lv.get(rec.id)), json }));
@@ -49,6 +50,16 @@ test('the same id gets the same dress every time', () => {
 test('relation parts match', () => {
   for (const kind of ['house', 'apartments', 'retail', 'university']) {
     for (let i = 0; i < 50; i++) assert.deepEqual(dress(made(`r${i}_1`, kind)), dress(made(`r${i}`, kind)), `${kind} r${i}`);
+  }
+});
+
+test('a small part of a relation is of the class of the largest', () => {
+  for (const [kind, area, pitched, campus] of [['yes', 900, false, true], ['yes', 900, false, false], ['university', 900, false, true], ['service', 400, true, false]]) {
+    const big = dress(made('r5', kind, area, pitched), campus);
+    const small = { ...made('r5_1', kind, 60, true), main: { area, pitched } };
+    assert.equal(dress(small, campus).cls, big.cls, kind);
+    assert.equal(dress(small, campus).wallLayer, big.wallLayer, kind);
+    assert.notEqual(dress({ ...small, main: null }, campus).cls, big.cls, kind);
   }
 });
 

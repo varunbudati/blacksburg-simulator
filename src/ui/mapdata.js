@@ -1,5 +1,5 @@
-// mapdata.js: the map's coordinates and its picture. The transforms are pure; paintOverview draws overview.json on a
-// canvas once, north up, which the minimap and the map screen then copy from.
+// mapdata.js: the map's coordinates and its picture. The transforms and the index are pure; paintOverview draws part of
+// overview.json on a canvas, north up, which the minimap and the map screen then copy from.
 import { AREA_ORDER } from '../world/store.js';
 import { PATH_ORDER } from '../world/ground-paint.js';
 
@@ -28,10 +28,58 @@ function trace(ctx, f, close) {
   if (close) ctx.closePath();
 }
 
-// The whole map at pxPerMetre, in the colours of the ground. `bounds` is the area the canvas covers, in world metres.
-export function paintOverview(overview, palette, pxPerMetre, bounds) {
+// The scale at which the longest side of `bounds` is `side` pixels.
+export function townScale(bounds, side) {
+  return side / Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
+}
+
+// Sorts the features into squares of `cell` metres, so that the picture round the player does not go through the whole
+// town. The function it returns gives the part of the overview that touches `bounds`, in the same order.
+export function indexOverview(overview, cell = 512) {
+  // Calls `use` with the key of every square the box touches.
+  const squares = (minX, minZ, maxX, maxZ, use) => {
+    for (let i = Math.floor(minX / cell); i <= Math.floor(maxX / cell); i++) {
+      for (let j = Math.floor(minZ / cell); j <= Math.floor(maxZ / cell); j++) use(`${i}_${j}`);
+    }
+  };
+  const layer = (features, ringsOf, padOf) => {
+    const boxes = [], grid = new Map();
+    features.forEach((feature, n) => {
+      let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+      for (const f of ringsOf(feature)) {
+        for (let i = 0; i < f.length; i += 2) {
+          minX = Math.min(minX, f[i]); maxX = Math.max(maxX, f[i]);
+          minZ = Math.min(minZ, f[i + 1]); maxZ = Math.max(maxZ, f[i + 1]);
+        }
+      }
+      const pad = padOf(feature), box = [minX - pad, minZ - pad, maxX + pad, maxZ + pad];
+      boxes.push(box);
+      squares(...box, key => { if (!grid.has(key)) grid.set(key, []); grid.get(key).push(n); });
+    });
+    return ({ minX, maxX, minZ, maxZ }) => {
+      const found = new Set();
+      squares(minX, minZ, maxX, maxZ, key => { for (const n of grid.get(key) || []) found.add(n); });
+      return [...found].sort((a, b) => a - b)
+        .filter(n => boxes[n][0] <= maxX && boxes[n][2] >= minX && boxes[n][1] <= maxZ && boxes[n][3] >= minZ)
+        .map(n => features[n]);
+    };
+  };
+  const b = layer(overview.b, ring => [ring], () => 0);
+  const p = layer(overview.p, path => [path.pts], path => WIDTHS[path.k] / 2); // a path paints half its width to each side
+  const a = layer(overview.a, area => area.r, () => 0);
+  return bounds => ({ ...overview, b: b(bounds), p: p(bounds), a: a(bounds) });
+}
+
+// On the picture of the whole town a screen pixel is some 20 m: its roads are drawn this wide (m) and light, or they
+// are lost in the green, and the walks are left out.
+const TOWN_ROAD = 30;
+
+// The word on a pin stands clear of the player's arrow: on the other side of the pin's point from the player.
+export const labelSide = (meZ, placeZ) => (meZ < placeZ ? 'below' : 'above');
+
+// The map of `bounds` (world metres) at pxPerMetre, in the colours of the ground. A `canvas` given is painted over.
+export function paintOverview(overview, palette, pxPerMetre, bounds, canvas = document.createElement('canvas'), { town = false } = {}) {
   const { minX, maxX, minZ, maxZ } = bounds;
-  const canvas = document.createElement('canvas');
   canvas.width = Math.round((maxX - minX) * pxPerMetre);
   canvas.height = Math.round((maxZ - minZ) * pxPerMetre);
   const ctx = canvas.getContext('2d');
@@ -49,9 +97,10 @@ export function paintOverview(overview, palette, pxPerMetre, bounds) {
     ctx.fill('evenodd');
   }
 
-  for (const kind of PATH_ORDER) {
-    ctx.strokeStyle = palette[kind];
-    ctx.lineWidth = Math.max(WIDTHS[kind], 1 / pxPerMetre); // never thinner than a pixel
+  for (const kind of town ? ['mall', 'road'] : PATH_ORDER) {
+    if (town && !overview.p.some(p => p.k === kind)) continue;
+    ctx.strokeStyle = town ? palette.walk : palette[kind];
+    ctx.lineWidth = Math.max(town ? TOWN_ROAD : WIDTHS[kind], 1 / pxPerMetre); // never thinner than a pixel
     ctx.beginPath();
     for (const p of overview.p) if (p.k === kind) trace(ctx, p.pts, false);
     ctx.stroke();
@@ -85,6 +134,13 @@ export function clearSpot(x, y, pins, gap) {
     }
   }
   return [x, y];
+}
+
+// Where the map puts the player's arrow, in the pixels of the transform `t`: null when (x, z) is outside the view's
+// `area`, else clear of the pins by `gap`. A gap of 0 is the true position.
+export function arrowSpot({ minX, maxX, minZ, maxZ }, x, z, t, pins, gap) {
+  if (x < minX || x > maxX || z < minZ || z > maxZ) return null;
+  return clearSpot(...worldToMap(t, x, z), pins, gap);
 }
 
 // The player's arrow, centred on (x, y) and pointing `angle` radians clockwise from up. Allocates nothing.

@@ -40,3 +40,9 @@ test('updateLoaded', () => {
   assert.equal(r.load.length, 24);
   assert.equal(r.load[0], '-1_0');
 });
+
+test('nearSet and updateLoaded leave out tiles without files', () => {
+  const has = key => key !== '1_0';
+  assert.equal(nearSet(0, 0, 1, range, has).length, 8);
+  assert.ok(!updateLoaded(new Set(), 0, 0, 1, range, has).load.includes('1_0'));
+});

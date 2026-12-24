@@ -1,6 +1,6 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { readPack } from '../../src/shared/binpack.js';
@@ -19,6 +19,7 @@ import { relief } from '../../src/landmarks/war-memorial-relief.js';
 import { cameraPose, CAMERA } from '../../src/player/camera.js';
 import { cameraDeps } from '../../src/player/camera-deps.js';
 import { pointInRing } from '../../src/shared/poly.js';
+import { shippedTiles } from './shipped.js';
 import { overlaps } from './overlaps.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
@@ -31,7 +32,7 @@ before(() => {
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
   layer = landmarksLayer({ heightAt: store.heightAt, onError: (m, e) => { throw e; } });
   const tiles = [];
-  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const key = f.slice(0, -5), [tx, tz] = parseKey(key);
     const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
     const heights = new Int16Array(toBuffer(readFileSync(`${data}t/${key}.h.bin`)));
@@ -379,7 +380,7 @@ test('the wall before the chapel is low: the door is seen over it from the Drill
 });
 
 test('no tree stands in the memorial', () => {
-  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const [tx, tz] = parseKey(f.slice(0, -5)), t = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8')).t;
     for (let i = 0; i < t.length; i += 4) {
       const [a, b] = toLocal(tx * 256 + t[i] / 10, tz * 256 + t[i + 1] / 10);

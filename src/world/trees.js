@@ -9,7 +9,7 @@
 // vertices carry the trunk colour with aTint 0.
 import * as THREE from 'three';
 import { palette, solidMaterial } from './look.js';
-import { tileOrigin } from '../shared/tilegrid.js';
+import { tileOrigin, tileOf } from '../shared/tilegrid.js';
 
 export const BROADLEAF = 0, CONIFER = 1;
 const WARM_SHARE = 0.18; // share of broadleaf trees that are autumn orange or red
@@ -59,12 +59,13 @@ class Shape {
 
 const CROWN = { r: 1, g: 1, b: 1 }; // the instance colour supplies the crown colour: white times it
 
-function buildShape(kind) {
+// `light`: for a tree far off, a broadleaf with a plainer trunk and ball.
+function buildShape(kind, light = false) {
   const trunk = new THREE.Color(palette.trunk);
   const s = new Shape();
   if (kind === BROADLEAF) {
-    s.frustum(6, 0, 0.032, 0.5, 0.024, trunk, 0);                 // 12 triangles
-    const ball = new THREE.IcosahedronGeometry(1, 1); // 80 triangles, not indexed
+    s.frustum(light ? 3 : 6, 0, 0.032, 0.5, 0.024, trunk, 0);     // 6 or 12 triangles
+    const ball = new THREE.IcosahedronGeometry(1, light ? 0 : 1); // 20 or 80 triangles, not indexed
     const P = ball.attributes.position;
     for (let i = 0; i < P.count; i += 3) {
       const at = k => [P.getX(i + k) * 0.31, 0.66 + P.getY(i + k) * 0.32, P.getZ(i + k) * 0.31];
@@ -81,10 +82,11 @@ function buildShape(kind) {
 }
 
 // The shapes and the material are built once and shared by every tile: tile disposal never touches them.
-const shapes = [null, null];
+const shapes = [null, null, null]; // by kind, then the light broadleaf
 let material = null;
-export function treeGeometry(kind) {
-  return shapes[kind] || (shapes[kind] = buildShape(kind));
+export function treeGeometry(kind, light = false) {
+  const i = light && kind === BROADLEAF ? 2 : kind;
+  return shapes[i] || (shapes[i] = buildShape(kind, i === 2));
 }
 function treeMaterial() {
   return material || (material = solidMaterial());
@@ -146,24 +148,52 @@ export function buildTileTrees(tileData, heightAt) {
     mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
     group.add(mesh);
+    if (kind === BROADLEAF) group.userData.broadleaves = mesh;
   }
   group.userData.count = (list.length / 4) | 0;
   return group;
 }
 
+// How many tiles off the player's a tile's broadleaf trees take the light shape.
+const LIGHT_FROM = 2;
+
 // The layer the streamer builds for every tile, fourth after the terrain, the ground paint and the buildings. count()
 // is the number of tree instances in the tiles that are built right now (__sim.stats().trees).
-export function treesLayer(heightAt) {
-  let total = 0;
+//
+// follow(x, z), called with the player's position, gives the broadleaf trees of the tiles further off the light shape: a
+// wooded part of town would otherwise take a great many triangles for trees a few pixels high. `campus` is the rectangle
+// of tiles ({tx0, tz0, tx1, tz1}) whose trees are always whole, as every tree is for a player who stands in it.
+export function treesLayer(heightAt, campus = null) {
+  let total = 0, at = null; // the player's tile
+  const built = new Set();
+  const inCampus = (tx, tz) => !!campus && tx >= campus.tx0 && tx <= campus.tx1 && tz >= campus.tz0 && tz <= campus.tz1;
+  const shape = group => {
+    if (!at) return; // built before the player's tile is known: whole, as it was made
+    const { tx, tz, broadleaves } = group.userData;
+    const off = !inCampus(tx, tz) && !inCampus(...at) ? Math.max(Math.abs(tx - at[0]), Math.abs(tz - at[1])) : 0;
+    // A tile just that far off keeps the shape it has: pacing across a tile edge would swap it at every crossing.
+    if (off !== LIGHT_FROM || group.userData.light === undefined) group.userData.light = off >= LIGHT_FROM;
+    if (broadleaves) broadleaves.geometry = treeGeometry(BROADLEAF, group.userData.light);
+  };
   return {
     name: 'trees',
     build: tileData => {
       const group = buildTileTrees(tileData, heightAt);
       total += group.userData.count || 0;
+      Object.assign(group.userData, { tx: tileData.tx, tz: tileData.tz });
+      built.add(group);
+      shape(group);
       return group;
+    },
+    follow(x, z) {
+      const [tx, tz] = tileOf(x, z);
+      if (at && at[0] === tx && at[1] === tz) return;
+      at = [tx, tz];
+      built.forEach(shape);
     },
     // only the per-tile instance buffers are freed: the shapes and the material are shared by every tile
     dispose: group => {
+      built.delete(group);
       total -= group.userData.count || 0;
       group.userData.count = 0;
       for (const c of group.children) if (c.isInstancedMesh) c.dispose();

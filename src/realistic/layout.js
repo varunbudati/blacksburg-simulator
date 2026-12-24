@@ -30,3 +30,6 @@ export const SHADOW = { smooth: { size: 1024, half: 48, step: 5 }, detailed: { s
 
 // The distances (m) at which a tree takes its middle and its far level; the cross-fade runs FADE m each side.
 export const LOD = { smooth: [18, 70], detailed: [30, 90] }, FADE = 2;
+// A town wood holds far more trees than a frame can draw. When the trees seen would come to more triangles than this,
+// the far level thins: all of its trees within the first distance (m), and past the second an even share of the rest.
+export const TREE_TRIANGLES = 290_000, THIN = [150, 300];

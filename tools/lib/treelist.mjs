@@ -1,11 +1,14 @@
 // treelist.mjs: the bake's whole tree list, as a pure function: the mapped OpenStreetMap trees that survive the
-// data-error rules, plus the trees scattered through the woods, with at most `cap` trees in any tile.
+// data-error rules, plus the trees scattered through the woods, with at most `cap` trees in any tile (a number, or one for each tile).
 import { pointInRings } from '../../src/shared/poly.js';
 import { scatterTrees, treeHeight } from './scatter.mjs';
 
-// Path kinds whose drawn strip must stay clear of mapped trunks. Wide roads keep their median and verge trees.
+// Path kinds whose drawn strip must stay clear of mapped trunks. A town street loses only the trunks well inside it; wider
+// roads keep their median and verge trees.
 const CLEAR_KINDS = new Set(['walk', 'steps']);
 const NARROW_ROAD = 6; // metres
+const STREET = 8;      // metres: the widest road that has no median
+const VERGE = 0.75;    // metres in from a street's edge where a mapped tree is taken to be beside it
 
 function distToLine(x, z, pts) {
   let best = Infinity;
@@ -17,7 +20,12 @@ function distToLine(x, z, pts) {
   return best;
 }
 
-const inStrip = (x, z, paths) => paths.some((p) => (CLEAR_KINDS.has(p.k) || (p.k === 'road' && p.w < NARROW_ROAD)) && distToLine(x, z, p.pts) <= p.w / 2);
+// How far from the middle of a path a mapped trunk is dropped; below zero where none is.
+const clearOf = (p) => {
+  if (CLEAR_KINDS.has(p.k) || (p.k === 'road' && p.w < NARROW_ROAD)) return p.w / 2;
+  return p.k === 'road' && p.w <= STREET ? p.w / 2 - VERGE - 0.05 : -1;
+};
+const inStrip = (x, z, paths) => paths.some((p) => distToLine(x, z, p.pts) <= clearOf(p));
 
 // mapped:    [{ x, z, kind }] world metres.
 // woods:     [{ rings, leaf? }] (see scatterTrees).
@@ -26,8 +34,8 @@ const inStrip = (x, z, paths) => paths.some((p) => (CLEAR_KINDS.has(p.k) || (p.k
 // paths:     [{ k, w, pts }].
 // Returns { trees, stats } where each tree is { x, z, tx, tz, xdm, zdm, h, kind, mapped } and `trees` is sorted by tile,
 // then position. A mapped tree is dropped when its trunk is inside a building footprint, or inside the drawn strip of a
-// walk, steps, or a road narrower than 6 m. Scattered trees fill what is left of each tile's cap, thinned evenly.
-export function assembleTrees({ mapped, woods, buildings, blockAreas = [], paths, tileRange, size, seed = 1, cap = 1200 }) {
+// walk, steps, or a road narrower than 6 m, or more than 0.75 m inside a road of up to 8 m. Scattered trees fill what is left of each tile's cap, thinned evenly.
+export function assembleTrees({ mapped, woods, buildings, blockAreas = [], paths, tileRange, keys, size, seed = 1, cap = 1200 }) {
   const { tx0, tz0, tx1, tz1 } = tileRange;
   const boxes = buildings.map((rings) => {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -40,7 +48,7 @@ export function assembleTrees({ mapped, woods, buildings, blockAreas = [], paths
   const place = (x, z, kind, isMapped) => {
     const gx = Math.round(x * 10), gz = Math.round(z * 10);
     const tx = Math.floor(gx / (size * 10)), tz = Math.floor(gz / (size * 10));
-    if (tx < tx0 || tx > tx1 || tz < tz0 || tz > tz1) return;
+    if (tx < tx0 || tx > tx1 || tz < tz0 || tz > tz1 || (keys && !keys.has(`${tx}_${tz}`))) return;
     const xdm = gx - tx * size * 10, zdm = gz - tz * size * 10;
     out.push({ x, z, tx, tz, xdm, zdm, h: treeHeight(xdm, zdm), kind, mapped: isMapped });
     const k = `${tx}_${tz}`;
