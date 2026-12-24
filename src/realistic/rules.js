@@ -91,7 +91,8 @@ function named(name, cls, campus) {
 }
 
 // The whole dress of one building. height and lv are what Classic's paint is given; campus says whether the outline
-// lies on the campus. Parts of one relation (r12, r12_1) roll the same dice.
+// lies on the campus. Parts of one relation (r12, r12_1) roll the same dice
+// and are of one class, the largest part's.
 export function dressFor(rec, { height, lv = 0, campus = false }) {
   const cut = rec.id.indexOf('_'), id = cut < 0 ? rec.id : rec.id.slice(0, cut);
   // Hashed twice: the hashes of one id with different letters are too alike to be independent choices.
@@ -99,7 +100,8 @@ export function dressFor(rec, { height, lv = 0, campus = false }) {
   const area = Math.abs(ringArea(rec.rings[0]));
   const faces = rec.roof?.faces ?? [];
   const pitched = faces.some(f => !f.flat), flatParts = !rec.roof || faces.some(f => f.flat);
-  const cls = classOf(rec.kind, area, pitched, campus), rule = CLASSES[cls];
+  const main = rec.main ?? { area, pitched };
+  const cls = classOf(rec.kind, main.area, main.pitched, campus), rule = CLASSES[cls];
   const given = named(rec.name, cls, campus);
   const university = cls === 'campusOld' || cls === 'campusBig' || given === 'stone';
 

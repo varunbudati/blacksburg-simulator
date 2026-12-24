@@ -7,15 +7,18 @@ import { decodeRoof, lowestRoofOver } from '../../src/shared/roofs.js';
 import { tileOf } from '../../src/shared/tilegrid.js';
 import { DATA, G, ROOT, config, loadGrid, originElevation, toCm } from './terrain.mjs';
 import { loadOsm } from './overpass.mjs';
-import { areaKind, buildingHeight, keepsPlain, pathKind, skipBuilding } from './classify.mjs';
+import { areaKind, buildingHeight, keepsPlain, onPlainGround, pathKind, skipBuilding, buildingKind } from './classify.mjs';
+import { bakedKeys } from './area.mjs';
 import { passageThrough } from './passages.mjs';
+import { publicTags } from './names.mjs';
 import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
-import { hasRoof, outlineKey, outlineRings } from './outlines.mjs';
+import { dmRing, hasRoof, outlineKey, outlineRings } from './outlines.mjs';
 import { assembleTrees } from './treelist.mjs';
 
 const OVERRIDES = `${ROOT}tools/overrides.json`;
 const ROOFS = `${ROOT}tools/roofs.json`; // made by tools/roofs/; the bake works without it
+export const TOWN_HEIGHTS = `${ROOT}tools/town-heights.json`; // made by town.mjs; the bake works without it
 const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 const SIZE = config.tileSize;
 
@@ -92,6 +95,14 @@ function groundSampler(grid) {
 
 const PASSAGE_LOW = 2.5; // metres: a roof that leaves a passage lower than this is probably wrong there
 
+// No shed or garage this small stands this high: a roof that says so is the tree over it, however cleanly it was fitted.
+const tiny = (b) => ['shed', 'garage', 'garages', 'carport'].includes(b.k) && b.area < 60;
+const TINY_HIGHEST = 8; // metres
+
+// A building's roof in world metres.
+const placedRoof = (b, rings = outlineRings(b)) => decodeRoof(b.roof, b.tx * SIZE, b.tz * SIZE, b.y,
+  rings.map((r) => r.map((n, i) => n - (i % 2 ? b.tz : b.tx) * SIZE * 10)));
+
 // Gives each building the roof made for it, as its tile will hold it (b.roof), and its highest point (b.h). A roof is
 // made for one outline: where the map has changed it since, the building keeps its flat roof at the map's height.
 // b.mapH and b.mapSource keep what the map said. A height override wins over the roof: that building keeps its flat roof
@@ -110,15 +121,16 @@ export function attachRoofs(buildings, roofs) {
     const corner = [b.tx * SIZE * 10, b.tz * SIZE * 10], from = [...corner, Math.round(b.y * 100)];
     const v = made.v.map((n, i) => n - from[i % 3]);
     const f = made.p.flatMap(([, ...faces]) => faces);
+    const highest = Math.max(...f.flat().map((i) => v[3 * i + 2])) / 100;
+    if (tiny(b) && highest > TINY_HIGHEST) continue;
     b.roof = { v, f };
     b.mapH ??= b.h;
     b.mapSource ??= b.source;
-    b.h = Math.max(...f.flat().map((i) => v[3 * i + 2])) / 100;
+    b.h = highest;
     b.source = made.from;
     used++;
     if (!b.g.length) continue;
-    const tileRings = rings.map((r) => r.map((n, i) => n - corner[i % 2]));
-    const roof = decodeRoof(b.roof, b.tx * SIZE, b.tz * SIZE, b.y, tileRings);
+    const roof = placedRoof(b, rings);
     for (const g of b.g) {
       const lowest = lowestRoofOver(roof, { ax: g.a[0], az: g.a[1], bx: g.b[0], bz: g.b[1], w: g.w }) ?? b.y + b.h;
       g.c = round(Math.max(0, Math.min(g.clear ?? g.c, lowest - b.y - 0.5)), 1);
@@ -128,9 +140,38 @@ export function attachRoofs(buildings, roofs) {
   return { used, stale, gone: [...unused], low };
 }
 
+// A relation can have several outer rings, each a building of its own (r12, r12_1, r12_2). The smaller ones get `main`:
+// the size of the largest and whether its roof is pitched, so that all of them are taken for the same kind of building.
+export function markParts(buildings) {
+  const groups = new Map();
+  for (const b of buildings) {
+    const id = b.id.split('_')[0];
+    if (groups.has(id)) groups.get(id).push(b); else groups.set(id, [b]);
+  }
+  for (const parts of groups.values()) {
+    if (parts.length < 2) continue;
+    const largest = parts.reduce((a, b) => (b.area > a.area ? b : a));
+    const pitched = !!largest.roof && placedRoof(largest).faces.some((f) => !f.flat);
+    for (const b of parts) if (b !== largest) b.main = [Math.round(largest.area), pitched ? 1 : 0];
+  }
+}
+
 // -- the model ------------------------------------------------------------------------------
 
 let memo = null;
+
+// The answer's elements by id. It can list a node or a way twice, the second time without its tags.
+export function indexElements(elements, toWorld) {
+  const nodes = new Map();
+  const ways = new Map();
+  const rels = [];
+  for (const e of elements) {
+    if (e.type === 'node') { if (e.tags || !nodes.has(e.id)) nodes.set(e.id, { p: toWorld(e.lat, e.lon), tags: e.tags }); }
+    else if (e.type === 'way') { if (e.tags || !ways.has(e.id)) ways.set(e.id, e); }
+    else if (e.type === 'relation') rels.push(e);
+  }
+  return { nodes, ways, rels };
+}
 
 export function buildModel() {
   if (memo) return memo;
@@ -139,16 +180,10 @@ export function buildModel() {
   const ground = groundSampler(grid);
   const { toWorld } = makeProjector(config);
   const overrides = existsSync(OVERRIDES) ? JSON.parse(readFileSync(OVERRIDES, 'utf8')) : {};
-  const { tx0, tz0, tx1, tz1 } = config.tileRange;
+  const town = existsSync(TOWN_HEIGHTS) ? JSON.parse(readFileSync(TOWN_HEIGHTS, 'utf8')).b : {};
+  const baked = new Set(bakedKeys(config));
 
-  const nodes = new Map();
-  const ways = new Map();
-  const rels = [];
-  for (const e of osm.elements) {
-    if (e.type === 'node') nodes.set(e.id, { p: toWorld(e.lat, e.lon), tags: e.tags });
-    else if (e.type === 'way') ways.set(e.id, e);
-    else if (e.type === 'relation') rels.push(e);
-  }
+  const { nodes, ways, rels } = indexElements(osm.elements, toWorld);
   const wayFlat = (w) => {
     const f = [];
     for (const id of w.nodes) { const n = nodes.get(id); if (n) f.push(n.p[0], n.p[1]); }
@@ -183,7 +218,8 @@ export function buildModel() {
   const addCandidate = (idBase, tags, groups) => {
     const part = !tags.building;
     if (skipBuilding(tags, part)) return;
-    groups.forEach((g, k) => candidates.push({ id: k === 0 ? idBase : `${idBase}_${k}`, tags, part, rings: g }));
+    const shown = publicTags(tags);
+    groups.forEach((g, k) => candidates.push({ id: k === 0 ? idBase : `${idBase}_${k}`, tags: shown, part, rings: g }));
   };
   for (const w of wayList) {
     if (!(w.tags?.building || w.tags?.['building:part']) || !isClosed(w) || outerOfBuildingRel.has(w.id)) continue;
@@ -204,14 +240,16 @@ export function buildModel() {
     }
     const outer = rings[0];
     const area = Math.abs(ringArea(outer));
-    if (area < 12 || area / perimeter(outer) < 0.4) return null;
+    // the smallest footprint is judged on the ring as the tile will hold it, to 0.1 m
+    const [tx, tz] = tileOf(...ringCentroid(outer));
+    if (Math.abs(ringArea(dmRing(outer, tx * SIZE, tz * SIZE))) / 100 < 12 || area / perimeter(outer) < 0.4) return null;
     return { rings, area };
   };
   const bboxes = new Map();
   const place = (c, cleaned) => {
     const [cx, cz] = ringCentroid(cleaned.rings[0]);
     const [tx, tz] = tileOf(cx, cz);
-    if (tx < tx0 || tx > tx1 || tz < tz0 || tz > tz1) return null;
+    if (!baked.has(`${tx}_${tz}`)) return null;
     return { c, ...cleaned, tx, tz };
   };
   for (const c of candidates.filter((x) => !x.part)) {
@@ -252,7 +290,10 @@ export function buildModel() {
     const mid = sorted.length >> 1;
     const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     const y = round(median, 2), y0 = round(sorted[0], 2), top = sorted[sorted.length - 1];
-    const { h: base, source } = buildingHeight(tags, r.area, overrides[r.c.id]);
+    const [townFt, isNew] = town[r.c.id] ?? [];
+    const campus = config.treeCap?.full; // the tiles that keep the heights they had before the town was added
+    const inTown = !!campus && !(r.tx >= campus.tx0 && r.tx <= campus.tx1 && r.tz >= campus.tz0 && r.tz <= campus.tz1);
+    const { h: base, source } = buildingHeight(tags, r.area, overrides[r.c.id], townFt, inTown);
     const h = round(Math.max(base, top + 3 - y), 2);
     const lv = parseFloat(tags['building:levels']);
     const g = [];
@@ -265,7 +306,7 @@ export function buildModel() {
     }
     buildings.push({
       id: r.c.id, name: tags.name || null, h, source, y, y0, lv: Number.isFinite(lv) ? lv : null,
-      k: r.c.part ? tags['building:part'] : tags.building, rings: r.rings, area: r.area, tx: r.tx, tz: r.tz, g,
+      k: buildingKind(tags, r.c.part ? tags['building:part'] : tags.building), rings: r.rings, area: r.area, tx: r.tx, tz: r.tz, g, ...(isNew ? { new: true } : {}),
     });
   }
 
@@ -277,6 +318,7 @@ export function buildModel() {
     for (const id of gone) roofWarnings.push(`there is a roof for ${id}, but no building on the map takes it`);
     for (const id of low) roofWarnings.push(`the roof of ${id} leaves a passage under ${PASSAGE_LOW} m high: check the roof`);
   }
+  markParts(buildings);
   const bySource = {};
   for (const b of buildings) bySource[b.source] = (bySource[b.source] || 0) + 1;
 
@@ -306,6 +348,8 @@ export function buildModel() {
         if (j > 0 && Math.abs(ringArea(s)) < 1) continue;
         rings.push(orient(s, j === 0));
       }
+      // nothing hard or wet is laid on the ground that is kept plain
+      if (['paving', 'parking', 'pitch', 'water'].includes(k) && onPlainGround(rings, config.plainGround)) return;
       areas.push({ id: i === 0 ? id : `${id}_${i}`, k, rings, ...(leaf === undefined ? {} : { leaf }) });
     });
   };
@@ -329,8 +373,14 @@ export function buildModel() {
     if (f.length >= 4) for (const [x, z] of walk(f, 8, false)) mapped.push({ x, z, kind: w.tags.leaf_type === 'needleleaved' ? 1 : 0 });
   }
   // scattered trees come from the unclipped woods, in world metres, so every tile that holds a tree gets it exactly once
+  // fewer scattered trees a tile outside the middle: a wooded town would be too many triangles
+  const { cap, full } = config.treeCap ?? {};
+  const capOf = (key) => {
+    const [tx, tz] = key.split('_').map(Number);
+    return tx >= full.tx0 && tx <= full.tx1 && tz >= full.tz0 && tz <= full.tz1 ? 1200 : cap;
+  };
   const { trees, stats: treeStats } = assembleTrees({
-    mapped, tileRange: config.tileRange, size: SIZE,
+    mapped, tileRange: config.tileRange, keys: baked, size: SIZE, cap: config.treeCap ? capOf : 1200,
     woods: areas.filter((a) => a.k === 'wood').map((a) => ({ rings: a.rings, leaf: a.leaf })),
     buildings: records.map((r) => r.rings),
     blockAreas: areas.filter((a) => ['water', 'pitch', 'paving', 'parking'].includes(a.k)).map((a) => a.rings),

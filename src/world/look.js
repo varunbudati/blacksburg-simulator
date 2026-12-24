@@ -30,7 +30,7 @@ export const U = {
   uSunDir: { value: new THREE.Vector3() }, uSunTint: { value: new THREE.Vector3() }, uShadeMul: { value: new THREE.Vector3() },
   uBounce: { value: new THREE.Vector3() }, uEdge: { value: 0.1 },
   uHorizon: { value: new THREE.Color() }, uHorizonSun: { value: new THREE.Color() },
-  uFog: { value: new THREE.Vector4() }, uFogDesat: { value: 0 },
+  uFog: { value: new THREE.Vector4() }, uFogDesat: { value: 0 }, uFogBase: { value: 0 },
   uSkyTop: { value: new THREE.Color() }, uSkyMid: { value: new THREE.Color() }, uSunColor: { value: new THREE.Color() },
 };
 
@@ -52,6 +52,19 @@ export function applyStyle(style) {
   U.uSunColor.value.copy(lin(p.sun));
 }
 applyStyle(STYLES[0]);
+
+// The height haze lies on the ground round the player, or hills far above the origin would stand clear of it and
+// hollows would fill. The origin's own level serves while that ground is within this many metres of it.
+const FOG_LEVEL = 30;
+const FOG_EASE = 2 / 3; // seconds: most of a change has happened after 2 s
+
+export const fogBaseFor = ground => (Math.abs(ground) <= FOG_LEVEL ? 0 : ground - Math.sign(ground) * FOG_LEVEL);
+export function setFogBase(ground) {
+  U.uFogBase.value = fogBaseFor(ground);
+}
+export function updateFogBase(ground, dt) {
+  U.uFogBase.value += (fogBaseFor(ground) - U.uFogBase.value) * (1 - Math.exp(-dt / FOG_EASE));
+}
 
 // Two-tone lighting. One sun; each fragment is lit or in shade. Shade multiplies the surface's own colour (it keeps its
 // hue: stone stays stone, grass stays green) and never gets brighter than about 60% of lit. The width of the line
@@ -76,7 +89,7 @@ vec3 twoTone(vec3 albedo, vec3 n, float shadow) {
 // Fog to the horizon colour: exponential distance fog plus analytic height fog, capped so far silhouettes survive.
 // The fog colour is the sky's horizon colour in the view direction, so terrain melts into the sky dome (sky.js).
 export const FOG = /* glsl */`
-uniform vec3 uHorizon, uHorizonSun; uniform vec4 uFog; uniform float uFogDesat;
+uniform vec3 uHorizon, uHorizonSun; uniform vec4 uFog; uniform float uFogDesat, uFogBase;
 vec3 horizonColor(vec3 dir) {
   vec2 d = normalize(dir.xz + 1e-5), s = normalize(uSunDir.xz + 1e-5);
   return mix(uHorizon, uHorizonSun, pow(max(dot(d, s), 0.0), 4.0));
@@ -84,7 +97,9 @@ vec3 horizonColor(vec3 dir) {
 vec3 fog(vec3 col, vec3 wp) {
   vec3 v = wp - cameraPosition; float d = length(v), k = uFog.z;
   float fd = 1.0 - exp(-uFog.x * d);
-  float hi = abs(v.y) > 0.01 ? (exp(-k * cameraPosition.y) - exp(-k * wp.y)) / (k * v.y) * d : exp(-k * cameraPosition.y) * d;
+  // heights above the base, held at 10 m under it: the haze would grow without end further down
+  float from = max(cameraPosition.y - uFogBase, -10.0), to = max(wp.y - uFogBase, -10.0), rise = to - from;
+  float hi = abs(rise) > 0.01 ? (exp(-k * from) - exp(-k * to)) / (k * rise) * d : exp(-k * from) * d;
   float f = min(1.0 - (1.0 - fd) * exp(-uFog.y * max(hi, 0.0)), uFog.w);
   col = mix(col, vec3(dot(col, vec3(0.299, 0.587, 0.114))), uFogDesat * f);
   return mix(col, horizonColor(v / max(d, 1e-3)), f);

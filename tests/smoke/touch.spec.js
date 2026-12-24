@@ -1,5 +1,9 @@
 import { test, expect } from '@playwright/test';
 
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
+
 function watch(page) {
   const problems = [];
   page.on('console', m => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
@@ -11,6 +15,7 @@ async function boot(page) {
   await page.goto('./');
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   await page.evaluate(() => window.__sim.settled());
 }
 

@@ -245,7 +245,7 @@ export const buildingsLayer = (skipIds = new Set(), heightAt) => ({
 // top. Null when the tile has none, or when the pack has no boxes. far.js merges these with the coarse ground.
 export function buildFarBoxes(store, tx, tz) {
   const { boxes, tileStart } = store.far;
-  const r = store.manifest.tileRange;
+  const r = store.farRange; // the pack counts its tiles row by row over this
   if (!boxes || !tileStart) return null;
   const idx = (tz - r.tz0) * (r.tx1 - r.tx0 + 1) + (tx - r.tx0);
   const first = tileStart[idx], last = tileStart[idx + 1];

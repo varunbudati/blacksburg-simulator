@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildingHeight, pathKind, areaKind, metres, keepsPlain } from '../../tools/lib/classify.mjs';
+import { buildingHeight, pathKind, areaKind, metres, keepsPlain, onPlainGround, buildingKind } from '../../tools/lib/classify.mjs';
 
 const near = (a, b, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} is not within ${eps} of ${b}`);
 
@@ -87,4 +87,50 @@ test('only a path that lies wholly on plain ground is left out', () => {
   assert.equal(keepsPlain([1, 1, 5, 5], lawn), true);
   assert.equal(keepsPlain([1, 1, 50, 50], lawn), false);
   assert.equal(keepsPlain([1, 1, 5, 5], undefined), false);
+});
+
+test('the town height comes after the height tag and before the levels', () => {
+  assert.deepEqual(buildingHeight({ height: '9', 'building:levels': '2' }, 100, undefined, 30), { h: 9, source: 'tag' });
+  const town = buildingHeight({ 'building:levels': '3', building: 'house' }, 100, undefined, 30);
+  near(town.h, 9.144);
+  assert.equal(town.source, 'town');
+  assert.equal(buildingHeight({}, 100, 12, 30).source, 'override');
+  assert.equal(buildingHeight({ building: 'house' }, 100, undefined, 0).source, 'kind');
+  assert.equal(buildingHeight({ building: 'shed' }, 100, undefined, 3).h, 2.6);
+});
+
+test('a semi-detached house is as high as a house and a static caravan as low as a shed', () => {
+  assert.deepEqual(buildingHeight({ building: 'semidetached_house' }, 100), { h: 7, source: 'kind' });
+  assert.deepEqual(buildingHeight({ building: 'static_caravan' }, 100), { h: 3.5, source: 'kind' });
+});
+
+test('an area lies on the plain ground when it reaches more than 8 m onto it', () => {
+  const lawn = [[0, 0, 40, 0, 40, 40, 0, 40]];
+  const sq = (x0, z0, x1, z1) => [x0, z0, x1, z0, x1, z1, x0, z1];
+  assert.equal(onPlainGround([sq(10, 10, 20, 20)], lawn), true);
+  assert.equal(onPlainGround([sq(-20, 10, 11, 20)], lawn), true);
+  assert.equal(onPlainGround([sq(-20, 10, 7, 20)], lawn), false, 'a little over its edge');
+  assert.equal(onPlainGround([sq(-20, 0, 7.9, 40)], lawn), true, 'not deep, but much of it');
+  assert.equal(onPlainGround([sq(-20, 0, 7, 12)], lawn), false, 'some street parking');
+  assert.equal(onPlainGround([sq(50, 50, 60, 60)], lawn), false);
+  assert.equal(onPlainGround([sq(-10, -10, 50, 50)], lawn), true);
+  assert.equal(onPlainGround([sq(-10, -10, 50, 50), sq(-1, -1, 41, 41)], lawn), false, 'the lawn is in a hole');
+  assert.equal(onPlainGround([sq(10, 10, 20, 20)], undefined), false);
+});
+
+test('a water tower, a tank and a silo are containers, which have no windows', () => {
+  assert.equal(buildingKind({ building: 'yes', man_made: 'water_tower' }, 'yes'), 'container');
+  assert.equal(buildingKind({ building: 'yes', man_made: 'storage_tank' }, 'yes'), 'container');
+  assert.equal(buildingKind({ building: 'silo' }, 'silo'), 'container');
+  assert.equal(buildingKind({ building: 'yes', man_made: 'works' }, 'yes'), 'yes');
+  assert.equal(buildingKind({ building: 'house' }, 'house'), 'house');
+});
+
+test('out in town a small building that nothing measures is low, not as tall as the area rule makes it', () => {
+  const of = (area, inTown) => buildingHeight({ building: 'yes' }, area, undefined, undefined, inTown).h;
+  assert.equal(of(40, true), 3.5);
+  assert.equal(of(100, true), 4);
+  assert.ok(of(200, true) > 9);
+  assert.ok(of(40, false) > 9); // the campus stays as it was
+  assert.equal(buildingHeight({ building: 'yes' }, 40, undefined, 30, true).source, 'town');
 });

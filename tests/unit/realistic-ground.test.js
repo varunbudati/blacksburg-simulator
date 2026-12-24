@@ -1,11 +1,12 @@
 // The Realistic ground: the map of how far each point is inside or outside each surface, and the picture sheet.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { groundMap } from '../../src/realistic/ground-map.js';
 import { mapSource } from '../../src/realistic/ground.js';
 import { FIELDS, MAP_PX, MAP_BLEED, fieldMetres } from '../../src/realistic/layout.js';
 import { parseKey, tileKey } from '../../src/shared/tilegrid.js';
+import { shippedTiles } from './shipped.js';
 
 const root = new URL('../../', import.meta.url);
 const SIZE = MAP_PX + 2 * MAP_BLEED;
@@ -79,7 +80,7 @@ test('shade lies along a footprint and under a trunk, not in a passage', () => {
   assert.equal(shade(m, 52.5, 50.5), 0);
 });
 
-const shipped = readdirSync(new URL('public/data/t/', root)).filter(n => n.endsWith('.json')).map(n => {
+const shipped = shippedTiles().map(n => {
   const [tx, tz] = parseKey(n.slice(0, -5));
   return { tx, tz, json: JSON.parse(readFileSync(new URL(`public/data/t/${n}`, root), 'utf8')) };
 });
@@ -107,7 +108,7 @@ test('no shipped tile takes over 60 ms', () => {
   groundMap(shipped, 0, 0, { plain: config.plainGround }); // the first run is the compiler's
   for (const t of shipped) {
     let best = Infinity;
-    for (let i = 0; i < 3 && best > 60; i++) { // other work on the machine must not fail it
+    for (let i = 0; i < 10 && best > 60; i++) { // other work on the machine must not fail it
       const t0 = performance.now();
       groundMap(shipped, t.tx, t.tz, { plain: config.plainGround });
       best = Math.min(best, performance.now() - t0);
@@ -130,7 +131,8 @@ test('the ground sheet is 512 by 2560 WebP under 700 KB', () => {
 const source = (limitMs = 20) => {
   const worker = { sent: [], ended: false, postMessage: m => worker.sent.push(m), terminate: () => { worker.ended = true; } };
   const frames = [];
-  const maps = mapSource({ tiles: [tile(0, 0, {}), tile(1, 0, {})], plain: [], startWorker: () => worker, limitMs, frame: f => frames.push(f) });
+  const near = () => [tile(0, 0, {}), tile(1, 0, {})];
+  const maps = mapSource({ near, plain: [], startWorker: () => worker, limitMs, frame: f => frames.push(f) });
   return { worker, frames, maps };
 };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -185,4 +187,17 @@ test('a Worker that answers is kept, however long nothing is asked of it', async
   await maps.idle();
   await wait(60);
   assert.deepEqual([worker.ended, got.length], [false, 1]);
+});
+
+test('the Worker is sent each tile once, and told which to drop', () => {
+  const worker = { sent: [], postMessage: m => worker.sent.push(m), terminate() {} };
+  const maps = mapSource({ near: (tx, tz) => [tile(tx, tz, {}), tile(tx + 1, tz, {})], plain: [], startWorker: () => worker, limitMs: 10_000 });
+  const ids = [maps.ask(0, 0, () => {}), maps.ask(1, 0, () => {})];
+  const added = () => worker.sent.filter(m => m.add).map(m => m.add.map(t => t.tx));
+  assert.deepEqual(added(), [[0, 1], [2]]);
+  maps.forget(4, 0, 2);
+  assert.deepEqual(worker.sent.at(-1), { drop: ['0_0', '1_0'] });
+  ids.push(maps.ask(0, 0, () => {}));
+  assert.deepEqual(added().at(-1), [0, 1], 'sent again once dropped');
+  ids.forEach(maps.drop);
 });

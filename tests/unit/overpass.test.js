@@ -6,9 +6,21 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeProjector } from '../../src/shared/geo.js';
-import { boxCovers, checkCachedBox, checkOverpass, overpassBox } from '../../tools/lib/overpass.mjs';
+import { farRange } from '../../tools/lib/area.mjs';
+import { boxCovers, checkCachedBox, checkLand, checkOverpass, landBox, landQuery, loadLand, overpassBox } from '../../tools/lib/overpass.mjs';
 
 const config = JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8'));
+const TOWN = {
+  ...config,
+  tileRange: { tx0: -22, tz0: -23, tx1: 16, tz1: 20 },
+  farMargin: 8,
+};
+
+function temp(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'bs-land-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 test('the box holds the corners of the area and its margin, rounded outward to 4 decimals', () => {
   const { toLatLon } = makeProjector(config);
@@ -64,4 +76,44 @@ test('the number of buildings a download must have comes from the config', () =>
   const answer = Buffer.from(JSON.stringify({ elements: [{ type: 'way', tags: { building: 'yes' } }] }));
   assert.throws(() => checkOverpass(answer, { expect: { osmBuildings: 2 } }), /only 1 building ways \(expected at least 2\)/);
   assert.doesNotThrow(() => checkOverpass(answer, { expect: { osmBuildings: 1 } }));
+});
+
+test('the land box covers the far range and the query asks for wood and water in it', () => {
+  assert.deepEqual(landBox(TOWN), [37.1598, -80.5098, 37.3, -80.3488]);
+  const { toLatLon } = makeProjector(TOWN);
+  const far = farRange(TOWN), [s, w, n, e] = landBox(TOWN);
+  for (const tx of [far.tx0, far.tx1 + 1]) for (const tz of [far.tz0, far.tz1 + 1]) {
+    const [lat, lon] = toLatLon(tx * 256, tz * 256);
+    assert.ok(lat >= s && lat <= n && lon >= w && lon <= e);
+  }
+  assert.deepEqual(overpassBox(TOWN), [37.1784, -80.4866, 37.2815, -80.3721]);
+  const q = landQuery(TOWN);
+  assert.ok(q.includes(`[bbox:${landBox(TOWN).join(',')}]`));
+  for (const part of ['way["natural"~"^(wood|water)$"]', 'relation["natural"~"^(wood|water)$"]', 'way["landuse"="forest"]', 'out body; >; out skel qt;']) {
+    assert.ok(q.includes(part), part);
+  }
+});
+
+const answer = (o) => Buffer.from(JSON.stringify(o));
+const WOOD = { elements: [{ type: 'way', id: 1, nodes: [], tags: { natural: 'wood' } }] };
+
+test('a land answer must be whole and hold a wood', () => {
+  assert.doesNotThrow(() => checkLand(answer(WOOD)));
+  assert.doesNotThrow(() => checkLand(answer({ elements: [{ type: 'way', id: 1, tags: { landuse: 'forest' } }] })));
+  assert.throws(() => checkLand(Buffer.from('<html>')), /not JSON/);
+  assert.throws(() => checkLand(answer({ ...WOOD, remark: 'runtime error: out of memory' })), /remark/);
+  assert.throws(() => checkLand(answer({ elements: [{ type: 'way', id: 1, tags: { natural: 'water' } }] })), /no wood/);
+});
+
+test('the far stage is refused without a land download that covers the far range', (t) => {
+  const dir = temp(t);
+  const file = join(dir, 'osm-land.json'), box = join(dir, 'osm-land.box.json');
+  const refused = /--stage=osm --refresh/;
+  assert.throws(() => loadLand(TOWN, file, box), refused);
+  writeFileSync(file, JSON.stringify(WOOD));
+  assert.throws(() => loadLand(TOWN, file, box), refused); // no record of its box
+  writeFileSync(box, JSON.stringify(overpassBox(TOWN)));
+  assert.throws(() => loadLand(TOWN, file, box), refused); // the baked box is too small
+  writeFileSync(box, JSON.stringify(landBox(TOWN)));
+  assert.equal(loadLand(TOWN, file, box).elements.length, 1);
 });

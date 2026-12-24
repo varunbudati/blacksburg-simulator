@@ -9,12 +9,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPack, writePack } from '../../src/shared/binpack.js';
 import { ringArea } from '../../src/shared/poly.js';
+import { bakedKeys } from '../../tools/lib/area.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const copy = mkdtempSync(join(tmpdir(), 'bs-checks-'));
 after(() => rmSync(copy, { recursive: true, force: true }));
 for (const p of ['tools/lib', 'tools/check-data.mjs', 'tools/check-budget.mjs', 'tools/check-dist.mjs', 'tools/overrides.json',
-  'src/shared', 'world.config.json', 'package.json', 'public/data', 'tools/roofs.json']
+  'src/shared', 'tools/boundary.json', 'world.config.json', 'package.json', 'public/data', 'tools/roofs.json']
   .filter((f) => existsSync(join(root, f)))) cpSync(join(root, p), join(copy, p), { recursive: true });
 cpSync(join(root, 'public/data'), join(copy, 'dist/data'), { recursive: true });
 writeFileSync(join(copy, 'dist/index.html'), '<!doctype html>');
@@ -121,7 +122,23 @@ test('check:data fails when a path is put back on the plain lawn', () => {
 });
 
 test('check:data fails on a stray tile file', () => {
-  fails('check-data.mjs', ['public/data/t/9_9.json'], (f) => writeFileSync(f, '{}'), /stray file t\/9_9\.json/);
+  fails('check-data.mjs', ['public/data/t/99_99.json'], (f) => writeFileSync(f, '{}'), /stray file t\/99_99\.json/);
+});
+
+test('check:data fails on an area on the plain ground', () => {
+  // the same spot as the path above
+  for (const k of ['paving', 'parking', 'pitch', 'water']) {
+    fails('check-data.mjs', ['public/data/t/-1_-1.json', MANIFEST], (f, m) => {
+      json(f, (t) => { t.a.push({ k, r: [[1850, 1750, 1950, 1750, 1950, 1850, 1850, 1850]] }); });
+      json(m, (v) => { v.tiles['-1_-1'].a++; });
+    }, new RegExp(`-1_-1\\.json ${k} area \\d+ is on the plain ground`));
+  }
+});
+
+test('check:data takes the number of tiles from world.config.json when it says one', () => {
+  const n = bakedKeys(JSON.parse(readFileSync(join(copy, 'world.config.json'), 'utf8'))).length;
+  const message = new RegExp(`${n} tiles, expected ${(n - 1).toLocaleString('en-US')}`);
+  fails('check-data.mjs', ['world.config.json'], (f) => json(f, (c) => { c.expect.tiles = n - 1; }), message);
 });
 
 test('check:budget fails when a file of the first load is missing from the build', () => {
@@ -197,5 +214,48 @@ test('check:data fails when a far box does not end at the roof\'s mean height', 
 });
 
 test('check:data fails when there are too few roofs', () => {
-  fails('check-data.mjs', ['world.config.json'], (f) => json(f, (c) => { c.expect.roofs = [2000, 3000]; }), /roofs, expected 2,000 to 3,000/);
+  fails('check-data.mjs', ['world.config.json'], (f) => json(f, (c) => { c.expect.roofs = [20000, 30000]; }), /roofs, expected 20,000 to 30,000/);
 });
+
+// The first building of a kind in the copy's tiles, renamed.
+function firstOfKind(kind) {
+  for (const key of bakedKeys(JSON.parse(readFileSync(join(copy, 'world.config.json'), 'utf8')))) {
+    if (JSON.parse(readFileSync(join(copy, `public/data/t/${key}.json`), 'utf8')).b.some((b) => b.k === kind)) return key;
+  }
+  throw new Error(`no ${kind}`);
+}
+
+test('check:data fails on a home with a name that is not listed', () => {
+  const key = firstOfKind('house');
+  fails('check-data.mjs', [`public/data/t/${key}.json`], (path) => json(path, (t) => { t.b.find((b) => b.k === 'house').n = 'Jane Example'; }),
+    /has a name that may be a resident/);
+});
+
+test('check:data fails on an edge that leaves the plain land beside it', () => {
+  const config = JSON.parse(readFileSync(join(copy, 'world.config.json'), 'utf8'));
+  const keys = new Set(bakedKeys(config));
+  const key = [...keys].find((k) => { const [x, z] = k.split('_').map(Number); return !keys.has(`${x}_${z - 1}`); });
+  fails('check-data.mjs', [`public/data/t/${key}.h.bin`], (path) => {
+    const h = readFileSync(path);
+    h.writeInt16LE(h.readInt16LE(2) + 500, 2); // the second sample of the north edge
+    writeFileSync(path, h);
+  }, new RegExp(`edge of ${key} is [0-9.]+ m off the plain land`));
+});
+
+test('check:data fails on a tiny shed as tall as a tree', () => {
+  const key = firstOfKind('shed');
+  fails('check-data.mjs', [`public/data/t/${key}.json`], (path) => json(path, (t) => {
+    const b = t.b.find((x) => x.k === 'shed');
+    Object.assign(b, { h: 11, r: [[0, 0, 40, 0, 40, 40, 0, 40]] });
+  }), /is a small shed 11 m high/);
+});
+
+test('check:data fails on a tree in the middle of a street', () => {
+  const key = bakedKeys(JSON.parse(readFileSync(join(copy, 'world.config.json'), 'utf8')))
+    .find((k) => JSON.parse(readFileSync(join(copy, `public/data/t/${k}.json`), 'utf8')).p.some((p) => p.k === 'road' && p.w <= 8));
+  fails('check-data.mjs', [`public/data/t/${key}.json`], (path) => json(path, (t) => {
+    const { pts } = t.p.find((p) => p.k === 'road' && p.w <= 8);
+    t.t.splice(0, 0, Math.round((pts[0] + pts[2]) / 2), Math.round((pts[1] + pts[3]) / 2), 80, 0);
+  }), /stands in a road/);
+});
+

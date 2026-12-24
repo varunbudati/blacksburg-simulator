@@ -30,7 +30,9 @@ npm run test:smoke
 
 `npm test` runs the unit tests. The second command downloads the test browser and is needed only once. The last one
 builds the site and plays it in that browser, on port 4173. The browser tests draw on the processor, even if you have a
-graphics card, so the full run can take 15 minutes or more.
+graphics card, so the full run can take half an hour or more.
+
+## Bake the map
 
 The baked map data is in the repository, in `public/data/`, so you don't need to bake anything. To bake it again, for
 example after changing `tools/overrides.json`:
@@ -45,6 +47,32 @@ only where the roof from the scan is wrong.
 
 **A new bake downloads today's OpenStreetMap data, so it changes more than your edit.** The downloads are kept in
 `tools/cache/` and used again by later bakes. Add `--refresh` to download again, or `--offline` to download nothing.
+
+`world.config.json` sets the area: the rectangle of tiles (`tileRange`), the boundary and the distance past it that a
+tile is detailed (`area`, the boundary being `tools/boundary.json`), how many tiles of plain land go round the rectangle
+(`farMargin`) and the most trees a tile holds (`treeCap`). The `expect` numbers are what `npm run check:data` holds a
+bake to; change them when the area changes.
+
+`--stage=all` runs the stages below marked "all". Each stage can also be run alone, with `--stage=<name>`, in this order:
+
+| Stage | In "all" | What it does | Download, kept in `tools/cache/` |
+|---|---|---|---|
+| `terrain` | yes | ground heights (`--stage=dem` only downloads them) | USGS 3DEP elevation, about 130 MB |
+| `osm` | yes | buildings, paths and land from the map | OpenStreetMap, about 45 MB |
+| `town` | no | `tools/town-heights.json`, which is committed | Town of Blacksburg buildings, about 8 MB |
+| `outlines` | no | the building outlines for the roof tool | none |
+| roofs (`tools/roofs/make.py`) | no | `tools/roofs.json`, which is committed; see [Roof shapes](#roof-shapes) | laser scan, about 2 GB |
+| `world` | yes | the tiles and the overview map | none |
+| `far` | yes | the coarse land and `manifest.json` | none |
+
+`town`, `outlines`, `world` and `far` each build the whole model in memory, which takes about 4.5 GB and from a few
+minutes to 20 minutes each on a busy computer. If Node runs out of memory, run
+`node --max-old-space-size=8192 tools/bake.mjs --stage=<name>`. The downloads take about 10 minutes, and `tools/cache/`
+grows to about 300 MB. The baked data is about 24 MB.
+
+No names of residents are published. A private home, or a name with a personal title, keeps its name only where the map
+also says it is a public place (a shop, an office, a historic house and so on). `npm run check:data` fails on such a
+name that `namedHomes` in `world.config.json` does not list: look the building up on the map before adding its id.
 
 ## Roof shapes
 
@@ -61,10 +89,21 @@ python tools/roofs/make.py
 
 The first command writes the building outlines the tool reads. It needs the downloads of an earlier bake in
 `tools/cache/`, so in a fresh copy run `npm run bake -- --stage=all` once before it. The first run of the tool downloads
-about 250 MB of the scan into a folder outside the project (`blacksburg-simulator/scan` under `%LOCALAPPDATA%` on
-Windows or `~/.cache` elsewhere; set `BLACKSBURG_SCAN` or pass `--scan` for another). `--only=w123,w456` remakes just
-those buildings, and `--report=report.json` says how close each roof is to the scan. To test the tool, run
-`python -m unittest` in `tools/roofs/`.
+about 2 GB of the scan into a folder outside the project (`blacksburg-simulator/scan` under `%LOCALAPPDATA%` on
+Windows or `~/.cache` elsewhere; set `BLACKSBURG_SCAN` or pass `--scan` for another).
+
+The first run over the whole town takes about 1 to 2 hours. The tool works through the map in squares of 1024 m and keeps each finished one in `tools/cache/roofs-parts/`, so a run
+that was stopped goes on from there when you start it again. A roof that `tools/roofs.json` already has from the scan is
+kept as long as the building's outline is the same; roofs made by rule are made again. A building marked new in the
+outlines is taken to be built after the scan was flown and gets no roof from it, unless the scan shows it there after
+all, at about the map's height. A small building whose fitted roof is ragged and far higher than the map says is taken for
+the tree over it, and gets a roof by rule or a flat one. The kept roofs do not notice a change to the
+tool or the ground, and the parts do not notice a change to the tool: after one, pass `--refit` to make every roof again.
+A stopped `--refit` run has to be repeated with `--refit` and starts from the beginning; a run without it goes back to
+the roofs in `tools/roofs.json`. `--only=w123,w456` remakes just those buildings, and `--report=report.json` says how
+close each newly fitted roof is to the scan. The ids of buildings that failed are printed at the end; under `--only` or
+`--refit` such a building keeps the roof from the scan it had. To test the tool, run `python -m unittest` in
+`tools/roofs/`.
 
 ## Building materials, ground and leaves
 

@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { MOVE } from '../shared/move.js';
 import { pointInRing } from '../shared/poly.js';
 
-export const CAMERA = { DISTANCE: 4.5, FOV_LANDSCAPE: 55, FOV_PORTRAIT: 72, NEAR: 0.15, WALL_GAP: 0.3, FAR: 9000, MIN_CLEARANCE: 0.3, HIT_GAP: 0.2, LOW_EASE: 1.5 };
+// FAR reaches the ridge beyond the land from any corner of the town, some 21 km: nearer, the horizon is cut away.
+export const CAMERA = { DISTANCE: 4.5, FOV_LANDSCAPE: 55, FOV_PORTRAIT: 72, NEAR: 0.15, WALL_GAP: 0.3, FAR: 24000, MIN_CLEARANCE: 0.3, HIT_GAP: 0.2, LOW_EASE: 1.5 };
 
 export function createCamera() {
   return new THREE.PerspectiveCamera(CAMERA.FOV_LANDSCAPE, 1, CAMERA.NEAR, CAMERA.FAR);

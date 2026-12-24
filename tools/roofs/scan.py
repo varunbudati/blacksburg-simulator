@@ -1,10 +1,12 @@
 # Downloads the parts of the public laser scan that lie over the buildings, keeps them outside the project, and reads
 # the returns over each building. The scan is served as an octree (Entry Point Tile): every node holds its own points.
+import http.client
 import json
 import os
+import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from multiprocessing import Pool
 from pathlib import Path
 
 import laspy
@@ -17,6 +19,7 @@ from shapely.geometry import Polygon
 NAME = 'VA_South_Central_B1_2017'
 BASE = f'https://s3-us-west-2.amazonaws.com/usgs-lidar-public/{NAME}/'
 AGENT = 'campus-map-bake/1.0'
+PAUSES = (2, 5, 15, 40)   # s before a download that broke is tried again
 MARGIN = 2.5       # m round each building that is read
 PIXEL = 0.5        # m, the grid that picks which returns to keep
 NOISE = (7, 18)    # classes the scan marks as noise
@@ -29,16 +32,29 @@ def default_folder():
     return (Path(base) if base else Path.home() / '.cache') / 'blacksburg-simulator' / 'scan'
 
 
+def download(rel):
+    """The bytes of a file of the scan. A connection that breaks is tried again: a town asks for thousands of files."""
+    request = urllib.request.Request(BASE + rel, headers={'User-Agent': AGENT})
+    for pause in (*PAUSES, None):
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                data = response.read()
+                expected = response.headers.get('Content-Length')
+            if expected and int(expected) != len(data):
+                raise IOError(f'{rel}: got {len(data)} of {expected} bytes')
+            return data
+        except (OSError, http.client.HTTPException) as error:
+            missing = isinstance(error, urllib.error.HTTPError) and error.code < 500
+            if pause is None or missing:
+                raise
+            time.sleep(pause)
+
+
 def cached(folder, rel):
     """The file from the scan, downloaded once. It only gets its name when it is complete."""
     path = Path(folder) / rel.replace('/', '_')
     if not path.exists():
-        request = urllib.request.Request(BASE + rel, headers={'User-Agent': AGENT})
-        with urllib.request.urlopen(request, timeout=120) as response:
-            data = response.read()
-            expected = response.headers.get('Content-Length')
-        if expected and int(expected) != len(data):
-            raise IOError(f'{rel}: got {len(data)} of {expected} bytes')
+        data = download(rel)
         part = path.with_name(path.name + '.part')
         part.write_bytes(data)
         os.replace(part, path)
@@ -123,16 +139,9 @@ def mask_of(polygons):
     return mask, x0, z0
 
 
-_reader = None
-
-
-def _start(folder, mask, ground, origin):
-    global _reader
-    _reader = (folder, mask, ground, origin, Transformer.from_crs(3857, origin['epsg'], always_xy=True))
-
-
-def _read_node(key):
-    folder, (mask, x0, z0), ground, origin, from_web = _reader
+def read_node(key, folder, wanted, ground, origin, from_web):
+    """The returns of one node that lie where the mask wants them."""
+    mask, x0, z0 = wanted
     las = laspy.read(cached(folder, f'ept-data/{key}.laz'))
     e, n = from_web.transform(np.asarray(las.x), np.asarray(las.y))
     x, z = e - origin['e'], origin['n'] - n
@@ -153,9 +162,13 @@ def points_of(folder, cache, data, buildings, jobs):
     boxes = [(a - MARGIN, b - MARGIN, c + MARGIN, d + MARGIN) for a, b, c, d in (p.bounds for p in polygons)]
     keys = nodes_over(folder, data['origin'], boxes)
     fetch(folder, keys)
-    start = (str(folder), mask_of(polygons), Ground(cache, data['ground']), data['origin'])
-    with Pool(jobs, _start, start) as pool:
-        read = pool.map(_read_node, keys, chunksize=4)
+    wanted, ground = mask_of(polygons), Ground(cache, data['ground'])
+    from_web = Transformer.from_crs(3857, data['origin']['epsg'], always_xy=True)
+    # threads, not processes: the work is done outside Python's lock, and the ground grid need not be copied
+    with ThreadPoolExecutor(jobs) as pool:
+        read = list(pool.map(lambda k: read_node(k, folder, wanted, ground, data['origin'], from_web), keys))
+    # a block can lie wholly outside the scan
+    read = read or [(*(np.empty(0, np.float32) for _ in range(4)), np.empty(0, bool))]
     x, z, y, agl, last = (np.concatenate(c) for c in zip(*read))
     tree = cKDTree(np.c_[x, z])
     for a, b, c, d in boxes:

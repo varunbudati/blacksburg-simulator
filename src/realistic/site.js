@@ -1,7 +1,7 @@
 // site.js: what stands round a building, and which of its walls is the front one. The roads and footprints come from the
 // tile data as it is shipped, so that a door, porch or eave also knows what is across a tile edge. No DOM, no three.js.
 import { pointInRings, passageReach } from '../shared/poly.js';
-import { tileKey, tileOrigin } from '../shared/tilegrid.js';
+import { tileKey, tileOrigin, parseKey } from '../shared/tilegrid.js';
 
 const MIN_WALL = 2.2;    // m: a shorter wall gets no door
 const CLEAR = 1;         // m: a door keeps this far from a passage
@@ -11,27 +11,36 @@ const FACING = 0.3;      // how squarely a wall has to look at a road
 const EDGE = 0.5;        // m kept free beside a road
 const NO_ROAD = 6;       // m of room where no road says otherwise
 
-// tiles = [{ tx, tz, json }]. Gives around(tx, tz) -> { roads: [{ pts, w }], records: [{ id, rings }] } in world metres,
-// from the 3 x 3 tiles round (tx, tz).
+// tiles = [{ tx, tz, json }], or a book (json(key)) whose tiles come and go. Gives around(tx, tz) ->
+// { roads: [{ pts, w }], records: [{ id, rings }] } in world metres, from the 3 x 3 tiles round (tx, tz), all of which
+// that have files have to be there by then. around.forget(tx, tz, reach) drops what was worked out for tiles further off.
 export function surroundings(tiles) {
-  const own = new Map();
-  for (const { tx, tz, json } of tiles) {
+  const list = Array.isArray(tiles) ? new Map(tiles.map((t) => [tileKey(t.tx, t.tz), t.json])) : null;
+  const jsonOf = list ? (key) => list.get(key) : (key) => tiles.json(key);
+  const own = new Map(); // key -> the tile's roads and records
+  const read = (tx, tz) => {
+    const key = tileKey(tx, tz);
+    let got = own.get(key);
+    if (got) return got;
+    const json = jsonOf(key);
+    if (json === undefined) return null;
     const [ox, oz] = tileOrigin(tx, tz);
     const world = (f) => f.map((v, i) => (i % 2 ? oz : ox) + v / 10);
-    own.set(tileKey(tx, tz), {
+    own.set(key, got = {
       roads: (json?.p ?? []).filter((p) => p.k === 'road').map((p) => ({ pts: world(p.pts), w: p.w })),
       records: (json?.b ?? []).map((b) => ({ id: b.id, rings: b.r.map(world) })),
     });
-  }
+    return got;
+  };
   const made = new Map();
-  return (tx, tz) => {
+  const around = (tx, tz) => {
     const key = tileKey(tx, tz);
     let got = made.get(key);
     if (!got) {
       got = { roads: [], records: [] };
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
-          const tile = own.get(tileKey(tx + dx, tz + dz));
+          const tile = read(tx + dx, tz + dz);
           if (!tile) continue;
           got.roads.push(...tile.roads);
           got.records.push(...tile.records);
@@ -41,6 +50,15 @@ export function surroundings(tiles) {
     }
     return got;
   };
+  around.forget = (tx, tz, reach) => {
+    for (const map of [own, made]) {
+      for (const key of map.keys()) {
+        const [x, z] = parseKey(key);
+        if (Math.max(Math.abs(x - tx), Math.abs(z - tz)) > reach) map.delete(key);
+      }
+    }
+  };
+  return around;
 }
 
 // The point of the segment a-b nearest to p.

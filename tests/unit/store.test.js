@@ -342,16 +342,17 @@ test('loadWorld reads the manifest, the coarse pack and a tile, with or without 
 
 // A page can be served from the browser's cache after the data has changed under it, or the other way round.
 test('loadWorld asks for a reload when far.bin is not the format this page reads', async () => {
-  for (const meta of [{ v: 1 }, { v: 3 }, { nx: FAR_N - 1 }, { nz: undefined }]) {
+  for (const meta of [{ v: 1 }, { v: 4 }, { nx: FAR_N - 1 }, { nz: undefined }]) {
     await withNetwork({ ...files(), 'far.bin': farBin(meta) }, () => assert.rejects(loadWorld('/'),
       e => e.stale === true && e.message === 'The map has been updated. Reload the page.', JSON.stringify(meta)));
   }
 });
 
-// The first published page reads the side of the coarse grid as `n` and does not look at the version.
-test('the shipped far.bin still gives its side as n while the area is square', () => {
+// A town is not square, so the coarse grid has no one side to give.
+test('the shipped far.bin is of format 3, with a width and a depth', () => {
   const { meta } = readPack(readFileSync(new URL('../../public/data/far.bin', import.meta.url)));
-  assert.equal(meta.n, meta.nx === meta.nz ? meta.nx : undefined);
+  assert.deepEqual([meta.v, meta.n], [3, undefined]);
+  assert.ok(meta.nx > 1 && meta.nz > 1);
 });
 
 test('loadWorld refuses a truncated far.bin', async () => {
@@ -421,4 +422,26 @@ test('groundFrom reads the heights it is given, whether or not the streamer hold
   for (const [x, z] of [[128, 128], [3, 250], [255, 1]]) assert.equal(ground(x, z), near.heightAt(x, z));
   assert.equal(ground(-100, -100), store.farHeightAt(-100, -100), 'a tile it was not given');
   assert.equal(store.heightAt(128, 128), store.farHeightAt(128, 128), 'and the store is as it was');
+});
+
+test('without tiles or a far range in the manifest every tile of the area has files', () => {
+  const store = makeStore(manifest, farPack());
+  assert.deepEqual(store.farRange, manifest.tileRange);
+  assert.equal(store.has('-1_-1'), true);
+  assert.equal(store.has('1_0'), false);
+});
+
+test('only the listed tiles have files, and the far range may be wider than the area', () => {
+  const farRange = { tx0: -2, tz0: -2, tx1: 1, tz1: 1 };
+  const store = makeStore({ ...manifest, farRange, tiles: { '0_0': {} } }, farPack());
+  assert.deepEqual(store.farRange, farRange);
+  assert.equal(store.has('0_0'), true);
+  assert.equal(store.has('-1_0'), false);
+  assert.deepEqual(store.worldBounds, { minX: -256, maxX: 256, minZ: -256, maxZ: 256 });
+});
+
+test('loadWorld reads a far.bin of format 3', async () => {
+  await withNetwork({ ...files(), 'far.bin': farBin({ v: 3 }) }, async () => {
+    assert.equal((await loadWorld('/')).far.nx, FAR_N);
+  });
 });

@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { treeShape } from './tree-shapes.js';
 import { rlMaterial } from './light.js';
-import { LOD, FADE } from './layout.js';
+import { LOD, FADE, TREE_TRIANGLES, THIN } from './layout.js';
 import { treePlace, CONIFER } from '../world/trees.js';
 import { tileKey, tileOrigin } from '../shared/tilegrid.js';
 import style from '../styles/realistic.js';
@@ -241,6 +241,7 @@ export function realTrees({ scene, atlas, heightAt, profileName }) {
   let total = 0, stale = true;
   const last = new THREE.Vector3();
   const sorted = Array.from({ length: SHAPES * LEVELS }, () => []);
+  const beyond = []; // the far level's trees as [tile, index, nearness, ...]
 
   function remove(key) {
     const tile = tiles.get(key);
@@ -276,6 +277,8 @@ export function realTrees({ scene, atlas, heightAt, profileName }) {
       stale = false;
       last.copy(camPos);
       for (const list of sorted) list.length = 0;
+      beyond.length = 0;
+      let sure = 0, rest = 0;
       // each level holds the trees it shows from anywhere the camera can get to before the next refill
       const reach = FADE + REFILL;
       for (const tile of tiles.values()) {
@@ -285,8 +288,23 @@ export function realTrees({ scene, atlas, heightAt, profileName }) {
           const from = 3 * tile.shape[k];
           if (d < near + reach) sorted[from].push(tile, k);
           if (d >= near - reach && d < far + reach) sorted[from + 1].push(tile, k);
-          if (d >= far - reach) sorted[from + 2].push(tile, k);
+          if (d < far - reach) continue;
+          // how surely the tree is drawn: 1 near by, falling to 0, so that no line shows where the thinning starts
+          const near_ = Math.min(1, Math.max(0, (THIN[1] - d) / (THIN[1] - THIN[0])));
+          beyond.push(tile, k, near_);
+          sure += near_;
+          rest += 1 - near_;
         }
+      }
+      // what the two nearer levels leave of the triangles, as a number of far trees
+      let left = TREE_TRIANGLES;
+      views.forEach((levels, shape) => [0, 1].forEach(level => { left -= sorted[LEVELS * shape + level].length / 2 * levels[level].mesh.geometry.index.count / 3; }));
+      const room = left / (views[0][2].mesh.geometry.index.count / 3); // every shape has as many at the far level
+      const share = sure + rest <= room ? 1 : Math.max(0, room - sure) / rest;
+      for (let i = 0; i < beyond.length; i += 3) {
+        const tile = beyond[i], k = beyond[i + 1];
+        // each tree has its own fixed place in the order, so the same ones stay as the camera moves
+        if (((k + 1) * 0.6180339887) % 1 <= beyond[i + 2] + (1 - beyond[i + 2]) * share) sorted[LEVELS * tile.shape[k] + 2].push(tile, k);
       }
       views.forEach((levels, shape) => levels.forEach((view, level) => view.fill(sorted[LEVELS * shape + level])));
       return true;

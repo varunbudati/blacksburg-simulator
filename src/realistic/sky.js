@@ -11,7 +11,8 @@ export function buildRealSky(detail) {
     defines: detail ? { SHADED: 1 } : {},
     vertexShader: /* glsl */`
       varying vec3 vDir;
-      void main() { vDir = position; gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }`,
+      void main() { vDir = position; // at the far plane, so that it stands behind land that is farther off than the dome
+        gl_Position = (projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0)).xyww; }`,
     fragmentShader: /* glsl */`
       varying vec3 vDir;
       void main() {

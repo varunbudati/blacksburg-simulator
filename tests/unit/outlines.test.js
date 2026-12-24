@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hasRoof, outlineKey, outlineList, outlineRings } from '../../tools/lib/outlines.mjs';
+import { config } from '../../tools/lib/terrain.mjs';
 import { emitTiles } from '../../tools/lib/tiles.mjs';
 import burruss from '../../src/landmarks/burruss-hall.js';
 import warMemorial from '../../src/landmarks/war-memorial.js';
@@ -33,7 +34,8 @@ test('the list is sorted, names the ground grid, and leaves out what is drawn by
   assert.deepEqual(list.buildings.map((b) => b.id), ['w10', 'w9']);
   assert.equal(list.buildings[0].h, 8, 'the height on the map, not the one a roof gave');
   assert.equal(list.ground.zero, 620.99);
-  assert.equal(list.ground.width, (list.ground.minX * -2) / list.ground.step + 1);
+  const { tx0, tx1 } = config.tileRange;
+  assert.deepEqual([list.ground.minX, list.ground.width], [tx0 * 256, ((tx1 - tx0 + 1) * 256) / list.ground.step + 1]);
 });
 
 test('every building that a landmark replaces is left out', () => {

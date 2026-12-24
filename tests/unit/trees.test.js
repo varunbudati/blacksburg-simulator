@@ -140,3 +140,61 @@ test('Classic places its trees as before', () => {
     assert.deepEqual([g.userData.count, sha.digest('hex')], [count, hash], `tile ${tx}_${tz}`);
   }
 });
+
+const broadleaf = group => meshes(group).find(m => m.geometry !== treeGeometry(1)).geometry;
+const trianglesOf = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
+const campus = { tx0: 0, tz0: 0, tx1: 1, tz1: 1 };
+const one = [100, 100, 9, 0];
+
+test('seen from the town, a broadleaf tree two tiles off or further is drawn with fewer triangles', () => {
+  const layer = treesLayer(flat, campus);
+  const groups = [10, 11, 12, 15].map(tx => layer.build(tile(one, tx, 10)));
+  layer.follow(10 * 256 + 5, 10 * 256 + 5);
+  assert.deepEqual(groups.map(g => broadleaf(g) === treeGeometry(0)), [true, true, false, false]);
+  assert.ok(trianglesOf(broadleaf(groups[2])) * 2.5 < trianglesOf(treeGeometry(0)));
+  layer.follow(13 * 256 + 5, 10 * 256 + 5);
+  assert.deepEqual(groups.map(g => broadleaf(g) === treeGeometry(0)), [false, true, true, false]); // two off: as before
+  layer.follow(14 * 256 + 5, 10 * 256 + 5);
+  assert.deepEqual(groups.map(g => broadleaf(g) === treeGeometry(0)), [false, false, true, true]);
+});
+
+test('pacing across a tile edge does not swap the trees two tiles off back and forth', () => {
+  const layer = treesLayer(flat, campus);
+  const west = layer.build(tile(one, 9, 10)), east = layer.build(tile(one, 12, 10));
+  layer.follow(10 * 256 + 250, 10 * 256 + 5);
+  layer.follow(11 * 256 + 5, 10 * 256 + 5);
+  const shapes = () => [west, east].map(g => broadleaf(g) === treeGeometry(0));
+  const after = shapes();
+  for (let i = 0; i < 3; i++) {
+    layer.follow(10 * 256 + 250, 10 * 256 + 5);
+    assert.deepEqual(shapes(), after);
+    layer.follow(11 * 256 + 5, 10 * 256 + 5);
+    assert.deepEqual(shapes(), after);
+  }
+});
+
+test('a tile built after the player arrived takes its shape at once', () => {
+  const layer = treesLayer(flat, campus);
+  layer.follow(10 * 256 + 5, 10 * 256 + 5);
+  assert.notEqual(broadleaf(layer.build(tile(one, 13, 10))), treeGeometry(0));
+  assert.equal(broadleaf(layer.build(tile(one, 9, 9))), treeGeometry(0));
+});
+
+test('campus trees are always whole, and so is every tree seen from campus', () => {
+  const layer = treesLayer(flat, campus);
+  const home = layer.build(tile(one, 1, 1)), out = layer.build(tile(one, 6, 1));
+  layer.follow(5 * 256, 5 * 256);
+  assert.equal(broadleaf(home), treeGeometry(0));
+  layer.follow(5, 5); // on campus
+  assert.equal(broadleaf(out), treeGeometry(0));
+  layer.follow(5 * 256, 5 * 256);
+  assert.equal(broadleaf(home), treeGeometry(0));
+});
+
+test('a released tile is forgotten', () => {
+  const layer = treesLayer(flat, campus);
+  const group = layer.build(tile(one, 13, 10));
+  layer.dispose(group);
+  layer.follow(10 * 256, 10 * 256);
+  assert.equal(broadleaf(group), treeGeometry(0));
+});

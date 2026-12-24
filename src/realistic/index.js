@@ -15,6 +15,7 @@ import { realTrees } from './trees.js';
 import { buildRealSky } from './sky.js';
 import { farMaterial, floorMaterial, buildHills } from './hills.js';
 import { buildBlob } from './blob.js';
+import { createBook, needNear, FIRST_REACH } from './book.js';
 import style from '../styles/realistic.js';
 import { setSolid } from '../world/look.js';
 import { setTerrainMaterial, setFarColours } from '../world/terrain.js';
@@ -86,7 +87,7 @@ async function loadLeaves(url, idleMs) {
 }
 
 const PAUSES = [500, 1500];   // ms before a failed file is asked for again
-const AT_ONCE = 6;            // tiles asked for at a time: one waiting behind many others would seem to have stalled
+const KEPT = 3;               // tiles past nearRadius whose files are kept: a built tile's neighbours reach one short of it
 
 // What `get` gives, asked for again after a failure, as the streamer does with a tile. A stall has taken long enough.
 async function again(get) {
@@ -100,51 +101,44 @@ async function again(get) {
   }
 }
 
-// Loads what the look needs before the first tile is built: the three picture sheets, and both files of every tile, so
-// that a door or porch knows the roads, the neighbours and the ground across a tile edge, and comes out the same
-// whatever order the tiles load in. The files are the ones the streamer asks for, so the browser downloads each once.
-// Only when all of that has arrived is anything shared with Classic changed; it throws when something cannot be had, and
-// the game goes on as it was.
+// What a tile is built from besides its own data. Ground and neighbours are the book's, so that a tile is the same
+// whichever way the player arrives.
+export function tileContext(store, book, config, detail, material) {
+  return { heightAt: store.groundFrom(book.heights), around: surroundings(book), campus: config.campus, plain: config.plainGround, detail, material };
+}
+
+// Loads what the look needs before the first tile is built: the three picture sheets, and the files round the tiles next
+// to `start` ([x, z]), so that a door or porch knows the roads, the neighbours and the ground across a tile edge. Later
+// files arrive with the tiles, through needs(). Only when all of that has arrived is anything shared with Classic
+// changed; it throws when something cannot be had, and the game goes on as it was.
 //
-// Gives { material, dress (for the hand-built landmarks), layer(skipIds) (in place of buildingsLayer), fallback(tileData, skipIds), ground, trees (layers),
-// sky, blob, avatarMaterial, floorMaterial, tileReady(tileData), frame(state, camera, busy, force), settled(),
-// shadowStats() }.
-export async function loadRealistic({ base, store, config, profileName, renderer, scene }) {
+// Gives { material, dress (for the hand-built landmarks), layer(skipIds) (in place of buildingsLayer),
+// fallback(tileData, skipIds), ground, trees (layers), sky, blob, avatarMaterial, floorMaterial, needs(tx, tz, signal) and onCentre(tx, tz) (the streamer's),
+// tileReady(tileData), frame(state, camera, busy, force), settled(), shadowStats() }.
+export async function loadRealistic({ base, store, config, profileName, renderer, scene, nearRadius, start }) {
   const detail = profileName === 'smooth' ? 0 : 1;
-  const { tx0, tz0, tx1, tz1 } = store.manifest.tileRange;
-  const wanted = [];
-  for (let tz = tz0; tz <= tz1; tz++) for (let tx = tx0; tx <= tx1; tx++) wanted.push({ tx, tz, key: tileKey(tx, tz) });
-  const tiles = [], heights = new Map();
-  const next = async () => {
-    for (let t = wanted.pop(); t; t = wanted.pop()) {
-      const got = await again(() => store.fetchTile(t.key));
-      tiles.push({ tx: t.tx, tz: t.tz, json: got.json });
-      heights.set(t.key, got.heights);
-    }
-  };
+  const book = createBook({ fetchTile: store.fetchTile, has: store.has });
   const sheetOf = (name, anisotropy, count) => again(() => loadMaterials(`${base}materials/${name}`, anisotropy, count, store.idleLimitMs));
   const [texture, sheet, atlas] = await Promise.all([
     sheetOf('walls.webp', detail ? 4 : 1, 10),
     sheetOf('ground.webp', detail ? 8 : 4, 5),
     again(() => loadLeaves(`${base}materials/leaves.webp`, store.idleLimitMs)),
-    ...Array.from({ length: AT_ONCE }, next),
+    needNear(book, store, start[0], start[1], FIRST_REACH, again),
   ]);
 
   // Everything that can fail is made first; what Classic shares is changed only after it.
   setupLight(style); // before any material of this look is made
   const material = realisticMaterial(texture, detail);
+  const ctx = tileContext(store, book, config, detail, material), { around } = ctx;
   const dress = landmarkDress(style, detail, realisticMaterial(texture, detail, { surface: true }));
-  const ctx = {
-    heightAt: store.groundFrom(heights), around: surroundings(tiles), campus: config.campus, plain: config.plainGround, detail, material,
-  };
   const decoded = tileData => {
     if (!tileData.records?.length && tileData.json) tileData.records = decodeBuildings(tileData.json, tileData.tx, tileData.tz, store.heightAt);
     return tileData;
   };
-  const hills = buildHills(store, style), distant = farMaterial(style), floor = floorMaterial();
+  const hills = buildHills(store, style), distant = farMaterial(style, false, sheet), floor = floorMaterial();
   const sky = buildRealSky(detail), blob = buildBlob(store.heightAt);
   const shadow = createShadow(renderer, scene, profileName);
-  const ground = groundLayer({ sheet, tiles, plain: config.plainGround });
+  const ground = groundLayer({ sheet, near: book.near, plain: config.plainGround, upload: texture => renderer.initTexture(texture) });
   const trees = realTrees({ scene, atlas, heightAt: store.heightAt, profileName });
   setSolid(rlSolid);
   setTerrainMaterial(distant);
@@ -172,6 +166,11 @@ export async function loadRealistic({ base, store, config, profileName, renderer
     blob,
     avatarMaterial,
     floorMaterial: floor,
+    needs: book.need,
+    // what is far from the tiles now wanted is let go of
+    onCentre(tx, tz) {
+      for (const holder of [book, around, ground]) holder.forget(tx, tz, nearRadius + KEPT);
+    },
     // a tile has joined the scene
     tileReady(tileData) {
       trees.show(tileKey(tileData.tx, tileData.tz));

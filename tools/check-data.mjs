@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { readPack } from '../src/shared/binpack.js';
 import { obb, pointInRing, ringArea } from '../src/shared/poly.js';
 import { decodeRoof, meanRoofHeight, roofProblems } from '../src/shared/roofs.js';
-import { buildingHeight } from './lib/classify.mjs';
+import { buildingHeight, onPlainGround } from './lib/classify.mjs';
+import { HOMES, personal } from './lib/names.mjs';
+import { bakedKeys, farRange } from './lib/area.mjs';
 import { tileKey } from '../src/shared/tilegrid.js';
 import { G, config } from './lib/terrain.mjs';
 
@@ -22,8 +24,12 @@ const o = manifest.origin ?? {};
 if (o.e !== config.origin.e || o.n !== config.origin.n || o.zone !== config.utmZone) fail('manifest.json origin differs from world.config.json');
 // every data address carries ?v=bakedAt, so without it browsers keep old files
 if (Number.isNaN(Date.parse(manifest.bakedAt))) fail('manifest.json has no bakedAt date');
-const keys = [];
-for (let tz = tz0; tz <= tz1; tz++) for (let tx = tx0; tx <= tx1; tx++) keys.push(tileKey(tx, tz));
+const keys = bakedKeys(config);
+if (expect.tiles !== undefined && keys.length !== expect.tiles) fail(`${keys.length} tiles, expected ${count(expect.tiles)}`);
+const far = farRange(config);
+const farWide = far.tx1 - far.tx0 + 1, farTiles = farWide * (far.tz1 - far.tz0 + 1);
+// without a margin the manifest may leave farRange out: it is the tile range
+if (JSON.stringify(manifest.farRange ?? manifest.tileRange) !== JSON.stringify(far)) fail('manifest.json farRange differs from world.config.json');
 const M = G.samplesPerTile;
 
 const expected = new Set(keys.flatMap((k) => [`${k}.h.bin`, `${k}.json`]));
@@ -38,9 +44,9 @@ function checkPaths(name, paths) {
 // ground that is kept plain: no path may reach more than PLAIN_EDGE metres onto it (the roads and walks round it
 // run along or just over its edge)
 const PLAIN_EDGE = 4;
-function edgeDistance(ring, x, z) {
+function edgeDistance(ring, x, z, closed = true) {
   let best = Infinity;
-  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+  for (let i = closed ? 0 : 2, j = closed ? ring.length - 2 : 0; i < ring.length; j = i, i += 2) {
     const dx = ring[i] - ring[j], dz = ring[i + 1] - ring[j + 1], len2 = dx * dx + dz * dz;
     const t = len2 ? Math.max(0, Math.min(1, ((x - ring[j]) * dx + (z - ring[j + 1]) * dz) / len2)) : 0;
     best = Math.min(best, Math.hypot(x - ring[j] - dx * t, z - ring[j + 1] - dz * t));
@@ -63,10 +69,20 @@ function checkPlain(name, paths, ox, oz) {
   });
 }
 
+// no hard or wet area may reach the plain ground either
+const HARD = new Set(['paving', 'parking', 'pitch', 'water']);
+function checkPlainAreas(name, areas, ox, oz) {
+  areas.forEach((a, n) => {
+    if (!HARD.has(a.k)) return;
+    const rings = a.r.map((r) => r.map((v, i) => v / 10 + (i % 2 ? oz : ox)));
+    if (onPlainGround(rings, config.plainGround)) fail(`${name} ${a.k} area ${n} is on the plain ground`);
+  });
+}
+
 // terrain
 const tiles = new Map();
 const on = readdirSync(`${DATA}t`).filter((f) => f.endsWith('.h.bin')).sort();
-if (on.length !== G.tileCount) fail(`expected ${G.tileCount} height files, found ${on.length}`);
+if (on.length !== keys.length) fail(`expected ${keys.length} height files, found ${on.length}`);
 for (const k of keys) {
   const f = `${DATA}t/${k}.h.bin`;
   if (!existsSync(f)) { fail(`missing ${k}.h.bin`); continue; }
@@ -75,7 +91,7 @@ for (const k of keys) {
   tiles.set(k, new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)));
 }
 const mk = Object.keys(manifest.tiles).sort().join();
-if (mk !== [...keys].sort().join()) fail(`manifest.json does not list the same ${G.tileCount} tile keys as the height files`);
+if (mk !== [...keys].sort().join()) fail(`manifest.json does not list the same ${keys.length} tile keys as the height files`);
 
 let min = Infinity, max = -Infinity;
 for (const [k, h] of tiles) {
@@ -86,6 +102,21 @@ for (const [k, h] of tiles) {
   const south = tiles.get(tileKey(tx, tz + 1));
   if (south) for (let i = 0; i < M; i++) if (h[(M - 1) * M + i] !== south[i]) { fail(`edge mismatch between ${k} and south neighbour at column ${i}`); break; }
 }
+// beside plain land, which is drawn every 16 m, an edge lies on the line between those nodes
+const every = config.farStep / config.nearStep;
+for (const [k, h] of tiles) {
+  const [tx, tz] = k.split('_').map(Number);
+  const sides = [[0, -1, (m) => m], [1, 0, (m) => m * M + M - 1], [0, 1, (m) => (M - 1) * M + m], [-1, 0, (m) => m * M]];
+  for (const [dx, dz, at] of sides) {
+    if (tiles.has(tileKey(tx + dx, tz + dz))) continue;
+    let worst = 0;
+    for (let m = 0; m < M; m++) {
+      const a = Math.min(m - (m % every), M - 1 - every), u = (m - a) / every;
+      worst = Math.max(worst, Math.abs(h[at(a)] * (1 - u) + h[at(a + every)] * u - h[at(m)]));
+    }
+    if (worst > 1) fail(`edge of ${k} is ${(worst / 100).toFixed(2)} m off the plain land beside it`);
+  }
+}
 const [low, high] = expect.heights;
 if (tiles.size && (min < low * 100 || max > high * 100)) fail(`heights outside ${low} m to ${high} m: ${min / 100} to ${max / 100}`);
 
@@ -94,16 +125,18 @@ if (existsSync(`${DATA}far.bin`)) {
   const { meta, arrays } = readPack(readFileSync(`${DATA}far.bin`));
   const { nx, nz } = meta;
   if (nx !== G.farNx || nz !== G.farNz || arrays.h.length !== nx * nz) fail('far.bin h has the wrong size');
-  else if (tiles.size === G.tileCount) {
+  else if (JSON.stringify(meta.tileRange) !== JSON.stringify(far)) fail('far.bin covers another range than world.config.json says');
+  else if (tiles.size === keys.length) {
+    // the far nodes on each baked tile, its edges included, are samples of that tile
     let bad = 0;
-    const size = config.tileSize;
-    for (let j = 0; j < nz; j++) {
-      for (let i = 0; i < nx; i++) {
-        const x = meta.x0 + i * meta.farStep, z = meta.z0 + j * meta.farStep;
-        const tx = Math.min(Math.floor(x / size), tx1), tz = Math.min(Math.floor(z / size), tz1);
-        const t = tiles.get(tileKey(tx, tz));
-        const v = t[((z - tz * size) / config.nearStep) * M + (x - tx * size) / config.nearStep];
-        if (arrays.h[j * nx + i] !== v) bad++;
+    const size = config.tileSize, step = meta.farStep, side = size / step;
+    for (const [k, t] of tiles) {
+      const [tx, tz] = k.split('_').map(Number);
+      const i0 = (tx * size - meta.x0) / step, j0 = (tz * size - meta.z0) / step;
+      for (let j = 0; j <= side; j++) {
+        for (let i = 0; i <= side; i++) {
+          if (arrays.h[(j0 + j) * nx + i0 + i] !== t[((j * step) / config.nearStep) * M + (i * step) / config.nearStep]) bad++;
+        }
       }
     }
     if (bad) fail(`${bad} far.bin heights differ from the tile samples`);
@@ -111,6 +144,8 @@ if (existsSync(`${DATA}far.bin`)) {
 } else fail('far.bin is missing');
 
 // map data: tile JSON, overview.json, far.bin boxes
+// the homes whose name the map gives for a public place; a new one is looked at before it is added
+const namedHomes = new Set(config.namedHomes);
 const jsonTiles = new Map();
 let allBuildings = 0, namedCount = 0, treeCount = 0, pathCount = 0, areaCount = 0;
 const buildingsById = new Map();
@@ -140,14 +175,24 @@ for (const k of keys) {
   for (let i = 0; i < t.t.length; i += 4) {
     if (!(t.t[i] >= 0 && t.t[i] <= 2559 && t.t[i + 1] >= 0 && t.t[i + 1] <= 2559)) { fail(`${k}.json tree at ${t.t[i]}, ${t.t[i + 1]} is outside 0..2559`); break; }
   }
+  // no trunk stands in the carriageway of a town street: 0.75 m in from the edge of a road of up to 8 m
+  const streets = t.p.filter((p) => p.k === 'road' && p.w <= 8);
+  for (let i = 0; i < t.t.length; i += 4) {
+    const x = t.t[i], z = t.t[i + 1];
+    // decimetres; a centimetre to spare for the rounding of both
+    if (streets.some((p) => edgeDistance(p.pts, x, z, false) < (p.w / 2 - 0.75) * 10 - 1)) fail(`${k}.json tree at ${x}, ${z} stands in a road`);
+  }
   pathCount += t.p.length;
   areaCount += t.a.length;
   checkPaths(`${k}.json`, t.p);
   checkPlain(`${k}.json`, t.p, tx * config.tileSize, tz * config.tileSize);
+  checkPlainAreas(`${k}.json`, t.a, tx * config.tileSize, tz * config.tileSize);
   const boxesHere = [];
   for (const b of t.b) {
     allBuildings++;
     if (b.n) namedCount++;
+    // the name itself is not printed: it may be a resident's
+    if (b.n && (HOMES.has(b.k) || personal(b.n)) && !namedHomes.has(b.id)) fail(`building ${b.id} has a name that may be a resident's: not in namedHomes of world.config.json`);
     buildingsById.set(b.id, b);
     for (let r = 0; r < b.r.length; r++) {
       const ring = b.r[r];
@@ -156,6 +201,7 @@ for (const k of keys) {
       else if (ring[0] === ring[ring.length - 2] && ring[1] === ring[ring.length - 1]) fail(`building ${b.id} ring ${r} repeats its first point: rings are stored open, so the last point must not repeat the first`);
       else if (r === 0 && Math.abs(ringArea(ring)) / 100 < 12) fail(`building ${b.id} has a footprint of ${(Math.abs(ringArea(ring)) / 100).toFixed(1)} m2`);
     }
+    if (['shed', 'garage', 'garages', 'carport'].includes(b.k) && b.h > 8 && Math.abs(ringArea(b.r[0])) / 100 < 60) fail(`building ${b.id} is a small ${b.k} ${b.h} m high`);
     if (!(b.y0 <= b.y)) fail(`building ${b.id} has y0 ${b.y0} above y ${b.y}`);
     const world = b.r[0].map((v, i) => v / 10 + (i % 2 ? tz : tx) * config.tileSize);
     const box = obb(world);
@@ -217,20 +263,20 @@ if (existsSync(`${DATA}overview.json`)) {
 if (existsSync(`${DATA}far.bin`)) {
   const { arrays } = readPack(readFileSync(`${DATA}far.bin`));
   if (arrays.boxes.length !== allBuildings * 7) fail(`far.bin has ${arrays.boxes.length / 7} boxes, tiles have ${allBuildings} buildings`);
-  else if (arrays.tileStart.length !== keys.length + 1 || arrays.tileStart[keys.length] !== allBuildings) fail('far.bin tileStart does not end at the building count');
+  else if (arrays.tileStart.length !== farTiles + 1 || arrays.tileStart[farTiles] !== allBuildings) fail('far.bin tileStart does not end at the building count');
   else {
     let bad = 0;
-    keys.forEach((k, idx) => {
-      const [tx, tz] = k.split('_').map(Number);
-      const slot = (tz - tz0) * (tx1 - tx0 + 1) + (tx - tx0);
-      const here = boxesFromJson[idx] || [];
-      if (arrays.tileStart[slot + 1] - arrays.tileStart[slot] !== here.length) { bad++; return; }
-      here.forEach((e, n) => {
+    // row by row over the far range, and nothing outside the baked tiles
+    const here = new Map(keys.map((k, idx) => [k, boxesFromJson[idx] || []]));
+    for (let slot = 0; slot < farTiles; slot++) {
+      const list = here.get(tileKey(far.tx0 + (slot % farWide), far.tz0 + Math.floor(slot / farWide))) ?? [];
+      if (arrays.tileStart[slot + 1] - arrays.tileStart[slot] !== list.length) { bad++; continue; }
+      list.forEach((e, n) => {
         const o = (arrays.tileStart[slot] + n) * 7;
         const b = arrays.boxes;
         if (!near(b[o], e[0], 0.01) || !near(b[o + 1], e[1], 0.01) || !near(b[o + 2], e[2], 0.01) || !near(b[o + 3], e[3], 0.01) || !near(b[o + 5], e[4], 0.01) || !near(b[o + 6], e[5], 0.01) || !near(b[o + 4], e[6], 0.01)) bad++;
       });
-    });
+    }
     if (bad) fail(`${bad} far.bin boxes or tile ranges disagree with the tile JSON`);
     const bsum = Object.values(manifest.tiles).reduce((s, t) => s + t.b, 0);
     if (bsum !== allBuildings) fail('manifest building counts do not add up to the tile JSON');
@@ -239,7 +285,7 @@ if (existsSync(`${DATA}far.bin`)) {
   else if (new Set(arrays.cover).size < 2) fail('far.bin cover is all one class');
 }
 if (!manifest.osmBase) fail('manifest.json has no osmBase');
-const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).'];
+const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).', 'Building heights: Town of Blacksburg (CC0)'];
 if (JSON.stringify(manifest.credits) !== JSON.stringify(CREDITS)) fail(`manifest.json credits are ${JSON.stringify(manifest.credits)}`);
 
 const origin = tiles.get('0_0')?.[0];
@@ -253,7 +299,7 @@ console.log(`relief: ${((max - min) / 100).toFixed(2)} m over ${tiles.size} tile
 console.log(`map data (OpenStreetMap base ${manifest.osmBase}):`);
 console.log(`  buildings ${allBuildings}, named ${namedCount}, path pieces ${pathCount}, area pieces ${areaCount}, trees ${treeCount}`);
 console.log(`  roofs: ${roofCount} (${roofCounts.scan} from the scan, ${roofCounts.rule} by rule${roofCounts.unlisted ? `, ${roofCounts.unlisted} not in tools/roofs.json` : ''})`);
-console.log(`  buildings without a roof by height source (inferred from h, lv, k and footprint; "tag" also holds overrides and raised heights): ${JSON.stringify(sourceCounts)}`);
+console.log(`  buildings without a roof by height source (inferred from h, lv, k and footprint; "tag" also holds overrides, the town's heights and raised heights): ${JSON.stringify(sourceCounts)}`);
 console.log('  ten largest buildings whose height came from area:');
 for (const b of areaBuilt.sort((a, c) => c.area - a.area || (a.id < c.id ? -1 : 1)).slice(0, 10)) {
   console.log(`    ${b.id.padEnd(12)} ${b.area.toFixed(0).padStart(6)} m2  h ${String(b.h).padStart(5)}  ${b.n || '(no name)'}`);

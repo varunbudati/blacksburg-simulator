@@ -1,4 +1,5 @@
-// streamer.js: keeps full-detail tiles around the player and the coarse ground everywhere else.
+// streamer.js: keeps full-detail tiles around the player and the coarse ground everywhere else. A tile without files
+// (store.has) is never asked for: it is plain land, and counts as ready.
 //
 // A tile moves queued -> downloading -> building -> ready, or to failed. Within `nearRadius` tiles of the player it is
 // wanted; once it is more than nearRadius + 1 away it is released: its meshes are disposed, its heights leave the store
@@ -25,10 +26,13 @@ export class TileStreamer {
   // pieces?(tileData) }]. pieces is a generator that yields between parts of the work and returns the object; it is used
   // instead of build, and gets return() when the tile is released half way. prepare is
   // called as soon as a tile's records and walls exist, so collision can be changed before anyone walks there. refresh is called when a
-  // neighbouring tile's heights were added or removed. `onTileFailed(key)` is optional.
-  constructor({ store, scene, quality, layers, onTileReady = () => {}, onTileFailed = () => {} }) {
+  // neighbouring tile's heights were added or removed. `onTileFailed(key)` is optional. So are two for a look that builds a
+  // tile from its neighbours too: needs(tx, tz, signal) resolves when what else the tile is built from has arrived, and
+  // may give the tile's own { heights, json } with it; its download lasts until then; onCentre(tx, tz) is told the tile that the wanted ones are now round.
+  constructor({ store, scene, quality, layers, onTileReady = () => {}, onTileFailed = () => {}, needs = null, onCentre = () => {} }) {
     this.store = store; this.scene = scene; this.quality = quality; this.layers = layers;
     this.onTileReady = onTileReady; this.onTileFailed = onTileFailed;
+    this.needs = needs; this.onCentre = onCentre;
     this.entries = new Map();   // key -> { key, tx, tz, state, data, group, objects, job, pieces, retryAt, abort, attempt, failedOnce, dead }
     this.loaded = new Set();    // keys that are wanted (the streamer's whole book, in any state)
     this.queue = [];            // keys waiting to download, nearest first
@@ -48,12 +52,15 @@ export class TileStreamer {
   update(x, z) {
     if (this.focus) { x = this.focus.x; z = this.focus.z; }
     const [tx, tz] = tileOf(x, z);
-    if (tx !== this.centre.tx || tz !== this.centre.tz) { this.centre.tx = tx; this.centre.tz = tz; this._retarget(tx, tz); }
+    if (tx !== this.centre.tx || tz !== this.centre.tz) { this.centre.tx = tx; this.centre.tz = tz; this._retarget(tx, tz); this.onCentre(tx, tz); }
     this._pump();
+    const unfinished = !this.far.complete;
+    this.far.update(x, z, BUDGET_MS, this.quality.nearRadius);
+    if (unfinished && this.far.complete) this._notify();
   }
 
   _retarget(tx, tz) {
-    const { load, unload } = updateLoaded(this.loaded, tx, tz, this.quality.nearRadius, this.store.manifest.tileRange);
+    const { load, unload } = updateLoaded(this.loaded, tx, tz, this.quality.nearRadius, this.store.manifest.tileRange, this.store.has);
     for (const key of unload) this._release(key);
     for (const key of load) {
       const [kx, kz] = parseKey(key);
@@ -140,7 +147,9 @@ export class TileStreamer {
     e.abort = new AbortController();
     let heights = null, json = null, stalled = false;
     try {
-      const got = await this.store.fetchTile(e.key, e.abort.signal); // { heights, json }
+      // first: the tile's own files are among them, and are not asked for twice
+      const held = this.needs ? await this.needs(e.tx, e.tz, e.abort.signal) : undefined;
+      const got = held ?? await this.store.fetchTile(e.key, e.abort.signal); // { heights, json }
       ({ heights, json = null } = got);
     } catch (err) { stalled = err?.stalled === true; } // handled below
     if (e.dead) return; // released meanwhile; _release already corrected the counts
@@ -236,8 +245,11 @@ export class TileStreamer {
 
   _failed(e) { return e.failedOnce && !e.data; }
 
+  // True where no tile is to be had: outside the area, or plain land inside it.
+  _empty(tx, tz) { return !inRange(tx, tz, this.store.manifest.tileRange) || !this.store.has(tileKey(tx, tz)); }
+
   _done(tx, tz) {
-    if (!inRange(tx, tz, this.store.manifest.tileRange)) return true;
+    if (this._empty(tx, tz)) return true;
     const e = this.entries.get(tileKey(tx, tz));
     return !!e && (e.state === 'ready' || this._failed(e));
   }
@@ -253,7 +265,7 @@ export class TileStreamer {
         w.resolve();
       }
     }
-    if (this.settledWaiters.length && this.queue.length + this.downloading + this.waiting + this.building.length === 0) {
+    if (this.settledWaiters.length && this.queue.length + this.downloading + this.waiting + this.building.length === 0 && !this.far.building()) {
       for (const r of this.settledWaiters.splice(0)) r();
     }
   }
@@ -264,6 +276,7 @@ export class TileStreamer {
     const focus = { x, z };
     this.focus = focus;
     this.update(x, z);
+    this.far.buildClose(); // the land round there is whole before anyone arrives
     const [tx, tz] = tileOf(x, z);
     return new Promise(resolve => {
       this.waiters.push({ tx, tz, resolve, focus });
@@ -271,7 +284,7 @@ export class TileStreamer {
     });
   }
 
-  // Resolves when no tile is downloading, queued, waiting between attempts or building. Failed tiles waiting for their
+  // Resolves when no tile is downloading, queued, waiting between attempts or building, and the far land is whole. Failed tiles waiting for their
   // next retry do not count; a retry that is running does.
   settled() {
     return new Promise(resolve => {
@@ -282,7 +295,7 @@ export class TileStreamer {
 
   tileState(x, z) {
     const [tx, tz] = tileOf(x, z);
-    if (!inRange(tx, tz, this.store.manifest.tileRange)) return 'ready';
+    if (this._empty(tx, tz)) return 'ready';
     const e = this.entries.get(tileKey(tx, tz));
     if (!e) return 'loading';
     return e.state === 'ready' ? 'ready' : this._failed(e) ? 'failed' : 'loading';
@@ -293,8 +306,8 @@ export class TileStreamer {
     return { detail: !!e && e.state === 'ready', farTerrain: coarse, farBoxes: coarse };
   }
 
-  // True while a tile is queued, downloading or building. No allocation.
-  busy() { return this.queue.length + this.downloading + this.building.length > 0; }
+  // True while a tile is queued, downloading or building, or the far land is being built. No allocation.
+  busy() { return this.queue.length + this.downloading + this.building.length > 0 || this.far.building(); }
 
   stats() {
     let nearTiles = 0, failedTiles = 0;

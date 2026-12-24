@@ -2,9 +2,12 @@
 import copy
 import json
 import math
+import os
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from unittest import mock
 
@@ -202,6 +205,26 @@ class Fitted(unittest.TestCase):
         entry, info = make.roof_for(building(corners, kind='garage', h=3.5), pts)
         self.assertEqual(entry['from'], 'rule')
         self.assertLess(max(entry['v'][2::3]) / 100, 4.0)
+
+    def test_a_high_ragged_top_on_a_small_low_building_is_a_tree(self):
+        corners = rect(0, 0, 10, 8)
+
+        def ragged(x, z):
+            rng = np.random.default_rng(5)
+            return np.where(rng.random(len(x)) < 0.6, 12.0, rng.uniform(7, 13, len(x)))
+
+        entry, info = make.roof_for(building(corners, kind='yes', h=4), scatter(corners, ragged))
+        self.assertIsNone(entry)
+        self.assertIn('tree', info['why'])
+        # a shed keeps a roof, at its own height
+        entry, info = make.roof_for(building(corners, kind='shed', h=3.5), scatter(corners, ragged))
+        self.assertEqual(entry['from'], 'rule')
+        self.assertLess(max(entry['v'][2::3]) / 100, 4.0)
+        # a tower the scan sees clearly stays, and so does a tank
+        flat = lambda x, z: np.full(len(x), 12.0)
+        self.assertEqual(make.roof_for(building(corners, kind='yes', h=4), scatter(corners, flat))[0]['from'], 'scan')
+        entry, info = make.roof_for(building(corners, kind='container', h=4), scatter(corners, ragged))
+        self.assertNotIn('tree', info['why'] or '')
 
     def test_half_of_a_big_outline_was_open_ground(self):
         # a newer building on the site of a smaller one: the old roof must not be taken for the new one
@@ -470,12 +493,56 @@ class Download(unittest.TestCase):
         def read(self):
             return b'half'
 
+    class Whole(Short):
+        headers = {'Content-Length': '4'}
+
+    def get(self, folder, answers):
+        """scan.cached with these answers one after the other, and the number of pauses it made."""
+        with mock.patch.object(scan.urllib.request, 'urlopen', side_effect=answers), \
+                mock.patch.object(scan.time, 'sleep') as sleep:
+            try:
+                return scan.cached(folder, 'ept.json').read_bytes(), sleep.call_count
+            except OSError as error:
+                return error, sleep.call_count
+
     def test_half_a_file_is_not_kept(self):
-        with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.object(scan.urllib.request, 'urlopen', return_value=self.Short()):
-            with self.assertRaises(IOError):
-                scan.cached(folder, 'ept.json')
+        with tempfile.TemporaryDirectory() as folder:
+            got, pauses = self.get(folder, [self.Short()] * (len(scan.PAUSES) + 1))
+            self.assertIsInstance(got, OSError)
+            self.assertEqual(pauses, len(scan.PAUSES))
             self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_a_broken_connection_is_tried_again(self):
+        broken = scan.urllib.error.URLError(ConnectionResetError(10054, 'closed by the remote host'))
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(self.get(folder, [broken, self.Short(), self.Whole()]), (b'half', 2))
+
+    def test_a_file_that_does_not_exist_is_asked_for_once(self):
+        missing = scan.urllib.error.HTTPError('ept.json', 404, 'Not Found', {}, None)
+        with tempfile.TemporaryDirectory() as folder:
+            got, pauses = self.get(folder, [missing])
+            self.assertEqual((got.code, pauses), (404, 0))
+
+
+class Points(unittest.TestCase):
+    def test_a_block_outside_the_scan_has_no_returns(self):
+        b = building(rect(0, 0, 14, 9))
+        with mock.patch.object(scan, 'nodes_over', return_value=[]), mock.patch.object(scan, 'Ground'):
+            pts = list(scan.points_of('.', '.', {'origin': {'epsg': 6346}, 'ground': {}}, [b], 1))
+        self.assertEqual([len(p['x']) for p in pts], [0])
+        entry, info = make.roof_for(b, pts[0])
+        self.assertEqual((entry['from'], info['why']), ('rule', 'not in the scan'))
+
+
+def dies(_):
+    os._exit(3)
+
+
+class Helpers(unittest.TestCase):
+    def test_a_helper_that_dies_stops_the_run(self):
+        """When the computer runs out of memory a helper can end without a word: waiting for it would take forever."""
+        with self.assertRaises(BrokenProcessPool), make.ProcessPoolExecutor(1) as pool:
+            list(pool.map(dies, [1]))
 
 
 class Command(unittest.TestCase):
@@ -495,6 +562,168 @@ class Command(unittest.TestCase):
             made = json.loads((folder / 'roofs.json').read_text())['buildings']
         self.assertEqual(sorted(made), ['w1', 'w2'])
         self.assertEqual(made['w2'], other)
+
+
+class Parts(unittest.TestCase):
+    """A run over a town goes block by block and keeps what it has made. Each test has its own made-up cache."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.points, self.asked, self.stop_at = {}, [], None
+
+    def house(self, ident, x0=0.0, kind='house', h=6.5, new=False, ground_only=False):
+        """A building of 14 x 9 m whose returns show a gable, or only the ground."""
+        corners = rect(x0, 0, x0 + 14, 9)
+        self.points[ident] = scatter(corners, lambda x, z: gable_z(z, 0, 9, 4, 6.8), ground_only=ground_only)
+        b = dict(building(corners, kind=kind, h=h), id=ident, key=f'key-{ident}')
+        return dict(b, new=True) if new else b
+
+    def marker(self, b, source='scan', **change):
+        """A roof no fit would make, so that a copy of it can be told from a fit."""
+        return {'key': b['key'], 'from': source, 'v': [0, 0, 300], 'p': [], **change}
+
+    def points_of(self, folder, cache, data, buildings, jobs):
+        if self.stop_at == len(self.asked):
+            raise KeyboardInterrupt
+        self.asked.append(sorted(b['id'] for b in buildings))
+        return [self.points[b['id']] for b in buildings]
+
+    def run_tool(self, buildings, *more):
+        (self.folder / 'outlines.json').write_text(json.dumps({'buildings': buildings}))
+        argv = ['make.py', '--cache', str(self.folder), '--scan', str(self.folder), '--jobs', '1',
+                '--report', str(self.folder / 'report.json'), *more]
+        self.asked = []
+        with mock.patch.object(make, 'TOOLS', self.folder), mock.patch.object(sys, 'argv', argv), \
+                mock.patch.object(scan, 'points_of', self.points_of), mock.patch('builtins.print') as said, \
+                mock.patch.object(make, 'ProcessPoolExecutor', ThreadPoolExecutor):   # processes are slow to start
+            make.main()
+        self.printed = [str(c.args[0]) for c in said.call_args_list]
+        return json.loads((self.folder / 'roofs.json').read_text())['buildings']
+
+    def old_roofs(self, roofs):
+        (self.folder / 'roofs.json').write_text(make.roofs_text(roofs), newline='\n')
+
+    def whys(self):
+        return {i['id']: i['why'] for i in json.loads((self.folder / 'report.json').read_text())['buildings']}
+
+    def test_stopped_after_one_block_and_run_again_equals_one_run(self):
+        town = [self.house('w1'), self.house('w2', 2000)]
+        self.run_tool(town)
+        once = (self.folder / 'roofs.json').read_bytes()
+        self.assertEqual(self.asked, [['w1'], ['w2']])
+        self.setUp()
+        town = [self.house('w1'), self.house('w2', 2000)]
+        self.stop_at = 1
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_tool(town)
+        self.assertFalse((self.folder / 'roofs.json').exists())
+        self.assertEqual([p.name for p in (self.folder / 'roofs-parts').iterdir()], ['0_0.json'])
+        self.stop_at = None
+        self.run_tool(town)
+        self.assertEqual(self.asked, [['w2']])
+        self.assertEqual((self.folder / 'roofs.json').read_bytes(), once)
+
+    def test_a_scan_roof_with_a_matching_key_is_not_fitted_again(self):
+        b = self.house('w1')
+        self.old_roofs({'w1': self.marker(b), 'w9': self.marker(b)})
+        made = self.run_tool([b])
+        self.assertEqual(made, {'w1': self.marker(b)})      # w9 is no longer on the map
+        self.assertEqual(self.asked, [])
+
+    def test_a_changed_key_is_fitted_again(self):
+        b = self.house('w1')
+        self.old_roofs({'w1': self.marker(b, key='another')})
+        made = self.run_tool([b])
+        self.assertEqual((made['w1']['key'], made['w1']['from']), ('key-w1', 'scan'))
+        self.assertGreater(len(made['w1']['p']), 0)
+
+    def test_a_rule_roof_follows_a_changed_height(self):
+        b = self.house('w1', ground_only=True)
+        self.old_roofs({'w1': self.marker(b, 'rule')})
+        for h in (6.5, 8.0):
+            made = self.run_tool([dict(b, h=h)])
+            self.assertEqual(made['w1']['from'], 'rule')
+            self.assertAlmostEqual(max(made['w1']['v'][2::3]) / 100, h, delta=0.05)
+
+    def test_a_new_building_takes_no_roof_from_the_old_points(self):
+        # the scan shows a lower building than the map's: the one that stood there before
+        town = [self.house('w1', h=12.0, new=True), self.house('w2', 30, kind='university', h=12.0, new=True)]
+        made = self.run_tool(town)
+        self.assertEqual(sorted(made), ['w1'])
+        self.assertEqual(made['w1']['from'], 'rule')
+        self.assertAlmostEqual(max(made['w1']['v'][2::3]) / 100, 12.0, delta=0.05)
+        self.assertEqual(self.whys(), {'w1': 'newer than the scan', 'w2': 'newer than the scan'})
+
+    def test_a_new_building_loses_the_scan_roof_it_had(self):
+        town = [self.house('w1', h=12.0, new=True), self.house('w2', 30, kind='university', h=12.0, new=True)]
+        self.old_roofs({b['id']: self.marker(b) for b in town})
+        made = self.run_tool(town)
+        self.assertEqual(sorted(made), ['w1'])
+        self.assertEqual(made['w1']['from'], 'rule')
+
+    def test_a_building_marked_new_that_the_scan_shows_keeps_its_roof(self):
+        # a certificate is also given for a renovation: the building stood when the scan was flown
+        town = [self.house('w1', kind='university', new=True)]
+        made = self.run_tool(town)
+        self.assertEqual(made['w1']['from'], 'scan')
+        self.assertEqual(self.asked, [['w1']])
+        self.assertIsNone(self.whys()['w1'])
+        # but not where the scan has only the ground
+        made = self.run_tool([self.house('w2', 30, kind='university', new=True, ground_only=True)])
+        self.assertNotIn('w2', made)
+        self.assertEqual(self.whys()['w2'], 'newer than the scan')
+
+    def test_a_changed_stamp_in_a_part_is_fitted_again(self):
+        town = [self.house('w1'), self.house('w3', 30), self.house('w2', 2000)]
+        self.stop_at = 1
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_tool(town)
+        self.stop_at = None
+        self.run_tool([dict(town[0], h=9.0), *town[1:]])
+        self.assertEqual(self.asked, [['w1'], ['w2']])
+
+    def test_one_bad_building_does_not_stop_the_block(self):
+        town = [self.house('w1'), self.house('w2', 30), dict(self.house('w3', 60), rings=[[0, 0, 10, 10]])]
+        self.points['w2'] = {}      # a fit that raises
+        made = self.run_tool(town)
+        self.assertEqual(sorted(made), ['w1'])
+        whys = self.whys()
+        self.assertIn('KeyError', whys['w2'])
+        self.assertIn('ValueError', whys['w3'])
+        self.points['w2'] = self.points['w1']      # a failed one has no stamp, so the next run tries it again
+        self.run_tool(town)
+        self.assertEqual(self.asked, [['w2']])
+
+    def test_a_roof_in_a_part_follows_the_ground_and_the_kind(self):
+        b = self.house('w1', ground_only=True)
+        self.run_tool([b])
+        made = self.run_tool([dict(b, y=5.0, y0=5.0)])
+        self.assertAlmostEqual(max(made['w1']['v'][2::3]) / 100, 11.5, delta=0.05)
+        made = self.run_tool([dict(b, y=5.0, y0=5.0, k='university')])     # no rule roof for this kind
+        self.assertEqual(made, {})
+
+    def test_a_building_that_fails_keeps_its_scan_roof(self):
+        town = [self.house('w1'), self.house('w2', 30), self.house('w3', 60)]
+        old = {'w1': self.marker(town[0]), 'w2': self.marker(town[1], 'rule'), 'w3': self.marker(town[2], key='another')}
+        for more in (['--refit'], ['--only', 'w1,w2,w3']):
+            self.old_roofs(old)
+            for ident in old:
+                self.points[ident] = {}      # a fit that raises
+            made = self.run_tool(town, *more)
+            self.assertEqual(made, {'w1': old['w1']})      # a rule roof or another outline's roof is not put back
+            self.assertIn('w1, w2, w3', self.printed[-1])
+
+    def test_refit_and_only_fit_again_what_is_already_made(self):
+        town = [self.house('w1'), self.house('w2', 30)]
+        for more, again in ((['--refit'], ['w1', 'w2']), (['--only', 'w2'], ['w2'])):
+            self.run_tool(town)
+            self.old_roofs({b['id']: self.marker(b) for b in town})
+            made = self.run_tool(town, *more)
+            self.assertEqual(self.asked, [again])
+            self.assertEqual(sorted(i for i in made if made[i]['p']), again)
+            self.assertEqual(sorted(made), ['w1', 'w2'])
 
 
 class Validity(unittest.TestCase):

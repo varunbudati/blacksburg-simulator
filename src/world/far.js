@@ -1,84 +1,203 @@
-// far.js: the coarse land and the plain building boxes of the whole area, merged into one mesh for each block of
-// 4 x 4 tiles, so that the distant land costs one draw call per block and not two per tile. A tile shown in full detail
-// is left out of its block's index, so its coarse triangles cost nothing and are not counted.
+// far.js: the coarse land and the plain building boxes of everything, merged into one mesh for each block of 8 x 8
+// tiles, so that the distant land costs one draw call per block and not two per tile. A tile shown in full detail is
+// left out of its block's index, so its coarse triangles cost nothing and are not counted. A tile far from the player
+// draws fewer of its land's nodes, over the same vertices, and a tile has a skirt on a side only where what is beside it
+// is not drawn the same way. A whole town takes a while to build, so the blocks are built a tile at a time over the
+// frames, the nearest first.
 import * as THREE from 'three';
-import { tileKey } from '../shared/tilegrid.js';
-import { buildFarTerrain, terrainMaterial } from './terrain.js';
+import { TILE_SIZE, tileKey, tileOf } from '../shared/tilegrid.js';
+import { buildFarTerrain, farErrors, farIndex, terrainMaterial, FAR_CELLS } from './terrain.js';
 import { buildFarBoxes } from './buildings.js';
+import { CAMERA } from '../player/camera.js';
+import { freeOnUpload } from './upload.js';
 
-export const BLOCK = 4; // tiles per side
+export const BLOCK = 8; // tiles per side
 
-// The geometries of a block's tiles, one after another, as one mesh. `parts` is [{ tile, geo }]; each tile gets the run
-// of the index that holds its triangles.
-function merge(parts) {
-  let vertices = 0, indices = 0;
-  for (const { geo } of parts) { vertices += geo.attributes.position.count; indices += geo.index.count; }
-  const position = new Float32Array(vertices * 3), normal = new Float32Array(vertices * 3), color = new Float32Array(vertices * 3);
-  const Index = vertices <= 65535 ? Uint16Array : Uint32Array;
-  const all = new Index(indices);
-  let v = 0, w = 0;
-  for (const { tile, geo } of parts) {
-    position.set(geo.attributes.position.array, v * 3);
-    normal.set(geo.attributes.normal.array, v * 3);
-    color.set(geo.attributes.color.array, v * 3);
-    const index = geo.index.array;
-    tile.runs.push([w, w + index.length]);
-    for (let i = 0; i < index.length; i++) all[w++] = index[i] + v;
-    v += geo.attributes.position.count;
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
-  geometry.setIndex(new THREE.BufferAttribute(all.slice(), 1)); // a copy: `all` stays whole while this one is rewritten
-  geometry.setDrawRange(0, indices);
-  geometry.computeBoundingSphere(); // round every tile, hidden or not: a block is culled when none of it can be seen
-  const mesh = new THREE.Mesh(geometry, terrainMaterial());
-  mesh.matrixAutoUpdate = false; // never moves: it is built in world coordinates
-  return { mesh, all };
+// In tiles past nearRadius: every node is drawn of a tile this close to the player's. A detailed tile is at most
+// nearRadius + 1 away, so it and its neighbours are always drawn like that, and the player stands on no thinned land.
+const FINE_REACH = 4;
+// In tiles past nearRadius: a block with a tile this close must be there before anyone arrives; the rest follows over the
+// frames. A detailed tile and its neighbours are within it.
+const AT_ONCE_REACH = 2;
+// What one pixel of a picture 720 lines high covers, in metres for each metre it is off.
+export const PIXEL = 2 * Math.tan(THREE.MathUtils.degToRad(CAMERA.FOV_LANDSCAPE) / 2) / 720;
+// The tile beside another to the north, east, south and west: the order of a tile's skirts.
+const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+// How many nodes apart a tile `dx` by `dz` tiles from the player's draws its land, `fine` being the reach of every node.
+// Past that it is every second node for a tile with files, which is seen closer, and every fourth for plain land; and
+// fewer still where the height would nowhere change by as much as a pixel.
+function stepFor(tile, dx, dz, fine) {
+  if (Math.max(dx, dz) <= fine) return 1;
+  let step = tile.files ? 2 : 4;
+  const pixel = Math.hypot(Math.max(dx - 1, 0), Math.max(dz - 1, 0)) * TILE_SIZE * PIXEL;
+  for (const coarser of [4, 8, 16]) if (coarser > step && tile.error[coarser] <= pixel) step = coarser;
+  return step;
 }
 
 export class FarLand {
   constructor(store) {
-    this.tiles = new Map(); // key -> { block, runs: [[from, to]] in the block's whole index, on }
-    const blocks = new Map(); // "bx_bz" -> { tiles, parts }
-    const r = store.manifest.tileRange;
+    this.store = store;
+    // key -> { key, tx, tz, block, on, files, error, step, beside, base, boxes: [from, to] in block.boxIndex }
+    this.tiles = new Map();
+    const blocks = new Map(); // "bx_bz" -> block
+    const r = store.farRange;
     for (let tz = r.tz0; tz <= r.tz1; tz++) {
       for (let tx = r.tx0; tx <= r.tx1; tx++) {
         const id = `${Math.floor(tx / BLOCK)}_${Math.floor(tz / BLOCK)}`;
         let block = blocks.get(id);
-        if (!block) blocks.set(id, block = { tiles: [], parts: [] });
-        const tile = { block, runs: [], on: true };
-        this.tiles.set(tileKey(tx, tz), tile);
+        if (!block) {
+          const mesh = new THREE.Mesh(new THREE.BufferGeometry(), terrainMaterial());
+          mesh.matrixAutoUpdate = false; // never moves: it is built in world coordinates
+          mesh.visible = false; // until it is built
+          blocks.set(id, block = { tx0: tx, tz0: tz, tx1: tx, tz1: tz, tiles: [], parts: [], mesh, close: false, built: false, boxIndex: null });
+        }
+        block.tx0 = Math.min(block.tx0, tx); block.tx1 = Math.max(block.tx1, tx);
+        block.tz1 = tz;
+        const key = tileKey(tx, tz);
+        const tile = { key, tx, tz, block, on: true, files: store.has(key), error: farErrors(store, tx, tz), step: 0, beside: null, base: 0, boxes: [0, 0] };
+        this.tiles.set(key, tile);
         block.tiles.push(tile);
-        block.parts.push({ tile, geo: buildFarTerrain(store, tx, tz).geometry });
-        const boxes = buildFarBoxes(store, tx, tz);
-        if (boxes) block.parts.push({ tile, geo: boxes });
       }
     }
-    this.meshes = [];
-    for (const block of blocks.values()) {
-      Object.assign(block, merge(block.parts));
-      block.parts = null; // copied into the block's own arrays
-      this.meshes.push(block.mesh);
-    }
+    for (const t of this.tiles.values()) t.beside = SIDES.map(([dx, dz]) => this.tiles.get(tileKey(t.tx + dx, t.tz + dz)) ?? null);
+    this.blocks = [...blocks.values()];
+    this.meshes = this.blocks.map(b => b.mesh);
+    this.unbuilt = [...this.blocks]; // nearest first, once the player's tile is known
+    this.centre = { tx: NaN, tz: NaN };
   }
 
-  // A tile's coarse land and its boxes show and hide together. A key outside the area is ignored.
+  get complete() { return this.unbuilt.length === 0; }
+
+  // True from the first update until the last block is built.
+  building() { return this.unbuilt.length > 0 && !Number.isNaN(this.centre.tx); }
+
+  // Call every frame with the player's position. Sets how finely each tile is drawn and builds for `budgetMs`, one tile at
+  // least, while any is left.
+  update(x, z, budgetMs, nearRadius) {
+    const [tx, tz] = tileOf(x, z);
+    if (tx !== this.centre.tx || tz !== this.centre.tz) {
+      this.centre.tx = tx; this.centre.tz = tz;
+      this._aim(tx, tz, nearRadius);
+    }
+    if (!this.unbuilt.length) return;
+    const until = performance.now() + budgetMs;
+    do this._step(this.unbuilt[0]); while (this.unbuilt.length && performance.now() < until);
+  }
+
+  // Builds every block with land close by, however long it takes.
+  buildClose() {
+    for (const block of this.unbuilt.filter(b => b.close)) while (!block.built) this._step(block);
+  }
+
+  _aim(tx, tz, nearRadius) {
+    const fine = nearRadius + FINE_REACH, changed = new Set();
+    for (const t of this.tiles.values()) {
+      const dx = Math.abs(t.tx - tx), dz = Math.abs(t.tz - tz);
+      let step = stepFor(t, dx, dz, fine);
+      // a level changes a tile later than it might, so that walking along a line does not redraw at every step
+      if (t.step) step = Math.min(Math.max(t.step, stepFor(t, Math.max(dx - 1, 0), Math.max(dz - 1, 0), fine)), step);
+      if (step === t.step) continue;
+      t.step = step;
+      this._touch(t, changed);
+    }
+    for (const b of this.blocks) {
+      b.away = Math.max(b.tx0 - tx, tx - b.tx1, b.tz0 - tz, tz - b.tz1, 0); // tiles to its nearest one
+      b.close = b.away <= nearRadius + AT_ONCE_REACH;
+      b.middle = ((b.tx0 + b.tx1) / 2 - tx) ** 2 + ((b.tz0 + b.tz1) / 2 - tz) ** 2;
+    }
+    for (const b of changed) if (b.built) this._write(b);
+    this.unbuilt.sort((a, b) => a.away - b.away || a.middle - b.middle);
+  }
+
+  // The blocks that draw a tile or a skirt beside it.
+  _touch(tile, blocks) {
+    blocks.add(tile.block);
+    for (const n of tile.beside) if (n) blocks.add(n.block);
+  }
+
+  // The next tile of a block; after its last one, the block's mesh.
+  _step(block) {
+    const tile = block.tiles[block.parts.length];
+    const land = buildFarTerrain(this.store, tile.tx, tile.tz).geometry;
+    block.parts.push({ land, boxes: buildFarBoxes(this.store, tile.tx, tile.tz) });
+    if (block.parts.length < block.tiles.length) return;
+    this._merge(block);
+    this.unbuilt.splice(this.unbuilt.indexOf(block), 1);
+  }
+
+  // The geometries of a block's tiles, one after another, as one. Each tile gets the place of its land's first vertex and
+  // the run of the box index that holds its boxes.
+  _merge(block) {
+    const list = block.tiles.map((tile, i) => {
+      const { land, boxes } = block.parts[i];
+      return boxes ? [{ tile, geo: land }, { tile, geo: boxes, box: true }] : [{ tile, geo: land }];
+    }).flat();
+    let vertices = 0, room = 0, boxed = 0;
+    for (const p of list) {
+      vertices += p.geo.attributes.position.count;
+      room += p.geo.index.count; // every node and every skirt
+      if (p.box) boxed += p.geo.index.count;
+    }
+    const position = new Float32Array(vertices * 3), normal = new Float32Array(vertices * 3), color = new Float32Array(vertices * 3);
+    const Index = vertices <= 65535 ? Uint16Array : Uint32Array;
+    block.boxIndex = new Index(boxed);
+    let v = 0, b = 0;
+    for (const p of list) {
+      position.set(p.geo.attributes.position.array, v * 3);
+      normal.set(p.geo.attributes.normal.array, v * 3);
+      color.set(p.geo.attributes.color.array, v * 3);
+      if (p.box) {
+        const own = p.geo.index.array;
+        p.tile.boxes = [b, b + own.length];
+        for (let i = 0; i < own.length; i++) block.boxIndex[b++] = own[i] + v;
+      } else p.tile.base = v;
+      v += p.geo.attributes.position.count;
+    }
+    const geometry = block.mesh.geometry;
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    geometry.setIndex(new THREE.BufferAttribute(new Index(room), 1));
+    geometry.computeBoundingSphere(); // round every tile, hidden or not: a block is culled when none of it can be seen
+    for (const name of ['position', 'normal', 'color']) freeOnUpload(geometry.attributes[name]); // only the index is ever rewritten
+    block.parts = null; // copied into the block's own arrays
+    block.built = true;
+    this._write(block);
+  }
+
+  // What the visible tiles of a block draw, one after another from the start: the draw range ends where they do.
+  _write(block) {
+    const { mesh, tiles } = block, index = mesh.geometry.index, out = index.array;
+    let w = 0;
+    for (const t of tiles) {
+      if (!t.on) continue;
+      const pattern = farIndex(t.step), cells = FAR_CELLS / t.step, grid = cells * cells * 6, side = cells * 6;
+      for (let i = 0; i < grid; i++) out[w++] = pattern[i] + t.base;
+      for (let s = 0; s < 4; s++) {
+        const n = t.beside[s];
+        if (n && n.on && n.step === t.step) continue; // they share the edge's vertices: there is no gap to hide
+        for (let i = grid + s * side; i < grid + (s + 1) * side; i++) out[w++] = pattern[i] + t.base;
+      }
+      const [from, to] = t.boxes;
+      out.set(block.boxIndex.subarray(from, to), w);
+      w += to - from;
+    }
+    index.clearUpdateRanges();
+    index.addUpdateRange(0, w);
+    index.needsUpdate = true;
+    mesh.geometry.setDrawRange(0, w);
+    mesh.visible = w > 0; // an empty draw range would still cost a draw call
+  }
+
+  // A tile's coarse land and its boxes show and hide together. A key outside the coarse land is ignored.
   show(key, on) {
     const tile = this.tiles.get(key);
     if (!tile || tile.on === on) return;
     tile.on = on;
-    const { mesh, all, tiles } = tile.block, index = mesh.geometry.index;
-    // The visible tiles' runs, one after another from the start: the draw range ends where they do.
-    let w = 0;
-    for (const t of tiles) {
-      if (!t.on) continue;
-      for (const [from, to] of t.runs) { index.array.set(all.subarray(from, to), w); w += to - from; }
-    }
-    index.needsUpdate = true;
-    mesh.geometry.setDrawRange(0, w);
-    mesh.visible = w > 0; // an empty draw range would still cost a draw call
+    const changed = new Set();
+    this._touch(tile, changed);
+    for (const block of changed) if (block.built) this._write(block);
   }
 
   shown(key) { return this.tiles.get(key)?.on ?? false; }

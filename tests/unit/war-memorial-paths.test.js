@@ -1,7 +1,7 @@
 // Every mapped path near the memorial can still be walked: no wall of the model stands on it or beside a player on it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readPack } from '../../src/shared/binpack.js';
 import { makeStore } from '../../src/world/store.js';
@@ -9,6 +9,7 @@ import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
 import { stepPlayer, groundAt, MOVE } from '../../src/shared/move.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import warMemorial, { toWorld, toLocal } from '../../src/landmarks/war-memorial.js';
+import { shippedTiles } from './shipped.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
@@ -37,7 +38,7 @@ test('every mapped path near the memorial is clear of its walls, across its pain
   const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
   const store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
   const paths = [];
-  for (const f of readdirSync(`${data}t/`).filter(n => n.endsWith('.json'))) {
+  for (const f of shippedTiles()) {
     const key = f.slice(0, -5), [tx, tz] = parseKey(key);
     const json = JSON.parse(readFileSync(`${data}t/${f}`, 'utf8'));
     store.addTile(key, { key, tx, tz, heights: new Int16Array(toBuffer(readFileSync(`${data}t/${key}.h.bin`))), json, walls: [], records: [], ready: true });

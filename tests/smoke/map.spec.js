@@ -1,10 +1,18 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { PLACES } from '../../src/ui/places.js';
+import { PLACES, listedPlaces, viewPins } from '../../src/ui/places.js';
 import { makeProjector } from '../../src/shared/geo.js';
 import style from '../../src/styles/classic.js';
 
-const projector = makeProjector(JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8')));
+// The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
+// go build all of it for the price of one frame.
+const farLand = page => page.evaluate(() => window.__sim.step(900));
+
+const json = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+const projector = makeProjector(json('../../world.config.json'));
+const { tileRange: r, tileSize } = json('../../public/data/manifest.json');
+const world = { minX: r.tx0 * tileSize, maxX: (r.tx1 + 1) * tileSize, minZ: r.tz0 * tileSize, maxZ: (r.tz1 + 1) * tileSize };
+const listed = listedPlaces(PLACES, projector, world);
 
 function watch(page) {
   const problems = [];
@@ -13,10 +21,14 @@ function watch(page) {
   return problems;
 }
 
+// Most of the tests here wait for frames, and without a graphics card a large one is slow: a smaller desktop window, still
+// tall enough for the desktop layout.
 async function boot(page) {
+  if (page.viewportSize().width > 800) await page.setViewportSize({ width: 800, height: 520 });
   await page.goto('./');
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   await page.evaluate(() => window.__sim.settled());
 }
 
@@ -74,6 +86,9 @@ const read = (page, yaw) => page.evaluate(({ samples, yaw, colours }) => {
   });
 }, { samples: SAMPLES, yaw, colours: { building: style.palette.building, grass: style.palette.grass } });
 
+// The land of a whole town takes many frames to build, and without a graphics card a frame is slow.
+test.describe.configure({ timeout: 180_000 });
+
 test('minimap draws', async ({ page, isMobile }) => {
   await boot(page);
   await start(page, isMobile);
@@ -126,7 +141,7 @@ test('without the overview the minimap stays hidden and the places are still lis
   await start(page, isMobile);
   await openMap(page, isMobile);
   await expect(page.locator('#map')).toBeVisible();
-  await expect(page.locator('#map-places button')).toHaveCount(9);
+  await expect(page.locator('#map-places button')).toHaveCount(listed.length);
   await expect(page.locator('#minimap')).toBeHidden();
 });
 
@@ -143,7 +158,7 @@ test('map opens', async ({ page, isMobile }) => {
   await expect(page.locator('#credit')).toBeVisible();
   const [map, credit] = await Promise.all([page.locator('#map').boundingBox(), page.locator('#credit').boundingBox()]);
   expect(map.y + map.height).toBeLessThanOrEqual(credit.y + 0.5);
-  await expect(page.locator('#map-pins button')).toHaveCount(9);
+  await expect(page.locator('#map-pins button')).toHaveCount(viewPins(listed, 'campus', projector).length);
   // The player's arrow lies over the pins (arrivals are close to them), is drawn, and lets a click through.
   const me = await page.evaluate(() => {
     const c = document.getElementById('map-me'), r = c.getBoundingClientRect();
@@ -159,6 +174,53 @@ test('map opens', async ({ page, isMobile }) => {
     expect(await focusInMap(page)).toBe(true);
   }
   expect(problems).toEqual([]);
+});
+
+test('the view button switches between Campus and Town', async ({ page, isMobile }) => {
+  const problems = watch(page);
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile); // the spawn is on campus
+  const button = page.locator('#map-view'), pins = page.locator('#map-pins button');
+  await expect(button).toBeInViewport({ ratio: 1 });
+  // Its name holds both of the words it shows, so it can be asked for by either.
+  await expect(button).toHaveAccessibleName('Campus and downtown shown. Switch to Town');
+  await expect(pins).toHaveCount(viewPins(listed, 'campus', projector).length);
+  const picture = () => page.evaluate(() => document.getElementById('map-canvas').toDataURL());
+  const campus = await picture();
+  await choose(button, isMobile);
+  await expect(button).toHaveAccessibleName('Town shown. Switch to Campus and downtown');
+  await expect(pins).toHaveCount(viewPins(listed, 'town', projector).length);
+  await expect(pins.first()).toHaveText('Campus');
+  // The canvas has the shape of the whole area.
+  const box = await page.locator('#map-canvas').boundingBox();
+  expect(box.width / box.height).toBeCloseTo((world.maxX - world.minX) / (world.maxZ - world.minZ), 1);
+  // The list is the same in both views, under its two headings.
+  await expect(page.locator('#map-places h3')).toHaveText(['Campus', 'Town']);
+  await expect(page.locator('#map-places button')).toHaveCount(listed.length);
+  await choose(button, isMobile);
+  await expect(button).toHaveAccessibleName('Campus and downtown shown. Switch to Town');
+  await expect.poll(picture).toBe(campus);
+  expect(problems).toEqual([]);
+});
+
+test('a player outside the view has no arrow on it', async ({ page, isMobile }) => {
+  // The area is made wider to the east than the first view, so that there is somewhere outside it to stand.
+  await page.route('**/data/manifest.json*', async route => {
+    const manifest = await (await route.fetch()).json();
+    manifest.tileRange.tx1 += 4;
+    await route.fulfill({ json: manifest });
+  });
+  await boot(page);
+  await start(page, isMobile);
+  await page.evaluate(x => window.__sim.teleport(x, 0), world.maxX + 500);
+  await openMap(page, isMobile); // on Town, which holds the player
+  const me = page.locator('#map-me'), button = page.locator('#map-view');
+  await expect(me).toBeVisible();
+  await choose(button, isMobile);
+  await expect(me).toBeHidden();
+  await choose(button, isMobile);
+  await expect(me).toBeVisible();
 });
 
 test('list teleports', async ({ page, isMobile }) => {
@@ -191,6 +253,7 @@ test('a pin can be chosen like its button', async ({ page, isMobile }) => {
   await expect(page.locator('#map-pins')).toHaveAttribute('aria-hidden', 'true'); // the list is the accessible way
   await choose(page.locator('#map-pins button[data-place="duck-pond"]'), isMobile);
   await expect(page.locator('#map')).toBeHidden();
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 }); // the player moves when the area is there
   await expect.poll(() => fromPlace(page, 'duck-pond')).toBeLessThan(150);
 });
 
@@ -202,10 +265,11 @@ test('a second choice while one is under way is ignored', async ({ page }) => {
   expect(Math.hypot(s.x - x, s.z - z)).toBeLessThan(150);
 });
 
-test('every place works', async ({ page }) => {
+// Every place is a distant load, so they are shared out: no one test is long on a machine that draws on its processor.
+for (const area of ['campus', 'town']) for (const half of [0, 1]) test(`every ${area} place works, ${half + 1} of 2`, async ({ page }) => {
   const problems = watch(page);
   await boot(page);
-  for (const { id } of PLACES) {
+  for (const { id } of listed.filter(p => p.area === area).filter((_, i) => i % 2 === half)) {
     await page.evaluate(() => window.__sim.teleport(700, 700)); // far from every place, so a jump that did nothing shows
     const r = await page.evaluate(async id => {
       await window.__sim.teleport(id);
@@ -305,6 +369,7 @@ test('the map does not open until the first loading is over', async ({ page, isM
   await page.evaluate(() => window.__sim.step(2));
   await expect(page.locator('#map')).toBeHidden();
   await page.evaluate(() => window.__sim.ready);
+  await farLand(page);
   await expect(page.locator('#btn-map')).toBeVisible();
   await page.evaluate(() => document.exitPointerLock()); // Enter captured the pointer, which would take the tap
   await openMap(page, isMobile);

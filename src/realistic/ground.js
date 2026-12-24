@@ -7,7 +7,8 @@ import { rlMaterial } from './light.js';
 import { groundMap } from './ground-map.js';
 import { GROUND, MAP_PX, MAP_BLEED, FIELD_RANGE } from './layout.js';
 import { takeTerrainMesh } from '../world/terrain.js';
-import { tileOrigin } from '../shared/tilegrid.js';
+import { freeImageOnUpload } from '../world/upload.js';
+import { tileOrigin, tileKey } from '../shared/tilegrid.js';
 import style from '../styles/realistic.js';
 
 // The surfaces in the order they are laid, each over the ones before: the base and then FIELDS. `tile` is the metres a
@@ -27,6 +28,31 @@ const ID = Object.fromEntries(SURFACES.map((s, i) => [s.name, i]));
 const list = (type, of) => `${type}[${SURFACES.length}](${SURFACES.map(of).join(', ')})`;
 const num = v => v.toFixed(4);
 
+// A surface's picture from the sheet and the patches of a lawn. The far land draws the ground near the player with the
+// same code, or an edge would show where a near tile ends (hills.js).
+export const LAWN_GLSL = /* glsl */`
+uniform sampler2DArray uSheet;
+uniform vec3 uDry, uLush;
+const mat2 TURNED = mat2(0.1837, 0.1384, -0.1384, 0.1837); // 0.23 as large, turned 37 degrees
+
+// The picture in a layer as a factor round 1 on a colour. Past a few hundred metres only the colour is left, which a
+// picture that small would otherwise turn into a moire.
+vec3 sheetAt(float layer, vec2 tile, float twice, vec2 w, vec2 gx, vec2 gy, float dist) {
+  vec3 near = textureGrad(uSheet, vec3(w / tile, layer), gx / tile, gy / tile).rgb;
+  vec3 wide = textureGrad(uSheet, vec3(TURNED * w / tile + 0.37, layer), TURNED * gx / tile, TURNED * gy / tile).rgb;
+  vec3 t = mix(near, wide, twice * mix(0.35, 0.65, smoothstep(20.0, 80.0, dist))) * 2.0;
+  return mix(t, vec3(1.0), smoothstep(150.0, 400.0, dist));
+}
+
+// Dry and lush patches: c is the lawn's colour with its pattern, green the colour's own green, tidy 1 on grass.
+vec3 lawn(vec3 c, float green, float tidy, vec3 nA, vec3 nB, vec3 nC, float foot) {
+  float light = c.g / max(green, 1e-3); // the pattern's own light and dark, kept under the other colours
+  c = mix(c, uDry * light, smoothstep(0.08, 0.5, nB.r + 0.6 * nA.g + 0.35 * nC.g) * 0.7 * tidy);
+  c = mix(c, uLush * light, smoothstep(0.05, 0.4, nB.b - 0.5 * nA.g + 0.3 * nC.b) * 0.75 * tidy);
+  return c * (1.0 + 0.2 * (nA.r + nB.g) * tidy + 0.12 * nC.r * (1.0 - smoothstep(0.3, 1.2, foot)));
+}
+`;
+
 const vertexShader = /* glsl */`
 varying vec3 vN, vWorld;
 void main() {
@@ -37,26 +63,17 @@ void main() {
 
 const fragmentShader = /* glsl */`
 precision highp sampler2DArray;
-uniform sampler2DArray uSheet;
 uniform sampler2D uMapA, uMapB;
 uniform vec2 uOrigin;                  // the tile's north-west corner
-uniform vec3 uTint[${SURFACES.length}], uDry, uLush, uMud;
+uniform vec3 uTint[${SURFACES.length}], uMud;
 varying vec3 vN, vWorld;
-
+${LAWN_GLSL}
 const float LAYER_OF[${SURFACES.length}] = ${list('float', s => num(s.layer))};
 const vec2 TILE_OF[${SURFACES.length}] = ${list('vec2', s => `vec2(${s.tile.map(num)})`)};
 const float TWICE[${SURFACES.length}] = ${list('float', s => num(s.twice))};
-const mat2 TURNED = mat2(0.1837, 0.1384, -0.1384, 0.1837); // 0.23 as large, turned 37 degrees
 
-// The sheet's picture for a surface, as a factor round 1 on its colour. Past a few hundred metres only the colour is
-// left, which a picture that small would otherwise turn into a moire.
 vec3 pattern(int s, vec2 w, vec2 gx, vec2 gy, float dist) {
-  vec2 tile = TILE_OF[s];
-  float layer = LAYER_OF[s];
-  vec3 near = textureGrad(uSheet, vec3(w / tile, layer), gx / tile, gy / tile).rgb;
-  vec3 wide = textureGrad(uSheet, vec3(TURNED * w / tile + 0.37, layer), TURNED * gx / tile, TURNED * gy / tile).rgb;
-  vec3 t = mix(near, wide, TWICE[s] * mix(0.35, 0.65, smoothstep(20.0, 80.0, dist))) * 2.0;
-  return mix(t, vec3(1.0), smoothstep(150.0, 400.0, dist));
+  return sheetAt(LAYER_OF[s], TILE_OF[s], TWICE[s], w, gx, gy, dist);
 }
 
 // How much of a pixel a surface covers: coverage() in layout.js. d is the distance inside it, w the width of the edge.
@@ -77,11 +94,7 @@ void lay(int s, float c, inout int top, inout int under, inout float t) {
 vec3 worn(int s, vec3 c, vec2 w, vec3 nA, vec3 nB, vec3 nC, float foot) {
   float patches = nA.r + nB.g;
   if (s == ${ID.grass} || s == ${ID.pitch}) {
-    float tidy = s == ${ID.grass} ? 1.0 : 0.3;
-    float light = c.g / max(uTint[s].g, 1e-3); // the pattern's own light and dark, kept under the other colours
-    c = mix(c, uDry * light, smoothstep(0.08, 0.5, nB.r + 0.6 * nA.g + 0.35 * nC.g) * 0.7 * tidy);
-    c = mix(c, uLush * light, smoothstep(0.05, 0.4, nB.b - 0.5 * nA.g + 0.3 * nC.b) * 0.75 * tidy);
-    c *= 1.0 + 0.2 * patches * tidy + 0.12 * nC.r * (1.0 - smoothstep(0.3, 1.2, foot));
+    c = lawn(c, uTint[s].g, s == ${ID.grass} ? 1.0 : 0.3, nA, nB, nC, foot);
     // stripes 5 m wide, every other one mown the other way
     float stripe = clamp(sin(w.x * 0.6283) / max(foot * 0.6283, 0.08), -1.0, 1.0);
     c *= 1.0 + (s == ${ID.pitch} ? 0.07 * stripe * (1.0 - smoothstep(1.5, 3.0, foot)) : 0.0);
@@ -161,20 +174,22 @@ function mapTexture(data, size) {
   texture.generateMipmaps = true;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
-  texture.onUpdate = () => { texture.image.data = null; }; // the bytes now live on the graphics card
-  return texture;
+  return freeImageOnUpload(texture);
 }
 
 const WORKER_LIMIT_MS = 10_000;
 
-// The tiles' maps, from the Worker. Its script is a download of its own, which may fail or never be answered, and the
+// The tiles' maps, from the Worker. near(tx, tz) gives the tiles round one as [{ tx, tz, json }]. The Worker is sent each
+// tile once, with the first request that needs it, since posting all nine every time takes over a millisecond in a busy
+// part of town; forget(tx, tz, reach) has it drop the tiles further off. Its script is a download of its own, which may fail or never be answered, and the
 // loading screen waits for the maps: when it fails, or leaves a request this long with no answer, the page works them
 // out itself, one tile a frame. startWorker, limitMs and frame are for tests.
 export function mapSource({
-  tiles, plain, limitMs = WORKER_LIMIT_MS, frame = draw => requestAnimationFrame(draw),
+  near, plain, limitMs = WORKER_LIMIT_MS, frame = draw => requestAnimationFrame(draw),
   startWorker = () => new Worker(new URL('./ground-worker.js', import.meta.url), { type: 'module' }),
 }) {
-  const waiting = new Map(); // request -> { tx, tz, done }
+  const waiting = new Map(); // request -> { tx, tz, tiles, done }
+  const sent = new Map(); // key -> { tx, tz } of the tiles the Worker holds
   const idlers = [];
   let asked = 0, broken = false, drawing = false, timer = null;
   const settle = () => { if (!waiting.size) for (const resolve of idlers.splice(0)) resolve(); };
@@ -192,7 +207,7 @@ export function mapSource({
       drawing = false;
       const next = waiting.entries().next().value; // none when its tile has been released since
       if (next) {
-        const [id, { tx, tz, done }] = next;
+        const [id, { tx, tz, tiles, done }] = next;
         waiting.delete(id);
         try { done(groundMap(tiles, tx, tz, { plain })); } catch (e) { console.warn(`a tile's ground could not be drawn: ${e}`); }
       }
@@ -217,16 +232,18 @@ export function mapSource({
     settle();
   };
   worker.onerror = e => { if (!broken) giveUp(e.message || 'its script did not load'); };
-  worker.postMessage({ tiles, plain });
+  worker.postMessage({ plain });
 
   return {
     // done({ size, a, b }) is called once with the tile's map, unless the request is dropped first
     ask(tx, tz, done) {
-      const id = ++asked;
-      waiting.set(id, { tx, tz, done });
+      const id = ++asked, tiles = near(tx, tz); // as they are now: the page may draw this after they are forgotten
+      waiting.set(id, { tx, tz, tiles, done });
       if (broken) drawNext();
       else {
-        worker.postMessage({ id, tx, tz });
+        const add = tiles.filter(t => !sent.has(tileKey(t.tx, t.tz)));
+        for (const t of add) sent.set(tileKey(t.tx, t.tz), { tx: t.tx, tz: t.tz });
+        worker.postMessage({ id, tx, tz, add });
         if (timer === null) watch();
       }
       return id;
@@ -236,6 +253,12 @@ export function mapSource({
       if (!waiting.size) watch();
       settle();
     },
+    forget(tx, tz, reach) {
+      const drop = [];
+      for (const [key, t] of sent) if (Math.max(Math.abs(t.tx - tx), Math.abs(t.tz - tz)) > reach) drop.push(key);
+      for (const key of drop) sent.delete(key);
+      if (drop.length && !broken) worker.postMessage({ drop });
+    },
     idle: () => new Promise(resolve => { idlers.push(resolve); settle(); }),
   };
 }
@@ -243,7 +266,7 @@ export function mapSource({
 // The streamer layer 'ground', after the terrain: it gives the terrain mesh its material (terrainLayer's dispose frees
 // it) and owns the tile's two map textures. Until a tile's map arrives it is flat grass. idle() resolves when every
 // tile built so far has its surfaces.
-export function groundLayer({ sheet, tiles, plain }) {
+export function groundLayer({ sheet, near, plain, upload = () => {} }) {
   const tints = SURFACES.map(s => new THREE.Color(style.ground[s.colour]).multiplyScalar(s.shade ?? 1));
   const shared = {
     uSheet: { value: sheet }, uTint: { value: tints },
@@ -252,7 +275,7 @@ export function groundLayer({ sheet, tiles, plain }) {
   };
   const nothing = mapTexture(new Uint8Array(4), 1); // no surface and no shade anywhere
 
-  const maps = mapSource({ tiles, plain });
+  const maps = mapSource({ near, plain });
 
   return {
     name: 'ground',
@@ -269,6 +292,7 @@ export function groundLayer({ sheet, tiles, plain }) {
       mesh.material = material;
       holder.userData.id = maps.ask(tx, tz, ({ size, a, b }) => {
         holder.userData.maps = [mapTexture(a, size), mapTexture(b, size)];
+        holder.userData.maps.forEach(upload); // now, or a tile behind the camera would keep its bytes until it is looked at
         [material.uniforms.uMapA.value, material.uniforms.uMapB.value] = holder.userData.maps;
       });
       return holder;
@@ -278,5 +302,6 @@ export function groundLayer({ sheet, tiles, plain }) {
       for (const texture of holder.userData.maps ?? []) texture.dispose();
     },
     idle: maps.idle,
+    forget: maps.forget,
   };
 }

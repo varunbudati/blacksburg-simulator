@@ -1,5 +1,5 @@
 // The building-height rule is adapted from the Campus toolkit's fetch_campus.py (MIT licence, see CREDITS.md).
-import { pointInRings } from '../../src/shared/poly.js';
+import { pointInRing, pointInRings } from '../../src/shared/poly.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const num = (s) => {
@@ -29,11 +29,50 @@ export function keepsPlain(pts, plainGround) {
   return true;
 }
 
-const HOUSE = new Set(['house', 'detached', 'residential']);
-const SMALL = new Set(['shed', 'garage', 'garages', 'kiosk', 'carport', 'hut']);
+// Ground kept plain is reached by an area when some of the area lies more than this far onto it. Its ring is drawn
+// loosely: the angled parking along the street beside it reaches nearly 7 m in. An area that is shallow but long is
+// caught by how much of the ground it covers; that parking covers under 100 square metres a piece.
+const PLAIN_EDGE = 8;
+const PLAIN_COVER = 150; // square metres
+const PLAIN_SAMPLE = 2; // metres between the points tried
 
-// Height rules, in order: override, height tag above 1, levels, building kind, footprint area.
-export function buildingHeight(tags, area, override) {
+function edgeDistance(ring, x, z) {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    const dx = ring[i] - ring[j], dz = ring[i + 1] - ring[j + 1], len2 = dx * dx + dz * dz;
+    const t = len2 ? Math.max(0, Math.min(1, ((x - ring[j]) * dx + (z - ring[j + 1]) * dz) / len2)) : 0;
+    best = Math.min(best, Math.hypot(x - ring[j] - dx * t, z - ring[j + 1] - dz * t));
+  }
+  return best;
+}
+
+// rings: an area, outer first, in world metres.
+export function onPlainGround(rings, plainGround) {
+  return (plainGround ?? []).some((plain) => {
+    const xs = plain.filter((_, i) => i % 2 === 0), zs = plain.filter((_, i) => i % 2);
+    let covered = 0;
+    for (let z = Math.min(...zs); z <= Math.max(...zs); z += PLAIN_SAMPLE) {
+      for (let x = Math.min(...xs); x <= Math.max(...xs); x += PLAIN_SAMPLE) {
+        if (!pointInRings(rings, x, z) || !pointInRing(plain, x, z)) continue;
+        covered += PLAIN_SAMPLE ** 2;
+        if (covered > PLAIN_COVER || edgeDistance(plain, x, z) > PLAIN_EDGE) return true;
+      }
+    }
+    return false;
+  });
+}
+
+const HOUSE = new Set(['house', 'detached', 'residential', 'semidetached_house']);
+const SMALL = new Set(['shed', 'garage', 'garages', 'kiosk', 'carport', 'hut', 'static_caravan']);
+
+// The kind a building is drawn as. A tank or a silo has no floors, so it must not get rows of windows.
+export function buildingKind(tags, kind) {
+  return tags.man_made === 'water_tower' || tags.man_made === 'storage_tank' || kind === 'silo' || kind === 'storage_tank' ? 'container' : kind;
+}
+
+// Height rules, in order: override, height tag above 1, the town's height in feet, levels, building kind, footprint area.
+// `inTown` is off campus, where an unnamed little outline is a shed or a trailer: by area alone it would stand 10 m tall.
+export function buildingHeight(tags, area, override, townFt, inTown = false) {
   let h, source;
   const height = metres(tags.height);
   const levels = num(tags['building:levels']);
@@ -42,9 +81,11 @@ export function buildingHeight(tags, area, override) {
   const forced = typeof override === 'object' && override ? override.h : override;
   if (typeof forced === 'number' && Number.isFinite(forced)) { h = forced; source = 'override'; }
   else if (height > 1) { h = height; source = 'tag'; }
+  else if (townFt > 0) { h = townFt * 0.3048; source = 'town'; }
   else if (Number.isFinite(levels)) { h = levels * 3.6 + 1.5; source = 'levels'; }
   else if (HOUSE.has(kind)) { h = 7; source = 'kind'; }
   else if (SMALL.has(kind)) { h = 3.5; source = 'kind'; }
+  else if (inTown && area < 150) { h = area < 60 ? 3.5 : 4; source = 'area'; }
   else { h = Math.min(9 + Math.sqrt(Math.max(area, 0)) / 6, 19); source = 'area'; }
   return { h: clamp(h, 2.6, 65), source };
 }
