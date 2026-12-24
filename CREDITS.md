@@ -16,6 +16,15 @@ The roofs are fitted to the U.S. Geological Survey's public laser scan of the ar
 
 USGS 3DEP lidar point cloud VA_South_Central_B1_2017, flown in January 2018, courtesy of the U.S. Geological Survey.
 
+## Building materials
+
+The Realistic look's wall and roof pictures (`public/materials/walls.webp`) are made by `tools/materials/make.py`. The photographs behind them are released under CC0 1.0 (public domain):
+
+- ambientCG, https://ambientcg.com: [Bricks085](https://ambientcg.com/view?id=Bricks085), [WoodSiding009](https://ambientcg.com/view?id=WoodSiding009), [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017), [Concrete034](https://ambientcg.com/view?id=Concrete034), [RoofingTiles003](https://ambientcg.com/view?id=RoofingTiles003) and [Gravel022](https://ambientcg.com/view?id=Gravel022). CC0 1.0.
+- Poly Haven, https://polyhaven.com: [red_brick_03](https://polyhaven.com/a/red_brick_03), [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet) and [grey_roof_tiles_02](https://polyhaven.com/a/grey_roof_tiles_02). CC0 1.0.
+
+The Hokie Stone is our own pattern, drawn by `tools/materials/hokie.py`; no photograph is used for it.
+
 ## Software
 
 ### three.js
