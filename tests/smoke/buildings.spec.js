@@ -53,7 +53,9 @@ test('a house stands under its real roof', async ({ page }) => {
   expect(at.eaves - at.ground).toBeGreaterThan(2.5);
 });
 
+// In a window of a quarter of the pixels: without a graphics card a frame of this look takes over a second at full size.
 async function bootRealistic(page, quality) {
+  await page.setViewportSize({ width: 640, height: 360 });
   await page.goto(`./?style=realistic&quality=${quality}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
@@ -64,7 +66,7 @@ async function bootRealistic(page, quality) {
 // at the start, and in the woods where the most trees stand round the player
 for (const quality of ['smooth', 'detailed']) {
   test(`Realistic keeps the budget with its shadow redraw, ${quality}`, async ({ page }) => {
-    test.slow(); // a software renderer takes over a second for each frame of this look
+    test.slow();
     await bootRealistic(page, quality);
     for (const at of [null, [-448, 352]]) {
       const s = await page.evaluate(async at => {
