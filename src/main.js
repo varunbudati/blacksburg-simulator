@@ -313,7 +313,7 @@ async function main() {
     atEdge = edge;
   };
 
-  let paused = false, last = performance.now(), frames = 0;
+  let paused = false, drawing = true, last = performance.now(), frames = 0;
   renderer.setAnimationLoop(t => {
     const ms = t - last, dt = Math.max(0, ms / 1000);
     last = t;
@@ -328,7 +328,7 @@ async function main() {
     const scale = scaler.frame(ms, wasBusy || busy);
     wasBusy = busy;
     if (scale !== renderScale) { renderScale = scale; resize(); }
-    render();
+    if (drawing) render();
     if (++frames % 2 === 0) drawMinimap(); // every second frame
   });
 
@@ -374,6 +374,7 @@ async function main() {
     },
     state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible, camera: camera.position.toArray(), swing: avatar.swing() }),
     setIdleLimit: ms => { store.idleLimitMs = ms; },
+    setDrawing: on => { drawing = on; },
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },
     look: (yaw, pitch) => player.setView(yaw, pitch),
     choice: () => ({ style: choice.style, quality: choice.quality, profile: profileName }),

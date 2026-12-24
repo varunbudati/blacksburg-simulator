@@ -109,6 +109,7 @@ for (const style of ['classic', 'realistic']) {
       await page.setViewportSize({ width: 640, height: 360 }); // the same shape, so the same things are in view
       await boot(page, `./?style=${style}&quality=detailed`);
       expect((await page.evaluate(() => window.__sim.choice())).style).toBe(style);
+      await page.evaluate(() => window.__sim.setDrawing(false)); // the walk is only there to load tiles
       for (const [dx, dz] of [[0, 0], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [0, 0]]) {
         await go(page, spot[0] + dx * tileSize, spot[1] + dz * tileSize);
       }
