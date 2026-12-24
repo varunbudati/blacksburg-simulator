@@ -32,3 +32,12 @@ test('the camera looks for its floor from the height the player stands at', () =
   player.state = { y: 1 };
   assert.equal(deps.heightAt(0, 0), 1);
 });
+
+// A deck over the player is a ceiling for someone under it and the floor for someone on it: the store has to be told.
+test('the camera asks for ceilings with the height the player stands at', () => {
+  const asked = [];
+  const store = { ceilingAt: (x, z, y) => { asked.push(y); return null; } };
+  const player = { state: { y: 4 } };
+  cameraDeps(store, player).ceilingAt(0, 0);
+  assert.deepEqual(asked, [4]);
+});

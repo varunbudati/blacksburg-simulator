@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { groundMap } from '../../src/realistic/ground-map.js';
+import { encodeRoads } from '../../src/shared/road.js';
+import { handRoads } from './hand-roads.js';
 import { mapSource } from '../../src/realistic/ground.js';
 import { FIELDS, MAP_PX, MAP_BLEED, fieldMetres } from '../../src/realistic/layout.js';
 import { parseKey, tileKey } from '../../src/shared/tilegrid.js';
@@ -200,4 +202,11 @@ test('the Worker is sent each tile once, and told which to drop', () => {
   ids.push(maps.ask(0, 0, () => {}));
   assert.deepEqual(added().at(-1), [0, 1], 'sent again once dropped');
   ids.forEach(maps.drop);
+});
+
+test('a road from the record is in the road field', () => {
+  // the made-up straight road runs along z = 0, here the tile's north edge
+  const m = map({ r: encodeRoads(handRoads('straight'), 0, 0) });
+  assert.ok(metres(m, 'road', 30.5, 0.5) > 2, `${metres(m, 'road', 30.5, 0.5)}`);
+  assert.ok(metres(m, 'road', 30.5, 20.5) < -2);
 });

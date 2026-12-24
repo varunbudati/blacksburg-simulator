@@ -32,10 +32,12 @@ const inStrip = (x, z, paths) => paths.some((p) => distToLine(x, z, p.pts) <= cl
 // buildings: [[ring, ...holes]] footprints, flat world-metre rings.
 // blockAreas: [[ring, ...holes]] water, pitch, paving and parking areas: scattered trees stay out of them.
 // paths:     [{ k, w, pts }].
+// taken:     (x, z) => true where no trunk may stand: on a carriageway or a junction.
 // Returns { trees, stats } where each tree is { x, z, tx, tz, xdm, zdm, h, kind, mapped } and `trees` is sorted by tile,
 // then position. A mapped tree is dropped when its trunk is inside a building footprint, or inside the drawn strip of a
-// walk, steps, or a road narrower than 6 m, or more than 0.75 m inside a road of up to 8 m. Scattered trees fill what is left of each tile's cap, thinned evenly.
-export function assembleTrees({ mapped, woods, buildings, blockAreas = [], paths, tileRange, keys, size, seed = 1, cap = 1200 }) {
+// walk, steps, or a road narrower than 6 m, or more than 0.75 m inside a road of up to 8 m. Scattered trees fill what is
+// left of each tile's cap, thinned evenly.
+export function assembleTrees({ mapped, woods, buildings, blockAreas = [], paths, taken = () => false, tileRange, keys, size, seed = 1, cap = 1200 }) {
   const { tx0, tz0, tx1, tz1 } = tileRange;
   const boxes = buildings.map((rings) => {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -56,11 +58,12 @@ export function assembleTrees({ mapped, woods, buildings, blockAreas = [], paths
   };
   for (const m of mapped) {
     if (boxes.some((b) => m.x >= b.x0 && m.x <= b.x1 && m.z >= b.z0 && m.z <= b.z1 && pointInRings(b.rings, m.x, m.z))) { stats.droppedInBuildings++; continue; }
-    if (inStrip(m.x, m.z, paths)) { stats.droppedOnPaths++; continue; }
+    if (taken(m.x, m.z) || inStrip(m.x, m.z, paths)) { stats.droppedOnPaths++; continue; }
     place(m.x, m.z, m.kind, true);
   }
   stats.mapped = out.length;
   const blockers = {
+    taken,
     rings: [...buildings.map((r) => r[0]), ...blockAreas],
     lines: paths.map((p) => ({ pts: p.pts, w: p.w })),
     points: out.map((t) => [t.x, t.z]), // the mapped trees that stayed

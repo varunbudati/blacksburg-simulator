@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { paintPlan } from '../../src/world/ground-paint.js';
+import { encodeRoads, roadPaths } from '../../src/shared/road.js';
+import { handRoads } from './hand-roads.js';
 
 // Coordinates in the tile JSON are decimetres: 1280 is 128 m.
 const square = (x, z, s) => [x, z, x + s, z, x + s, z + s, x, z + s];
@@ -34,4 +36,11 @@ test('islands: a water area with an inner ring is one fill with two rings', () =
   assert.equal(plan.length, 1);
   assert.equal(plan[0].type, 'fill');
   assert.equal(plan[0].rings.length, 2);
+});
+
+test('paint takes roads from r', () => {
+  const r = encodeRoads(handRoads('walk'), 0, 0);
+  const plan = paintPlan({ a: [], p: [path('steps')], r }, 512);
+  assert.deepEqual(plan.map(c => c.kind), ['road', 'walk', 'steps']);
+  assert.equal(plan[0].width, roadPaths(r).find(p => p.k === 'road').w * 2);
 });

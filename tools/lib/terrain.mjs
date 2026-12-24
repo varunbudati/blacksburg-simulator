@@ -241,28 +241,18 @@ export function toCm(h, originElevM) {
   return v;
 }
 
+// Saves the grids, and removes the files of tiles that are no longer baked.
 export function terrainStage(tiff, wide = null, g = G) {
   const keys = bakedKeys(config);
   const grid = terrainGrid(tiff, g, GRID_FILE, grid => easeEdges(grid, g, keys));
   if (wide) terrainGrid(wide, farGridFromConfig(config), FAR_GRID_FILE);
   const originElevM = originElevation(grid, g);
-  const m = g.samplesPerTile;
   mkdirSync(`${DATA}t`, { recursive: true });
   const baked = new Set(keys);
   for (const f of readdirSync(`${DATA}t`)) {
     const key = f.match(/^(-?\d+_-?\d+)\.(h\.bin|json)$/)?.[1];
     if (key && !baked.has(key)) rmSync(`${DATA}t/${f}`);
   }
-  for (const key of keys) {
-    const [tx, tz] = key.split('_').map(Number);
-    const c0 = g.tileStartCol(tx);
-    const r0 = g.tileStartRow(tz);
-    const out = new Int16Array(m * m);
-    for (let j = 0; j < m; j++) {
-      for (let i = 0; i < m; i++) out[j * m + i] = toCm(grid[(r0 + g.stride * j) * g.width + c0 + g.stride * i], originElevM);
-    }
-    writeFileSync(`${DATA}t/${key}.h.bin`, new Uint8Array(out.buffer));
-  }
-  console.log(`terrain: origin elevation ${originElevM} m, ${keys.length} tiles written`);
+  console.log(`terrain: origin elevation ${originElevM} m; the world stage writes the ${keys.length} height files, under the roads' shaping`);
   return originElevM;
 }

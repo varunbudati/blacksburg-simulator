@@ -3,6 +3,7 @@
 import { wallSpans, passageParts } from './tiledata.js';
 import { pointInRings } from './poly.js';
 import { tileOrigin, TILE_SIZE, CLIP_MARGIN } from './tilegrid.js';
+import { FLAG, WALK_FLAG, decodeRoads, underDecks } from './road.js';
 
 const PASSES = 2;        // resolveCircle sweeps the walls this many times, so a corner of two walls settles
 const RING_STEP = 0.75;  // findOpenGround: spacing of its search rings, and of its steps toward the target
@@ -141,10 +142,17 @@ export function recoverPoint(x, z, r, { inside, wallSets, ring = null }) {
   return findOpenGround(x, z, blocked, 0, 0);
 }
 
+// The underDecks of a tile's `r`, or false where it has no deck, which is told without decoding.
+function decksOf(r, tx, tz) {
+  const some = r?.e?.some((e) => e.f & FLAG.BRIDGE) || r?.w?.some((w) => w.f & WALK_FLAG.DECK) || r?.j?.some((j) => j.d);
+  return some ? underDecks(decodeRoads(r, tx, tz)) : false;
+}
+
 // The wall array of one tile, from its building records and its JSON. Buildings: every ring's un-raised spans plus the
 // side walls and end walls of each passage. Water: the outer ring's edges, except those that lie on the tile's clip rectangle, which
 // clipping made and which are not shores. Water coordinates are decimetres from the tile corner; the clip rectangle is the
-// tile plus the bake's margin: CLIP_LO..CLIP_HI.
+// tile plus the bake's margin: CLIP_LO..CLIP_HI. Where a shore runs under a deck of the tile's roads it is left out too:
+// roadRails has it, for walkers below the deck only.
 const CLIP_LO = -CLIP_MARGIN * 10, CLIP_HI = (TILE_SIZE + CLIP_MARGIN) * 10;
 // With `boom`, rings marked `low` (waist-high walls) are left out: those are the walls the camera's boom meets.
 export function buildTileWalls(records, json, tx, tz, { boom = false } = {}) {
@@ -164,13 +172,23 @@ export function buildTileWalls(records, json, tx, tz, { boom = false } = {}) {
     }
   }
   const [ox, oz] = tileOrigin(tx, tz);
+  let under; // of the tile's decks, looked up only when there is water
   for (const area of (json && json.a) || []) {
     if (area.k !== 'water' || !area.r || !area.r[0]) continue;
     const f = area.r[0];
     for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) {
       const ax = f[j], az = f[j + 1], bx = f[i], bz = f[i + 1];
       const onClip = (ax === CLIP_LO && bx === CLIP_LO) || (ax === CLIP_HI && bx === CLIP_HI) || (az === CLIP_LO && bz === CLIP_LO) || (az === CLIP_HI && bz === CLIP_HI);
-      if (!onClip) add(ox + ax / 10, oz + az / 10, ox + bx / 10, oz + bz / 10);
+      if (onClip) continue;
+      const x0 = ox + ax / 10, z0 = oz + az / 10, x1 = ox + bx / 10, z1 = oz + bz / 10;
+      under ??= decksOf(json.r, tx, tz);
+      let t = 0;
+      for (const [t0, t1] of under ? under(x0, z0, x1, z1) : []) {
+        if (t0 > t) add(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, x0 + (x1 - x0) * t0, z0 + (z1 - z0) * t0);
+        t = t1;
+      }
+      if (t === 0) add(x0, z0, x1, z1);
+      else if (t < 1) add(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, x1, z1);
     }
   }
   return Float32Array.from(out);

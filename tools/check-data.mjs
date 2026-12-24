@@ -7,6 +7,8 @@ import { buildingHeight, onPlainGround } from './lib/classify.mjs';
 import { HOMES, personal } from './lib/names.mjs';
 import { bakedKeys, farRange } from './lib/area.mjs';
 import { tileKey } from '../src/shared/tilegrid.js';
+import { SURFACE, decodeRoads, roadPaths } from '../src/shared/road.js';
+import { coverRoads, measureRoads } from './lib/roads/check.mjs';
 import { G, config } from './lib/terrain.mjs';
 
 const DATA = fileURLToPath(new URL('../public/data/', import.meta.url));
@@ -147,6 +149,8 @@ if (existsSync(`${DATA}far.bin`)) {
 // the homes whose name the map gives for a public place; a new one is looked at before it is added
 const namedHomes = new Set(config.namedHomes);
 const jsonTiles = new Map();
+const CODES = new Set(Object.values(SURFACE)); // what a junction or a walk may be made of
+const decoded = []; // [key, the tile's roads]
 let allBuildings = 0, namedCount = 0, treeCount = 0, pathCount = 0, areaCount = 0;
 const buildingsById = new Map();
 const sourceCounts = { tag: 0, levels: 0, kind: 0, area: 0 };
@@ -168,7 +172,7 @@ for (const k of keys) {
   const [tx, tz] = k.split('_').map(Number);
   const mt = manifest.tiles[k];
   if (!mt || mt.b !== t.b.length || mt.p !== t.p.length || mt.a !== t.a.length || mt.t !== t.t.length / 4) fail(`manifest counts for ${k} do not match ${k}.json`);
-  if (Object.keys(t).join() !== 'v,b,p,a,t') fail(`${k}.json keys are not v,b,p,a,t`);
+  if (!['v,b,p,a,t', 'v,b,p,a,t,r'].includes(Object.keys(t).join())) fail(`${k}.json keys are not v,b,p,a,t and then r where it has roads`);
   if (t.t.length % 4) fail(`${k}.json tree list is not a multiple of 4`);
   treeCount += t.t.length / 4;
   if (t.t.length / 4 > 1200) fail(`${k}.json has ${t.t.length / 4} trees, over the 1,200 limit`);
@@ -176,7 +180,7 @@ for (const k of keys) {
     if (!(t.t[i] >= 0 && t.t[i] <= 2559 && t.t[i + 1] >= 0 && t.t[i + 1] <= 2559)) { fail(`${k}.json tree at ${t.t[i]}, ${t.t[i + 1]} is outside 0..2559`); break; }
   }
   // no trunk stands in the carriageway of a town street: 0.75 m in from the edge of a road of up to 8 m
-  const streets = t.p.filter((p) => p.k === 'road' && p.w <= 8);
+  const streets = [...t.p, ...(t.r ? roadPaths(t.r) : [])].filter((p) => p.k === 'road' && p.w <= 8);
   for (let i = 0; i < t.t.length; i += 4) {
     const x = t.t[i], z = t.t[i + 1];
     // decimetres; a centimetre to spare for the rounding of both
@@ -186,6 +190,16 @@ for (const k of keys) {
   areaCount += t.a.length;
   checkPaths(`${k}.json`, t.p);
   checkPlain(`${k}.json`, t.p, tx * config.tileSize, tz * config.tileSize);
+  if (t.r) {
+    // the version of the record the game reads
+    if (t.r.v !== 1) fail(`${k}.json roads are version ${t.r.v}, expected 1`);
+    try {
+      decoded.push([k, decodeRoads(t.r, tx, tz)]);
+      const odd = [...decoded.at(-1)[1].polys, ...decoded.at(-1)[1].walks].find((s) => !CODES.has(s.c));
+      if (odd) fail(`${k}.json has a junction or walk with surface code ${odd.c}`);
+      checkPlain(`${k}.json road or walk`, roadPaths(t.r), tx * config.tileSize, tz * config.tileSize);
+    } catch (e) { fail(`${k}.json roads cannot be read: ${e.message}`); }
+  }
   checkPlainAreas(`${k}.json`, t.a, tx * config.tileSize, tz * config.tileSize);
   const boxesHere = [];
   for (const b of t.b) {
@@ -283,6 +297,50 @@ if (existsSync(`${DATA}far.bin`)) {
   }
   if (arrays.cover.length !== G.farNx * G.farNz) fail('far.bin cover has the wrong size');
   else if (new Set(arrays.cover).size < 2) fail('far.bin cover is all one class');
+}
+// roads: the graph, what the records say about the ground, and the counts that must not grow
+const GRAPH = `${DATA}roads.graph.json`;
+if (manifest.roads || decoded.length || existsSync(GRAPH)) {
+  const graph = existsSync(GRAPH) ? JSON.parse(readFileSync(GRAPH, 'utf8')) : null;
+  if (!graph) fail('roads.graph.json is missing');
+  if (!decoded.length) fail('no tile has roads');
+  const edges = graph ? graph.e.length / 9 : 0;
+  let km = 0;
+  for (let i = 0; i < edges; i++) km += graph.e[9 * i + 2] / 10000;
+  const [shortest, longest] = expect.roadKm;
+  if (graph && (km < shortest || km > longest)) fail(`${km.toFixed(0)} km of road, expected ${shortest} to ${longest}`);
+  const all = { edges: [], polys: [], walks: [] };
+  for (const [k, roads] of decoded) {
+    const unknown = graph && roads.edges.find((e) => !(e.id >= 0 && e.id < edges));
+    if (unknown) fail(`${k}.json names edge ${unknown.id}, which the graph does not have`);
+    for (const part of Object.keys(all)) for (const item of roads[part]) all[part].push(item);
+  }
+  const lost = graph ? coverRoads(all, graph, new Set(keys), config.tileSize) : [];
+  if (lost.length) fail(`${lost.length} edges of the graph are not all in the tile records, first edge ${lost[0].edge} at ${lost[0].x.toFixed(0)}, ${lost[0].z.toFixed(0)} (${lost[0].by.toFixed(0)} m)`);
+  const fallbacks = manifest.roads?.fallbacks;
+  if (!(fallbacks >= 0)) fail('manifest.json does not say how many junctions fell back to plain asphalt');
+  const found = measureRoads(all, tiles, config);
+  const ceilings = [
+    ['fallbacks', 'junctions of plain asphalt', fallbacks, expect.fallbacks],
+    ['polys', 'places where the ground is over a junction', found.polys, expect.groundOverJunction],
+    ['feet', 'skirt feet over the ground', found.feet, expect.feetOverGround],
+    ['road', 'steps too high beside a road', found.road, expect.steps?.road],
+    ['walk', 'steps too high behind a walk', found.walk, expect.steps?.walk],
+    ['junction', 'steps too high beside a junction', found.junction, expect.steps?.junction],
+    ['wide', 'skirts at their widest', found.wide, expect.skirtsAtLimit],
+    ['bare', 'stretches of road with nothing under them', found.bare, expect.bareRoad],
+    ['roadSteps', 'steps along a road', found.roadSteps, expect.roadSteps],
+    ['lotSteps', 'steps where a road meets a car park', found.lotSteps, expect.lotSteps],
+  ];
+  console.log(`roads: ${km.toFixed(0)} km in ${decoded.length} tiles, ${count(all.walks.length)} walk pieces, ${count(all.polys.length)} junction surfaces`);
+  for (const [, name, value, most] of ceilings) {
+    const list = Array.isArray(value) ? value : null, n = list ? list.length : value;
+    const worst = list?.slice().sort((a, b) => b.by - a.by).slice(0, 5).map((v) => `${v.x.toFixed(0)}, ${v.z.toFixed(0)} by ${v.by.toFixed(2)}`);
+    console.log(`  ${name}: ${n} (at most ${most})${worst?.length ? `, worst at ${worst.join('; ')}` : ''}`);
+    // without its ceiling a count would pass whatever it is
+    if (!(most >= 0)) fail(`world.config.json has no ceiling for ${name}`);
+    else if (n > most) fail(`${n} ${name}, expected at most ${most}`);
+  }
 }
 if (!manifest.osmBase) fail('manifest.json has no osmBase');
 const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).', 'Building heights: Town of Blacksburg (CC0)'];

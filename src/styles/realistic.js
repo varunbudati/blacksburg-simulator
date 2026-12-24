@@ -37,6 +37,10 @@ export default {
     vein: '#8a7570', memorialWood: '#b86f30', memorialBronze: '#2e3033', memorialGlass: '#2b333b',
   },
   muntins: '#bdb8aa',
+  // the parts of a road that the ground has no colour for: a concrete carriageway, the kerb stones, a bridge's concrete,
+  // the loose stone of a gravel way
+  // and the paint, which is never pure white or yellow
+  roadParts: { concrete: '#7b7871', kerb: '#aaa69b', deck: '#948d7c', gravel: '#8a7e6a', paint: '#cfcdc4', paintYellow: '#c9992f' },
   foliage: { leaf: ['#5d7e33', '#537430', '#698639'], warm: ['#b9821f', '#a8561c', '#85392a'], needle: '#32472f', bark: '#60574e' },
   // Lists are [colour, weight]: a building takes one of them by its id, the heavier ones more often.
   materials: {

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { makeStore } from '../../src/world/store.js';
 import { TileStreamer } from '../../src/world/streamer.js';
+import { roadsLayer } from '../../src/world/roads.js';
+import { FLAG } from '../../src/shared/road.js';
 
 const FAR_N = 33;
 const manifest = { tileSize: 256, nearStep: 4, farStep: 16, tileRange: { tx0: 0, tz0: 0, tx1: 1, tz1: 0 }, bakedAt: 't' };
@@ -223,4 +225,70 @@ test('settled waits for the far land', async () => {
   for (let i = 0; i < 100 && !streamer.far.complete; i++) streamer.update(10, 10);
   await new Promise(r => setTimeout(r, 1));
   assert.equal(done, true);
+});
+
+test('what a layer makes ready in pieces is done over frames, before any layer builds', async () => {
+  const seen = [];
+  const wait = () => { const t = performance.now(); while (performance.now() - t < 5); };
+  const layers = [
+    { name: 'first', build: t => { if (t.key === '0_0') seen.push('build'); return new THREE.Object3D(); }, dispose() {} },
+    { name: 'last', build: () => new THREE.Object3D(), dispose() {}, *preparing(t) { for (let i = 0; i < 3; i++) { wait(); if (t.key === '0_0') seen.push(i); yield; } } },
+  ];
+  const streamer = new TileStreamer({ store: makeWorld(), scene, quality: { nearRadius: 0 }, layers });
+  const ready = streamer.ensureNear(10, 10);
+  assert.ok(await run(streamer, ready));
+  assert.deepEqual(seen, [0, 1, 2, 'build']);
+});
+
+test('a layer that throws while preparing is the one that is named', async () => {
+  const said = [], errors = console.error;
+  console.error = (...args) => said.push(args[0]);
+  try {
+    const layers = [
+      { name: 'terrain', build: () => new THREE.Object3D(), dispose() {} },
+      { name: 'roads', preparing: function* () { yield; throw new Error('boom'); }, build: () => new THREE.Object3D(), dispose() {} },
+    ];
+    const streamer = new TileStreamer({ store: single(), scene, quality: { nearRadius: 1 }, layers });
+    assert.ok(await run(streamer, streamer.ensureNear(10, 10)), 'ensureNear resolved');
+    assert.deepEqual(said, ['tile 0_0: layer roads failed']);
+  } finally { console.error = errors; }
+});
+
+// A road record that cannot be read: an edge without its points, on a bridge (the walls read it first) and on the ground.
+for (const [what, edge] of [['road', { i: 0 }], ['bridge', { i: 0, f: FLAG.BRIDGE }]]) {
+  test(`a bad ${what} record drops only the roads of its tile, with one warning`, async () => {
+    const store = single(), warned = [], failed = [], warn = console.warn;
+    const json = { a: [{ k: 'water', r: [[0, 0, 100, 0, 100, 100]] }], p: [], b: [], r: { v: 1, e: [edge] } };
+    store.fetchTile = async () => ({ heights: new Int16Array(65 * 65), json });
+    console.warn = (...args) => warned.push(args[0]);
+    try {
+      const layers = [{ name: 'terrain', build: () => new THREE.Object3D(), dispose() {} }, roadsLayer({ heightAt: store.heightAt, material: null })];
+      const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers, onTileFailed: (k) => failed.push(k) });
+      assert.ok(await run(streamer, streamer.ensureNear(10, 10)), 'ensureNear resolved');
+      assert.deepEqual(failed, []);
+      assert.equal(streamer.tileState(10, 10), 'ready');
+      const tile = store.tile('0_0');
+      assert.equal(tile.roads, undefined);
+      assert.equal(tile.roadSurface, undefined);
+      assert.ok(tile.walls.length >= 12, 'the shore is whole');
+      assert.deepEqual(warned, ['tile 0_0: bad roads record, the tile is shown without its roads']);
+    } finally { console.warn = warn; }
+  });
+}
+
+test('a tile that fails without its roads too is reported with both errors', async () => {
+  const store = single(), said = [], errors = console.error;
+  store.fetchTile = async () => ({ heights: new Int16Array(65 * 65), json: { a: [], p: [], b: [], r: { v: 1, e: [] } } });
+  console.error = (...args) => said.push(args.map(a => a.message ?? a));
+  try {
+    let tries = 0;
+    const layers = [
+      { name: 'terrain', prepare() { throw new Error(tries++ ? 'second fault' : 'first fault'); }, build: () => new THREE.Object3D(), dispose() {} },
+      { name: 'roads', forsake: json => !!json?.r && delete json.r, build: () => new THREE.Object3D(), dispose() {} },
+    ];
+    const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers });
+    assert.ok(await run(streamer, streamer.ensureNear(10, 10)), 'ensureNear resolved');
+    assert.equal(streamer.tileState(10, 10), 'failed');
+    assert.deepEqual(said, [['tile 0_0: could not be prepared', 'second fault', 'also without its roads, which had failed with', 'first fault']]);
+  } finally { console.error = errors; }
 });

@@ -24,6 +24,15 @@ function boxOf(f) {
 }
 const rectOf = (tx, tz) => ({ minX: tx * SIZE - MARGIN, maxX: (tx + 1) * SIZE + MARGIN, minZ: tz * SIZE - MARGIN, maxZ: (tz + 1) * SIZE + MARGIN });
 
+// A tile's own nodes of the lattice, which covers the baked rectangle row by row.
+function tileHeights(lattice, tx, tz) {
+  const step = config.nearStep, side = SIZE / step, nx = (tx1 - tx0 + 1) * side + 1;
+  const i0 = (tx - tx0) * side, j0 = (tz - tz0) * side;
+  const out = new Int16Array((side + 1) ** 2);
+  for (let j = 0; j <= side; j++) out.set(lattice.subarray((j0 + j) * nx + i0, (j0 + j) * nx + i0 + side + 1), j * (side + 1));
+  return out;
+}
+
 let memo = null;
 let memoFor = null;
 
@@ -33,7 +42,7 @@ export function emitTiles(model) {
   const tiles = new Map();
   for (const key of bakedKeys(config)) {
     const [tx, tz] = key.split('_').map(Number);
-    tiles.set(key, { tx, tz, b: [], p: [], a: [], t: [] });
+    tiles.set(key, { tx, tz, b: [], p: [], a: [], t: [], r: model.roadTiles?.get(key), h: model.lattice && tileHeights(model.lattice, tx, tz) });
   }
   // the overview holds what some baked tile holds
   const shown = new Set();
@@ -119,16 +128,30 @@ export function emitTiles(model) {
     return out;
   };
   const overview = { v: 1, b: [], p: [], a: [] };
+  // true when some baked tile would hold a piece of the line
+  const held = (f) => {
+    const [a0, a1, b0, b1] = tileSpan(boxOf(f));
+    for (let tz = b0; tz <= b1; tz++) {
+      for (let tx = a0; tx <= a1; tx++) if (tiles.has(tileKey(tx, tz)) && clipLineToRect(f, rectOf(tx, tz)).length) return true;
+    }
+    return false;
+  };
   for (const b of model.buildings) {
     if (!shown.has(b)) continue;
     const r = w(simplifyDP(b.rings[0], 2, true));
     overview.b.push(r.length >= 6 ? r : w(b.rings[0]));
   }
-  for (const p of model.paths) {
-    if (!shown.has(p)) continue;
+  // whole lines, though a walk has taken a stretch of one out of its tiles
+  for (const p of model.mapPaths ?? model.paths) {
+    if (model.mapPaths ? !held(p.pts) : !shown.has(p)) continue;
     if (p.k !== 'road' && p.k !== 'mall' && !(p.k === 'walk' && pathLength(p.pts) > 40)) continue;
     const pts = w(p.pts);
     if (pts.length >= 4) overview.p.push({ k: p.k, pts });
+  }
+  // roads by class, from the edges of the road build
+  for (const e of model.overviewRoads ?? []) {
+    const pts = w(e.pts);
+    if (pts.length >= 4 && held(e.pts)) overview.p.push({ k: 'road', c: e.c, pts });
   }
   for (const a of model.areas) {
     if (!shown.has(a)) continue;
@@ -141,7 +164,7 @@ export function emitTiles(model) {
   }
   const overviewText = JSON.stringify(overview);
   memoFor = model;
-  memo = { tiles, totals, overview: overviewText, overviewBytes: Buffer.byteLength(overviewText) };
+  memo = { tiles, totals, graph: model.graph && JSON.stringify(model.graph), overview: overviewText, overviewBytes: Buffer.byteLength(overviewText) };
   return memo;
 }
 
@@ -153,7 +176,10 @@ function pathLength(f) {
 
 export function writeTiles(out) {
   for (const [key, t] of out.tiles) {
-    writeFileSync(`${DATA}t/${key}.json`, JSON.stringify({ v: 1, b: t.b, p: t.p, a: t.a, t: t.t }));
+    writeFileSync(`${DATA}t/${key}.json`, JSON.stringify({ v: 1, b: t.b, p: t.p, a: t.a, t: t.t, ...(t.r ? { r: t.r } : {}) }));
+    // the ground as the roads left it; the far stage and every height of the model read the same lattice
+    if (t.h) writeFileSync(`${DATA}t/${key}.h.bin`, new Uint8Array(t.h.buffer));
   }
+  if (out.graph) writeFileSync(`${DATA}roads.graph.json`, out.graph);
   writeFileSync(`${DATA}overview.json`, out.overview);
 }

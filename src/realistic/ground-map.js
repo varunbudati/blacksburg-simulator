@@ -4,6 +4,7 @@
 import { MAP_PX, MAP_BLEED, FIELDS, FIELD_RANGE, fieldByte } from './layout.js';
 import { pointInRing, pointInRings, passageReach } from '../shared/poly.js';
 import { TILE_SIZE } from '../shared/tilegrid.js';
+import { roadPaths } from '../shared/road.js';
 
 const SIZE = MAP_PX + 2 * MAP_BLEED; // one pixel a metre
 const AREA_FIELD = { wood: 'wood', pitch: 'pitch', parking: 'lot', paving: 'paving', water: 'water' };
@@ -165,7 +166,7 @@ export function groundMap(tiles, tx, tz, { plain = [] } = {}) {
   for (const [name, list] of Object.entries(areas)) areaField(fieldOf(name), list);
 
   for (const tile of near) {
-    for (const path of tile.json.p || []) {
+    for (const path of [...(tile.json.p || []), ...roadPaths(tile.json.r, { cut: true })]) {
       const name = PATH_FIELD[path.k];
       if (!name) continue;
       const field = fieldOf(name), half = (name === 'walk' ? Math.max(path.w, WALK_MIN) : path.w) / 2;

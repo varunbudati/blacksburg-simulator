@@ -5,6 +5,7 @@
 // beyond every tile edge (the tile JSON carries an 8 m margin for this), and terrain.js insets the texture coordinates
 // to match, so no line shows where two tiles meet.
 import { AREA_ORDER } from './store.js';
+import { roadPaths } from '../shared/road.js';
 
 export const BLEED = 4;                                          // pixels beyond each tile edge
 export const PATH_ORDER = ['stream', 'road', 'mall', 'walk', 'steps'];  // painted in this order, over the areas
@@ -24,7 +25,8 @@ export function paintPlan(tileJson, px) {
     const rank = AREA_ORDER.indexOf(a.k);
     if (rank >= 0) fills.push({ rank, cmd: { kind: a.k, type: 'fill', rings: a.r.map(scale), points: null, width: 0 } });
   }
-  for (const p of tileJson.p || []) {
+  // streets and their walks come in the road record: their colour lies under the mesh, for soft edges and as a fallback
+  for (const p of [...(tileJson.p || []), ...roadPaths(tileJson.r)]) {
     const rank = PATH_ORDER.indexOf(p.k);
     if (rank >= 0) strokes.push({ rank, cmd: { kind: p.k, type: 'stroke', rings: null, points: scale(p.pts), width: Math.max(1, p.w * px / 256) } });
   }

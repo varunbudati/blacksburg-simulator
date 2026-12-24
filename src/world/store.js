@@ -2,16 +2,36 @@
 //
 // makeStore(manifest, farPack) builds the store from the parsed manifest and the coarse pack. loadWorld(baseUrl) is the
 // thin wrapper that fetches both and adds fetchTile(key, signal), which the streamer uses to download tile heights, and
-// fetchOverview() for the map. A request that stops sending bytes is given up: every failed one carries `download: true`,
+// fetchOverview() for the map and fetchRoads() for the road graph. A request that stops sending bytes is given up: every failed one carries `download: true`,
 // and one given up for that reason `stalled: true` too.
 import { readPack } from '../shared/binpack.js';
 import { latticeHeight } from '../shared/heightfield.js';
 import { pointInRings, pointInside } from '../shared/poly.js';
 import { ceilingAt, BAND_REACH } from '../shared/tiledata.js';
+import { MOVE } from '../shared/move.js';
 import { tileOf, tileKey, parseKey, inRange, tileOrigin, TILE_SIZE } from '../shared/tilegrid.js';
+import { RAIL, knownRoads } from '../shared/road.js';
 
 const NEAR_N = 65; // heights per side of a tile: 64 cells of 4 m, plus the shared edge
 export const IDLE_LIMIT_MS = 20_000; // how long a request may go without a byte: a slow connection may take longer in all
+const PARAPET = 0.9; // how high road-mesh.js draws a deck's parapet
+
+// A deck parapet among a tile's rails is a low wall to the camera; piers and shores, which hold everything below them,
+// are not. The rails of one set run end to end, so its ring goes along them and back, and has no inside.
+const parapets = new WeakMap(); // set -> the ring, with the `top` the camera looks over
+function parapetOf(set) {
+  if (!Number.isFinite(set.y0)) return null;
+  let ring = parapets.get(set);
+  if (!ring) {
+    const w = set.walls;
+    ring = [w[0], w[1]];
+    for (let i = 0; i < w.length; i += 4) ring.push(w[i + 2], w[i + 3]);
+    for (let i = w.length - 4; i > 0; i -= 4) ring.push(w[i], w[i + 1]);
+    ring.top = set.y1 - RAIL.above + PARAPET;
+    parapets.set(set, ring);
+  }
+  return ring;
+}
 
 // Land-cover kinds by the class number in far.bin's `cover` array.
 export const COVER_KINDS = ['grass', 'wood', 'water', 'pitch', 'paving', 'parking', 'building'];
@@ -83,6 +103,7 @@ export function makeStore(manifest, farPack) {
   const around = { tx: NaN, tz: NaN, version: -1, tiles: [], walls: [] };
   const surfaces = []; // filled afresh by surfacesNear
   const boomWalls = []; // and this by boomWallsNear
+  const railed = []; // and this by wallsNear, where a tile has rails
   const low = []; // and this by lowNear
   const nearTiles = (x, z) => {
     const tx = Math.floor(x / tileSize), tz = Math.floor(z / tileSize);
@@ -97,15 +118,38 @@ export function makeStore(manifest, farPack) {
   };
 
   // The wall arrays of the 3 x 3 tiles around a point. A tile whose walls were replaced since the lookup is picked up.
-  const wallsNear = (x, z) => {
+  // With the height `y` of the feet, also the rails that hold it (`ranged` of a tile: deck parapets, piers and shores
+  // under a deck, see roadRails). The list is reused.
+  const wallsNear = (x, z, y) => {
     const a = nearTiles(x, z);
     for (let i = 0; i < a.tiles.length; i++) { const w = a.tiles[i].walls || EMPTY; if (w !== a.walls[i]) a.walls[i] = w; }
-    return a.walls;
+    return withRails(a.tiles, a.walls, railed, y);
+  };
+
+  // `walls`, or, where rails hold `y`, a copy of it in `into` with them added. Parapets no higher than `over` are left out.
+  const withRails = (near, walls, into, y, over = -Infinity) => {
+    let out = walls;
+    for (let i = 0; i < near.length; i++) {
+      const list = near[i].ranged;
+      if (!list) continue;
+      for (let k = 0; k < list.length; k++) {
+        if (!(y >= list[k].y0 && y <= list[k].y1)) continue;
+        if (parapetOf(list[k])?.top <= over) continue;
+        if (out === walls && walls !== into) {
+          into.length = walls.length;
+          for (let n = 0; n < walls.length; n++) into[n] = walls[n];
+        }
+        out = into;
+        into.push(list[k].walls);
+      }
+    }
+    return out;
   };
 
   // The same without the low walls, which the camera looks over. A low wall with `from` is only low to a player at that
-  // height `y` or above: from further below it is in this list too. The list is reused: read it before the next call.
-  const boomWallsNear = (x, z, y) => {
+  // height `y` or above: from further below it is in this list too. A deck's parapet is left out too, unless its top is
+  // over `over`, the highest the camera can clear there. The list is reused: read it before the next call.
+  const boomWallsNear = (x, z, y, over = Infinity) => {
     const a = nearTiles(x, z);
     boomWalls.length = a.tiles.length;
     for (let i = 0; i < a.tiles.length; i++) boomWalls[i] = a.tiles[i].boomWalls || a.tiles[i].walls || EMPTY;
@@ -113,22 +157,25 @@ export function makeStore(manifest, farPack) {
       const list = a.tiles[i].fromWalls;
       if (list) for (let k = 0; k < list.length; k++) if (y < list[k].from) boomWalls.push(list[k].walls);
     }
-    return boomWalls;
+    return withRails(a.tiles, boomWalls, boomWalls, y, over);
   };
 
   // The low wall rings of the 3 x 3 tiles around a point, each with its `top`, without those that are not low from the
-  // height `y`. The list is reused.
+  // height `y`, and the parapets of the deck that `y` is on. The list is reused.
   const lowNear = (x, z, y) => {
     const a = nearTiles(x, z);
     low.length = 0;
     for (let i = 0; i < a.tiles.length; i++) {
       const list = a.tiles[i].low;
       if (list) for (let k = 0; k < list.length; k++) if (!(y < list[k].from)) low.push(list[k]);
+      const rails = a.tiles[i].ranged;
+      if (rails) for (let k = 0; k < rails.length; k++) if (y >= rails[k].y0 && y <= rails[k].y1 && parapetOf(rails[k])) low.push(parapetOf(rails[k]));
     }
     return low;
   };
 
-  // The walkable decks and ramps under or over a point, from the 3 x 3 tiles around it (landmarks put them there). One
+  // The walkable decks, ramps and roads under or over a point, from the 3 x 3 tiles around it (landmarks and the road
+  // layer put them there; a tile's roads are one surface, `roadSurface`). One
   // that carries its `box` ([minX, minZ, maxX, maxZ]) is left out when the point is outside it. The list is reused: read
   // it before the next call.
   const surfacesNear = (x, z) => {
@@ -142,6 +189,8 @@ export function makeStore(manifest, farPack) {
           if (!b || (x >= b[0] && z >= b[1] && x <= b[2] && z <= b[3])) surfaces.push(list[k]);
         }
       }
+      const road = a.tiles[i].roadSurface;
+      if (road && x >= road.box.minX && z >= road.box.minZ && x <= road.box.maxX && z <= road.box.maxZ) surfaces.push(road);
     }
     return surfaces;
   };
@@ -168,8 +217,24 @@ export function makeStore(manifest, farPack) {
     return c.list;
   };
 
-  // The highest passage ceiling over the point among the records of the 3 x 3 tiles, or null.
-  const ceilingAtPoint = (x, z) => {
+  // The ceiling over the point, or null: the highest passage ceiling among the records of the 3 x 3 tiles, and, for feet
+  // at `y`, the underside of a road deck more than DECK.head over them, whichever is lower.
+  const DECK = { thick: 1, head: 1 };
+  const underside = (a, x, z, y) => {
+    let low = null;
+    for (let i = 0; i < a.tiles.length; i++) {
+      const road = a.tiles[i].roadSurface;
+      if (!road) continue;
+      // from the top down, past what is over the deck
+      for (let n = 0, maxY = Infinity; n < 4 && road.heightAt(x, z, maxY) > y + DECK.head; n++) {
+        const hit = road.at(x, z, maxY);
+        if (hit.kind === 'deck' && (low === null || hit.h - DECK.thick < low)) low = hit.h - DECK.thick;
+        maxY = hit.h - 0.5;
+      }
+    }
+    return low;
+  };
+  const ceilingAtPoint = (x, z, y) => {
     const a = nearTiles(x, z);
     let best = null;
     for (let i = 0; i < a.tiles.length; i++) {
@@ -181,6 +246,8 @@ export function makeStore(manifest, farPack) {
         if (c !== null && (best === null || c > best)) best = c;
       }
     }
+    const deck = y === undefined ? null : underside(a, x, z, y);
+    if (deck !== null && (best === null || deck < best)) best = deck;
     return best;
   };
 
@@ -188,14 +255,21 @@ export function makeStore(manifest, farPack) {
   // (rec.solid = { rings, gaps }). `gaps` of the record itself still give the passage ceilings.
   const solid = rec => rec.solid || rec;
 
+  // True where the feet at `y` are on a road deck of this tile; without `y`, where there is one at all, which is where a
+  // jump there lands.
+  const onDeck = (tile, x, z, y) => {
+    const hit = tile.roadSurface?.at(x, z, y === undefined ? Infinity : y + MOVE.STEP_UP);
+    return hit?.kind === 'deck' && !(hit.h < y - MOVE.STEP_UP);
+  };
+
   // True inside a building footprint (not in a passage band) of the 3 x 3 tiles, or inside the outer ring of a water area
-  // of the tile that holds the point. A water island counts: nothing connects it to the shore.
-  const inside = (x, z) => {
+  // of the tile that holds the point, unless on a deck over it. A water island counts: nothing connects it to the shore.
+  const inside = (x, z, y) => {
     const tx = Math.floor(x / tileSize), tz = Math.floor(z / tileSize);
     const own = tiles.get(tileKey(tx, tz));
     if (own && own.json && own.json.a) {
       const lx = (x - tx * tileSize) * 10, lz = (z - tz * tileSize) * 10;
-      for (const area of own.json.a) if (area.k === 'water' && pointInRings([area.r[0]], lx, lz)) return true;
+      for (const area of own.json.a) if (area.k === 'water' && pointInRings([area.r[0]], lx, lz) && !onDeck(own, x, z, y)) return true;
     }
     const a = nearTiles(x, z);
     for (let i = 0; i < a.tiles.length; i++) {
@@ -284,6 +358,7 @@ export function makeStore(manifest, farPack) {
     removeTile: key => { tiles.delete(key); version++; },
     fetchTile: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
     fetchOverview: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
+    fetchRoads: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
   };
 }
 
@@ -365,7 +440,16 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
     if (!json || !Array.isArray(json.b) || !Array.isArray(json.p) || !Array.isArray(json.a)) throw new Error('overview.json: bad json');
     return json;
   };
-  // Both files of a tile, with the same ?v= rule; the tile fails if either does.
+  // The town's road graph (nodes, edges, lane turns and turn restrictions), for what drives on the roads. Nothing asks
+  // for it yet: driving will, so that nobody downloads it before there is something to drive.
+  store.fetchRoads = async () => {
+    const json = JSON.parse(new TextDecoder().decode(await get('roads.graph.json', 'roads.graph.json')));
+    if (!json || json.v !== 1 || !Array.isArray(json.n) || !Array.isArray(json.e)) throw new Error('roads.graph.json: bad json');
+    return json;
+  };
+  // Both files of a tile, with the same ?v= rule; the tile fails if either does. A road record of another version (a page
+  // kept from before an update) is taken out, so that nothing reads it by the wrong rules.
+  let toldOfRoads = false;
   store.fetchTile = async (key, signal) => {
     const [bytes, jsonBytes] = await Promise.all([
       get(`t/${key}.h.bin`, `tile ${key}`, { signal }),
@@ -374,6 +458,11 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
     if (bytes.byteLength !== NEAR_N * NEAR_N * 2) throw new Error(`tile ${key}: wrong size`);
     const json = JSON.parse(new TextDecoder().decode(jsonBytes));
     if (!json || !Array.isArray(json.a) || !Array.isArray(json.p)) throw new Error(`tile ${key}: bad json`);
+    if (!knownRoads(json.r)) {
+      delete json.r;
+      if (!toldOfRoads) console.warn(`tile ${key}: its road record is of a version this page does not know, so roads are not drawn. Reload the page.`);
+      toldOfRoads = true;
+    }
     return { heights: new Int16Array(bytes), json };
   };
   return store;

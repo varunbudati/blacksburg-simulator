@@ -35,15 +35,28 @@ graphics card, so the full run can take half an hour or more.
 ## Bake the map
 
 The baked map data is in the repository, in `public/data/`, so you don't need to bake anything. To bake it again, for
-example after changing `tools/overrides.json`:
+example after changing `tools/overrides.json` or `tools/roads.json`:
 
 ```
 npm run bake -- --stage=all
 npm run check:data
 ```
 
-An override wins over the roof shape: a building listed there is drawn with a flat roof at the height given, so add one
-only where the roof from the scan is wrong.
+An override in `tools/overrides.json` wins over the roof shape: a building listed there is drawn with a flat roof at the
+height given, so add one only where the roof from the scan is wrong.
+
+`tools/roads.json` holds what the map gets wrong or does not say about a road, by the map's way id (`w123`):
+
+- `width` (metres, of the paved road, 3 at least), `lanes` (both directions together), `lines` (`true` or `false`:
+  painted lines) and `surface` (a word the map would use, such as `asphalt`, `concrete`, `brick` or `gravel`).
+- `walk`, for the sidewalks beside the road: `width` (metres; a width the map gives for the walk wins), `surface`
+  (`asphalt`, `concrete`, `brick` or `gravel`; used only where the map names none) and `toWall` (`true`: paved from the
+  road to the walls behind).
+- For a bridge: `lift` (metres to raise it), `dipBelow` (metres to lower the road under it) or `atGrade` (`true`: it is
+  level ground, not a bridge).
+
+Every entry needs a `source` that says how it is known. An entry without one, or with an unknown key, stops the bake
+(keys inside `walk` are not checked), and so does a bridge with too little room under it that the file does not name.
 
 **A new bake downloads today's OpenStreetMap data, so it changes more than your edit.** The downloads are kept in
 `tools/cache/` and used again by later bakes. Add `--refresh` to download again, or `--offline` to download nothing.
@@ -57,18 +70,21 @@ bake to; change them when the area changes.
 
 | Stage | In "all" | What it does | Download, kept in `tools/cache/` |
 |---|---|---|---|
-| `terrain` | yes | ground heights (`--stage=dem` only downloads them) | USGS 3DEP elevation, about 130 MB |
-| `osm` | yes | buildings, paths and land from the map | OpenStreetMap, about 45 MB |
+| `terrain` | yes | the elevation grids; the height files of the tiles are written by `world` (`--stage=dem` only downloads) | USGS 3DEP elevation, about 130 MB |
+| `osm` | yes | buildings, paths, roads, crossings, signals, turn restrictions and land from the map | OpenStreetMap, about 46 MB |
 | `town` | no | `tools/town-heights.json`, which is committed | Town of Blacksburg buildings, about 8 MB |
 | `outlines` | no | the building outlines for the roof tool | none |
 | roofs (`tools/roofs/make.py`) | no | `tools/roofs.json`, which is committed; see [Roof shapes](#roof-shapes) | laser scan, about 2 GB |
-| `world` | yes | the tiles and the overview map | none |
+| `roads` | no | builds the roads and prints a report; writes nothing | none |
+| `world` | yes | the tiles with their roads and final ground heights, the road graph and the overview map | none |
 | `far` | yes | the coarse land and `manifest.json` | none |
 
-`town`, `outlines`, `world` and `far` each build the whole model in memory, which takes about 4.5 GB and from a few
+`town`, `outlines`, `roads`, `world` and `far` each build the whole model in memory, which takes about 4.5 GB and from a few
 minutes to 20 minutes each on a busy computer. If Node runs out of memory, run
 `node --max-old-space-size=8192 tools/bake.mjs --stage=<name>`. The downloads take about 10 minutes, and `tools/cache/`
-grows to about 300 MB. The baked data is about 24 MB.
+grows to about 300 MB. The baked data is about 30 MB. The road graph in it (`roads.graph.json`)
+is made for driving and traffic; the game does not load it yet. A `tools/cache/` from before the roads needs
+`--stage=osm` once.
 
 No names of residents are published. A private home, or a name with a personal title, keeps its name only where the map
 also says it is a public place (a shop, an office, a historic house and so on). `npm run check:data` fails on such a

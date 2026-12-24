@@ -89,7 +89,8 @@ function insideAny(rings, x, z) {
 
 // woods:    [{ rings: [outer, ...holes], leaf? }] flat [x, z, ...] rings in world metres; leaf 0 broadleaf, 1 conifer,
 //           absent means about 1 in 4 conifer by position.
-// blockers: { rings, lines, points }. rings: flat rings, or polygons given as an array of flat rings (outer first, then
+// blockers: { rings, lines, points, taken }. taken: (x, z) => true where no tree may stand.
+// rings: flat rings, or polygons given as an array of flat rings (outer first, then
 //           holes), for buildings and for water, pitch, paving and parking areas; lines: [{ pts, w }] path lines with
 //           their width in metres; points: [[x, z], ...] mapped trees, each keeping 3 m clear.
 // Returns [[x, z, h, kind], ...] sorted by x then z. At most `cap` trees (or `cap("tx_tz")`) per tile of `size` metres, counting the
@@ -115,7 +116,7 @@ export function scatterTrees(woods, blockers, seed = 1, { cap = 1200, reserved =
   const nearSegment = segmentIndex(segs);
   const blocked = (x, z) => {
     for (const poly of polyBoxes.get(`${Math.floor(x / INDEX_CELL)},${Math.floor(z / INDEX_CELL)}`) || []) if (insideAny(poly, x, z)) return true;
-    return nearSegment(x, z);
+    return nearSegment(x, z) || (blockers.taken?.(x, z) ?? false);
   };
 
   // candidates: one per cell, deduplicated across overlapping woods

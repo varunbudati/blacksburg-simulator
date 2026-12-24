@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stepPlayer, MOVE, REST_PHASE, strideAt } from '../../src/shared/move.js';
+import { stepPlayer, groundAt, MOVE, REST_PHASE, strideAt } from '../../src/shared/move.js';
 
 const WIDE = { minX: -1e6, maxX: 1e6, minZ: -1e6, maxZ: 1e6 };
 const flat = (worldBounds = WIDE) => ({ heightAt: () => 0, resolve: (x, z) => [x, z], worldBounds });
@@ -184,4 +184,22 @@ test('walking under a deck stays on the ground', () => {
   const s = run(rest(), intent({ moveZ: 1 }), 2, 1 / 60, env, Math.PI / 2);
   assert.ok(s.x > 5, 'under it');
   assert.equal(s.y, 0);
+});
+
+// A road, a walk or a deck gives its own height under a limit, where a landmark's deck has a ring and a plane.
+test('a surface with heightAt raises the walker, from no higher than a step above its feet', () => {
+  const asked = [];
+  const road = { heightAt: (x, z, maxY) => { asked.push(maxY); return 0.3 <= maxY ? 0.3 : -Infinity; } };
+  const high = { heightAt: (x, z, maxY) => (5 <= maxY ? 5 : -Infinity) };
+  assert.equal(groundAt(0, 0, 0, () => 0, [road, high]), 0.3);
+  assert.deepEqual(asked, [MOVE.STEP_UP]);
+  assert.equal(groundAt(0, 0, Infinity, () => 0, [road, high]), 5);
+  assert.equal(groundAt(0, 0, 0, () => 1, [road]), 1, 'ground over the road wins');
+});
+
+test('the walls and the forbidden places are asked about with the height of the feet', () => {
+  const asked = [];
+  const env = { ...flat(), heightAt: () => 7, resolve: (x, z, r, y) => { asked.push(['resolve', y]); return [x, z]; }, inside: (x, z, y) => { asked.push(['inside', y]); return false; } };
+  stepPlayer({ ...rest(), y: 7 }, intent({ moveZ: 1 }), 0, 1 / 60, env);
+  assert.deepEqual(asked, [['inside', 7], ['resolve', 7], ['inside', 7]]);
 });

@@ -13,6 +13,8 @@ export default {
     paving: '#cfc8bb', parking: '#a9a7a3',
     building: '#9a9187', // the ground under a building, seen on the far terrain
     road: '#9d9c9a', walk: '#dcd3c2', steps: '#cbc3b4', mall: '#d8cdb8', stream: '#7fb0c4',
+    // the parts of a road mesh: road, walk and grass above are its asphalt, walks and verges
+    kerb: '#cfc8bb', concrete: '#c4bfb4', brick: '#c08e76', deck: '#b7b0a2', gravel: '#bcae94', paint: '#f2efe6', paintYellow: '#e6b84a',
     // buildings
     wall: '#9b948a', wallAlt: '#b79f88', wallRose: '#b39791', wallJitter: 0.05,
     roof: '#5f666e', trim: '#e4dccb', base: '#857f76', glass: '#6f8794',

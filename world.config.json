@@ -18,7 +18,7 @@
     "w54789413", "w54789430", "w54789469", "w54789503", "w54789563", "w54789588", "w54789666", "w54790203",
     "w54790358", "w54790384", "w54790404", "w54791027", "w54792056", "w54792102"
   ],
-  "expect": { "heights": [-140, 245], "buildings": [10000, 12300], "roofs": [9600, 11800], "named": 475, "paths": 20600, "areas": 3900, "trees": [190000, 233000], "overviewPaths": 7200, "overviewAreas": 1900, "osmBuildings": 10000, "tiles": 1078 },
+  "expect": { "heights": [-140, 245], "buildings": [10000, 12300], "roofs": [9600, 11800], "named": 475, "paths": 11600, "areas": 3900, "trees": [190000, 233000], "overviewPaths": 7200, "overviewAreas": 1900, "osmBuildings": 10000, "tiles": 1078, "crossingNodes": 1000, "roadKm": [600, 950], "fallbacks": 30, "groundOverJunction": 18, "feetOverGround": 270, "steps": { "road": 35, "walk": 14, "junction": 60 }, "skirtsAtLimit": 290, "bareRoad": 35, "roadSteps": 30, "lotSteps": 25 },
   "campus": [-600, -660, 330, -660, 400, -300, 520, 0, 520, 250, 440, 500, 440, 900, 500, 1280, -1024, 1280, -1024, -400, -600, -400],
   "noRoof": ["r1074686", "w49151374", "r2417911"],
   "plainGround": [

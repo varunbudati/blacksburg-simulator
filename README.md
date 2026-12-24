@@ -3,7 +3,7 @@
 An open, community-built 3D simulator of Blacksburg, Virginia and the Virginia Tech campus that runs in the browser.
 It starts with campus and grows to cover the whole town. Walk the Drillfield, head down Main Street, and add the Hokie traditions you care about.
 
-> **Status:** All of Blacksburg can be walked at https://varunbudati.github.io/blacksburg-simulator/ on a computer or a phone: every street, hill and building inside the town limits and 300 m past them. Burruss Hall and the War Memorial are modelled by hand; the other buildings are generated from map data, with heights and roof shapes from a public laser scan and the Town of Blacksburg's building list. The start screen also offers a Realistic look, with an afternoon sun that casts shadows, textured ground, leafy trees, a clouded sky, materials, windows, doors and porches on the generated buildings, and Burruss Hall and the War Memorial in stone, wood and glass with more detail. The details of the generated buildings are chosen by rule rather than surveyed, and the wooded hills on the horizon are invented scenery; Classic stays the default. Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Status:** All of Blacksburg can be walked at https://varunbudati.github.io/blacksburg-simulator/ on a computer or a phone: every street, hill and building inside the town limits and 300 m past them. Burruss Hall and the War Memorial are modelled by hand; the other buildings are generated from map data, with heights and roof shapes from a public laser scan and the Town of Blacksburg's building list. The streets have lanes, junctions, road markings and bridges, and kerbed sidewalks beside many of them. The start screen also offers a Realistic look, with an afternoon sun that casts shadows, textured ground, leafy trees, a clouded sky, materials, windows, doors and porches on the generated buildings, and Burruss Hall and the War Memorial in stone, wood and glass with more detail. The details of the generated buildings are chosen by rule rather than surveyed, and the wooded hills on the horizon are invented scenery; Classic stays the default. Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > Unofficial fan project. Not affiliated with or endorsed by Virginia Tech.
 
@@ -16,10 +16,11 @@ It starts with campus and grows to cover the whole town. Walk the Drillfield, he
 
 ## The area and what is not exact
 
-The detailed map is 1,078 square tiles of 256 m: every tile within 300 m of the town boundary. They hold about 11,200 buildings, about 10,400 of them with a roof shape from the laser scan. The hills go on for at least 2 km past the rectangle that holds them, as land only. The website is about 26 MB, of which a first visit loads about 7 MB; the rest arrives as you go.
+The detailed map is 1,078 square tiles of 256 m: every tile within 300 m of the town boundary. They hold about 11,200 buildings, about 10,400 of them with a roof shape from the laser scan. The hills go on for at least 2 km past the rectangle that holds them, as land only. The website is about 31 MB, of which a first visit loads about 8 MB; the rest arrives as you go.
 
 It is a model made from public data, not a survey:
 
+- Roads are built from the map's tags and rules: lane widths, kerbs, markings and the height of a bridge are estimates, the ground beside a road is reshaped to meet it, and some road edges and junctions have small gaps or steps.
 - Some roofs are chosen by rule, a plain flat or pitched one, where the scan cannot make one out.
 - The laser scan was flown in January 2018. A newer building takes its height from the map or the town's list, or else a rule, and has a flat or rule-made roof, and a building that is newer than the map download is missing.
 - Outside the detailed tiles the ground is plain: its shape, woods and water, with no roads, buildings or standing trees.
@@ -56,5 +57,5 @@ AI tools helped with research and project setup. All contributions are reviewed 
 ## License
 
 Code is released under the [MIT License](LICENSE). Map data © OpenStreetMap contributors, available under the
-[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/town-heights.json` and `tools/boundary.json`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Virginia Tech names, logos and marks belong to
+[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json` and `tests/fixtures/roads/`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Virginia Tech names, logos and marks belong to
 Virginia Tech and are not covered by this license.

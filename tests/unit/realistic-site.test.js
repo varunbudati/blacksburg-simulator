@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { surroundings, frontOf } from '../../src/realistic/site.js';
+import { encodeRoads } from '../../src/shared/road.js';
+import { handRoads } from './hand-roads.js';
 
 const flat = () => 0;
 // A 10 m by 8 m house with its north-west corner at (x, z). The outline goes clockwise on a north-up map.
@@ -77,4 +79,14 @@ test('a neighbour or road across a tile edge counts', () => {
   // the east wall faces the road but the point before it is clear of the neighbour, 4 m on
   assert.deepEqual([f.nx, f.nz], [1, 0]);
   close(f.room, 17 - 3 - 0.5, 'room');
+});
+
+test('a door faces a road from the record', () => {
+  // the made-up straight road runs west to east along z = 0; the house stands north of it
+  const r = encodeRoads(handRoads('straight'), 0, -1);
+  const json = { b: [{ id: 'w1', r: [[100, 2400, 200, 2400, 200, 2480, 100, 2480]] }], p: [], r };
+  const around = surroundings([{ tx: 0, tz: -1, json }])(0, -1);
+  assert.ok(around.roads.length > 0);
+  const f = frontOf(house(10, -16, { id: 'w1' }), around, flat);
+  assert.deepEqual([f.nx, f.nz, f.road], [0, 1, true]);
 });

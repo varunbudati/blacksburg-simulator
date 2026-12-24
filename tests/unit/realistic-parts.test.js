@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { RealBatch } from '../../src/realistic/batch.js';
 import { hash } from '../../src/world/buildings.js';
-import { addParts } from '../../src/realistic/parts.js';
+import { addParts, overRoads } from '../../src/realistic/parts.js';
 import { frontOf, surroundings } from '../../src/realistic/site.js';
 import { addBuilding } from '../../src/world/buildings.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
@@ -448,4 +448,20 @@ test('a porch comes down a little to stay under an eave or a window', () => {
   const up = build(box(8), dress({ porch: true }), { heightAt: () => 0.45 });
   assert.ok(span(of(up, DRESS.door.col), 1)[0] <= 0.28 * 2.9 - 0.07 + 1e-6, 'the floor');
   assert.ok(of(up, DRESS.post.col).some((p) => p[2] > 9), 'a porch there too');
+});
+
+// Downtown the ground lies under the paving, so the door goes by the road where that is higher.
+test('no door starts below the paving in front of it', () => {
+  const paved = { heightAt: (x, z) => (z > 8 ? 0.35 : -Infinity) };
+  const heightAt = overRoads(flat, paved, 0);
+  assert.equal(heightAt(5, 9), 0.35);
+  assert.equal(heightAt(5, 7), 0);
+  const got = build(box(), dress({ door: door('shop') }), { heightAt });
+  close(got.door.low, 0.35, 'the sill is on the paving');
+  assert.equal(overRoads(flat, undefined, 0), flat, 'a tile without roads keeps its ground');
+});
+
+test('a bridge over a door is not the ground in front of it', () => {
+  const deck = { heightAt: (x, z, maxY) => (maxY >= 5 ? 5 : -Infinity) };
+  assert.equal(overRoads(flat, deck, 0)(5, 9), 0);
 });

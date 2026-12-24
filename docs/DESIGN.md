@@ -40,6 +40,13 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `steps` | `#cbc3b4` | Steps |
 | `mall` | `#d8cdb8` | Wide pedestrian malls |
 | `stream` | `#7fb0c4` | Streams (the same as `water`, so a stream that runs into a pond does not stripe it) |
+| `kerb` | `#cfc8bb` | Kerbs beside the walks |
+| `concrete` | `#c4bfb4` | Concrete roadway, and the lip behind a walk |
+| `brick` | `#c08e76` | Brick walks and crosswalks |
+| `deck` | `#b7b0a2` | A bridge's sides, parapets and piers |
+| `gravel` | `#bcae94` | Gravel and dirt roads |
+| `paint` | `#f2efe6` | White road paint |
+| `paintYellow` | `#e6b84a` | Yellow road paint |
 | `wall` | `#9b948a` | Hokie Stone grey |
 | `wallAlt` | `#b79f88` | Warm tan stone |
 | `wallRose` | `#b39791` | Pink-toned stone |
@@ -88,6 +95,7 @@ A second style, with a look and a light of its own: the generated buildings look
 
 - **Light and shadows.** One sun, the light of the sky and the ground, a haze with distance and one tone curve, the same for everything in the look (`src/realistic/light.js`); there is no pass over the finished picture. The sun casts shadows round the player, which fade out with distance and are drawn again only when the player has moved a few metres or a tile has come or gone. The figure casts none and has a soft patch under its feet instead.
 - **Ground.** Grass, woodland floor, sports fields, car parks, paving, water, roads and walks, with patches and stripes in the lawn and a soft shade along walls and under trees. A small map of each tile is worked out from the map data while the game runs, in a Worker (on the page, a tile a frame, if the Worker cannot be had), and keeps edges sharp up close. The pictures are in `public/materials/ground.webp`. Ground kept plain is plain lawn.
+- **Road surfaces** are one material on the road meshes (`src/realistic/road.js`), with the same paint as Classic, worn. Asphalt, concrete walks, brick and grass are the ground's pictures, laid as the ground lays them, so a verge runs into the lawn. Asphalt has wheel tracks, gritty edges and soft paler or darker patches, which fade out towards a junction; gravel and dirt roads are stony, with no lines, and thin out into the grass; walks and concrete roadway have joints; a road without a kerb breaks off into soil. Where an edge of paint or a joint is thinner than a pixel it is averaged. Colours of its own: concrete roadway `#7b7871`, kerb stone `#aaa69b`, bridge concrete `#948d7c`, gravel `#8a7e6a`, white paint `#cfcdc4`, yellow paint `#c9992f`; the rest are the ground's. Smooth quality leaves out the wheel tracks, the patches and the tones of single slabs and stones.
 - **Trees** stand where Classic puts them, with a trunk, limbs and leaves, in three levels of detail by distance. The leaf and bark pictures are in `public/materials/leaves.webp`.
 - **Sky and hills.** A dome with clouds and the sun. The wooded hills on the horizon are invented scenery, and start where the mapped land ends.
 - **Materials.** Walls and roofs are Hokie Stone, brick, siding, plaster, concrete, sheet metal, shingle, slate or gravel, each tinted with a colour from the style. The pictures are in one sheet, `public/materials/walls.webp`, made by `tools/materials/make.py`. The stone is our own generated pattern, and the other sources are CC0 (see `CREDITS.md`).
@@ -116,7 +124,9 @@ The player starts at the origin, facing Burruss Hall.
 
 The map is made from public data and rules, not surveyed. Where the laser scan cannot make out a roof, a plain one is chosen by rule. A building finished after the scan was flown has a height from the map, the town's list or a rule, and a flat or rule-made roof. Plain land beyond the detailed tiles has no roads, buildings or standing trees. The hills on the horizon of the Realistic look are invented.
 
-Trees are the ones on the map, with more scattered through the woods: at most 1,200 in a tile on campus and 400 elsewhere.
+Road and lane widths, kerbs, markings and bridge heights are estimates from the map's tags and rules, the ground beside a road is reshaped to meet it, and some road edges and junctions have small gaps or steps.
+
+Trees are the ones on the map, moved or left out where they would stand on a road or block a walk, with more scattered through the woods: at most 1,200 in a tile on campus and 400 elsewhere.
 
 ### Buildings
 
@@ -128,6 +138,14 @@ Most buildings are generated from their outlines. A few are built by hand:
 
 - **Burruss Hall**
 - **The War Memorial and the Pylons**, treated as one landmark
+
+## Roads
+
+Streets are built during the bake from the map's ways and stored in the tiles, so both styles show the same shapes. They have lanes, junctions, painted lines, crosswalks, stop bars and arrows, bridges with parapets and piers, and sidewalks behind a kerb 15 cm high that drops at crossings. Where the map gives no width or number of lanes, they follow from the kind of road. `tools/roads.json` holds the few corrections, each with its source.
+
+The ground is reshaped to meet the roads, except right round the two hand-built landmarks. Where a road ends higher than the car park it leads into, a short slope of asphalt joins them. Roads, sidewalks and bridges can be walked on. The start, and a place chosen on the map, put the player off the carriageway and clear of kerbs where there is room.
+
+The bake also writes a graph of the road network (`roads.graph.json`) for driving and traffic. The game does not load it yet.
 
 ## The map
 

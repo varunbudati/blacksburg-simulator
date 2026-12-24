@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PLACES, CAMPUS_BOUNDS, arrivalPoint, listedPlaces, viewPins, startView } from '../../src/ui/places.js';
+import { PLACES, CAMPUS_BOUNDS, arrivalPoint, listedPlaces, standingSpot, viewPins, startView } from '../../src/ui/places.js';
+import { roadSurface } from '../../src/shared/road.js';
+import { handRoads } from './hand-roads.js';
 import { makeProjector } from '../../src/shared/geo.js';
 import { tileOf, tileKey } from '../../src/shared/tilegrid.js';
 import { bakedKeys } from '../../tools/lib/area.mjs';
@@ -90,4 +92,40 @@ test('an open place with a wall just behind it is walked away from, for the came
 test('the search ends even when everything is blocked', () => {
   const a = arrivalPoint(at(100, 0), projector, () => true);
   assert.ok(Number.isFinite(a.x) && Number.isFinite(a.z));
+});
+
+// ---- Where an arrival stands among roads: the made-up street along z = 0 with a raised walk south of it.
+const roadStore = (name, blocked = () => false) => {
+  const surface = roadSurface(handRoads(name));
+  return { heightAt: () => -0.2, surfacesNear: () => [surface], inside: (x, z) => blocked(x, z), inOutline: () => false };
+};
+const hitAt = (store, p) => store.surfacesNear(p.x, p.z)[0].at(p.x, p.z);
+
+test('an arrival spot in a car lane is moved off the road and clear of the kerb', () => {
+  const store = roadStore('walk');
+  const spot = standingSpot(store, { x: 10, z: 0, yaw: 0 });
+  assert.notEqual(hitAt(store, spot)?.kind, 'road');
+  assert.ok(Math.hypot(spot.x - 10, spot.z) < 12, `${spot.x} ${spot.z}`);
+  const h = (x, z) => Math.max(store.heightAt(), store.surfacesNear()[0].heightAt(x, z));
+  for (const [dx, dz] of [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]) assert.ok(Math.abs(h(spot.x + dx, spot.z + dz) - h(spot.x, spot.z)) <= 0.12);
+  assert.equal(spot.yaw, 0);
+});
+
+test('an arrival spot under or on a deck is moved off it', () => {
+  const store = roadStore('bridge');
+  const spot = standingSpot(store, { x: 0, z: 0, yaw: 0 });
+  assert.notEqual(hitAt(store, spot)?.kind, 'deck');
+});
+
+test('an arrival spot is not moved into a building', () => {
+  const store = roadStore('straight', (x, z) => z > 0);
+  const spot = standingSpot(store, { x: 0, z: 0, yaw: 0 });
+  assert.ok(spot.z <= 0, `${spot.z}`);
+});
+
+test('an arrival spot away from roads is left where it is', () => {
+  const at0 = { x: 5, z: 90, yaw: 1 };
+  assert.equal(standingSpot(roadStore('walk'), at0), at0);
+  const bare = { heightAt: () => 0, surfacesNear: () => [], inside: () => false, inOutline: () => false };
+  assert.equal(standingSpot(bare, at0), at0);
 });

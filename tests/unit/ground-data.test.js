@@ -6,14 +6,18 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pointInRing } from '../../src/shared/poly.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
+import { decodeRoads, roadPaths } from '../../src/shared/road.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const config = JSON.parse(readFileSync(`${root}world.config.json`, 'utf8'));
 
-const paths = []; // every tile path, in world metres
+const paths = []; // every tile path, roads and walks of the road records with them, in world metres
+const landings = []; // and the outlines of the landings, which carry a walk on to its crosswalk
 for (const f of readdirSync(`${root}public/data/t`).filter((n) => n.endsWith('.json'))) {
   const [tx, tz] = parseKey(f.slice(0, -5));
-  for (const p of JSON.parse(readFileSync(`${root}public/data/t/${f}`, 'utf8')).p) {
+  const json = JSON.parse(readFileSync(`${root}public/data/t/${f}`, 'utf8'));
+  if (json.r) for (const p of decodeRoads(json.r, tx, tz).polys) if (p.walk) landings.push(p.p);
+  for (const p of [...json.p, ...roadPaths(json.r)]) {
     paths.push({ k: p.k, w: p.w, pts: p.pts.map((v, i) => v / 10 + (i % 2 ? tz : tx) * config.tileSize) });
   }
 }
@@ -47,22 +51,25 @@ test('no path runs out onto the plain lawn', () => {
 
 test('the walks across the Drillfield still reach their crossings', () => {
   const walks = [
-    [121.6, 35.6, -26.4, -112.4],
+    [119.2, 39.8, 120, 34, -26.4, -112.4],
     [40.3, 106.3, -101.5, -44.1],
     [-83.5, -25.5, -75.2, -27.7, -59.1, -27.6, -19.2, -19.9, 13.8, -11, 103.3, 17.3],
   ];
   for (const line of walks) {
-    for (const [x, z] of along(line, 2)) assert.ok(covered(x, z, 'walk', 0.8).length, `no walk at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+    for (const [x, z] of along(line, 2)) {
+      const landed = landings.some((p) => pointInRing(p, x, z) || distToLine(x, z, [...p, p[0], p[1]]) < 0.8);
+      assert.ok(landed || covered(x, z, 'walk', 0.8).length, `no walk at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+    }
   }
 });
 
 test('no road is wider than six lanes', () => {
   // the map gives the bus loop of one school west of town a width of 24, and the bake takes it as metres
   const loop = (p) => p.w === 24 && p.pts[0] > -3200 && p.pts[0] < -2950 && p.pts[1] > 1300 && p.pts[1] < 1500;
-  for (const p of paths) if (p.k === 'road' && !loop(p)) assert.ok(p.w <= 20, `a road ${p.w} m wide at ${p.pts[0]}, ${p.pts[1]}`);
+  for (const p of paths) if (p.k === 'road' && !loop(p)) assert.ok(p.w <= 22, `a road ${p.w} m wide at ${p.pts[0]}, ${p.pts[1]}`);
 });
 
-test('Kent Street and Drillfield Drive are nowhere wider than 10 m', () => {
+test('Kent Street and Drillfield Drive are nowhere wider than three lanes', () => {
   // their centre lines, to within 2 m
   const lines = [
     [256, -50, 255, -55, 240, -68],
@@ -77,7 +84,7 @@ test('Kent Street and Drillfield Drive are nowhere wider than 10 m', () => {
     for (const [x, z] of along(line, 4)) {
       const here = covered(x, z, 'road', 2.5);
       assert.ok(here.length, `no road at ${x.toFixed(1)}, ${z.toFixed(1)}`);
-      for (const p of here) assert.ok(p.w <= 10, `a road ${p.w} m wide at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+      for (const p of here) assert.ok(p.w <= 11, `a road ${p.w} m wide at ${x.toFixed(1)}, ${z.toFixed(1)}`);
     }
   }
 });

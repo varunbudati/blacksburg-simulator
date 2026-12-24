@@ -1,6 +1,7 @@
 // places.js: the places the map screen offers, and where a player lands on choosing one. No DOM, no three.js.
 // A place with `landmark` is arrived at where that landmark's `spawn` says; arrivalPoint is used if it has none.
 // `area` is the heading it is listed under.
+import { groundAt } from '../shared/move.js';
 
 export const PLACES = [
   { id: 'drillfield', name: 'Drillfield', area: 'campus', lat: 37.227617, lon: -80.422195 },
@@ -78,4 +79,62 @@ export function arrivalPoint(place, projector, isBlocked) {
   }
   const x = px + dx * d, z = pz + dz * d;
   return { x, z, yaw: Math.atan2(px - x, z - pz) }; // yaw 0 looks north (-z), clockwise
+}
+
+// ---- Where an arrival stands among roads ------------------------------------------------------------------------------
+
+const EDGE_AT = 0.5;    // metres round the spot that are free of kerbs
+const LEDGE = 0.12;     // a difference in height over that distance that is a kerb or a ledge, not a slope
+const RING = 0.75;      // metres between the circles searched for a better spot
+const REACH = 18;       // and how far the search goes
+const TURNS = 16;       // points tried on a circle
+
+// The highest road, walk or deck over a point, or null: the surfaces of a tile's roads are those that can say what they are.
+function roadHit(store, x, z) {
+  let best = null;
+  for (const surface of store.surfacesNear(x, z)) {
+    const hit = surface.at?.(x, z);
+    if (hit && (!best || hit.h > best.h)) best = hit;
+  }
+  return best;
+}
+
+// True where nobody should be put down: on a carriageway, on or under a deck, or with a kerb or ledge of a road or walk
+// within half a metre.
+function poorFooting(store, x, z) {
+  const hit = roadHit(store, x, z);
+  if (hit && (hit.kind === 'road' || hit.kind === 'junction' || hit.kind === 'deck')) return true;
+  const height = (px, pz) => groundAt(px, pz, Infinity, store.heightAt, store.surfacesNear(px, pz));
+  const here = height(x, z);
+  let paved = hit !== null, uneven = false;
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4, px = x + Math.cos(a) * EDGE_AT, pz = z + Math.sin(a) * EDGE_AT;
+    paved ||= roadHit(store, px, pz) !== null;
+    uneven ||= Math.abs(height(px, pz) - here) > LEDGE;
+  }
+  return paved && uneven; // away from roads, a ledge is a landmark's stair and is meant
+}
+
+// An arrival spot { x, z, yaw }, moved a few metres where a road makes it a poor one: to the nearest open spot that is
+// off the carriageway and decks and clear of kerbs, with the camera's room behind it where there is any. Where there is
+// no road, or no better spot, it is given back as it is.
+export function standingSpot(store, spot) {
+  const { x, z, yaw } = spot;
+  if (!poorFooting(store, x, z)) return spot;
+  const open = arrivalBlocked(store), bx = -Math.sin(yaw), bz = Math.cos(yaw); // behind the player: yaw 0 looks north
+  const behind = Math.atan2(bz, bx);
+  let cramped = null; // the nearest good spot without room for the camera
+  for (let d = RING; d <= REACH; d += RING) {
+    for (let i = 0; i < TURNS; i++) {
+      // from behind outward to either side, so that the view of the place is kept
+      const a = behind + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * ((2 * Math.PI) / TURNS);
+      const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+      if (open(px, pz) || poorFooting(store, px, pz)) continue;
+      let room = true;
+      for (let k = 1; room && k <= SHORT; k++) room = !open(px + bx * k, pz + bz * k);
+      if (room) return { x: px, z: pz, yaw };
+      cramped ??= { x: px, z: pz, yaw };
+    }
+  }
+  return cramped ?? spot;
 }
