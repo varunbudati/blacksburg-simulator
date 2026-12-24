@@ -236,6 +236,7 @@ function drawParapets(B, regions, lift, base, trim) {
       const far = B.vert(next[0][0], high, next[0][1], up, trim);
       B.quad(a, b, far, d);
       face(next[0], c[1]); // drawn backwards, so that it looks onto the roof
+      B.parapetEdges?.push({ x0: e.x0, z0: e.z0, x1: e.x1, z1: e.z1, y: high });
     }));
   }
 }
