@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { TILES, STONE_PIECES } from '../../src/realistic/material.js';
 
 const root = new URL('../../', import.meta.url);
@@ -33,4 +33,10 @@ test('every layer has a tile size and a credit', () => {
 test('the shader and the stone picture agree on the pieces the stone is cut into', () => {
   const [, across, down] = read('tools/materials/hokie.py').match(/^PIECES = \((\d+), (\d+)\)/m);
   assert.deepEqual([+across, +down], STONE_PIECES);
+});
+
+test('all the material pictures together are under 3 MB', () => {
+  const folder = new URL('public/materials/', root);
+  const total = readdirSync(folder).reduce((sum, name) => sum + statSync(new URL(name, folder)).size, 0);
+  assert.ok(total < 3_000_000, `${total} bytes`);
 });

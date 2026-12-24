@@ -25,6 +25,13 @@ The Realistic look's wall and roof pictures (`public/materials/walls.webp`) are 
 
 The Hokie Stone is our own pattern, drawn by `tools/materials/hokie.py`; no photograph is used for it.
 
+Its ground pictures (`public/materials/ground.webp`) are made by `tools/materials/ground.py` from these photographs, also CC0 1.0; the fallen leaves on the woodland floor are drawn by the script:
+
+- ambientCG: [Grass004](https://ambientcg.com/view?id=Grass004), [Asphalt031](https://ambientcg.com/view?id=Asphalt031) and [Concrete034](https://ambientcg.com/view?id=Concrete034). CC0 1.0.
+- Poly Haven: [red_brick_floor](https://polyhaven.com/a/red_brick_floor). CC0 1.0.
+
+The leaves of its trees (`public/materials/leaves.webp`) are our own drawing, made by `tools/materials/leaves.py`; only the bark comes from a photograph, ambientCG's [Bark014](https://ambientcg.com/view?id=Bark014), CC0 1.0.
+
 ## Software
 
 ### three.js

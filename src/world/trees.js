@@ -96,14 +96,30 @@ const tmpColour = new THREE.Color();
 const tmpMatrix = new THREE.Matrix4(), tmpQuat = new THREE.Quaternion(), tmpPos = new THREE.Vector3(), tmpScale = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
-function crownColour(kind, xdm, zdm) {
-  const bright = 0.9 + hash(xdm, zdm, 5) * 0.2;
+function crownColour({ kind, warm, pick, bright }) {
   if (kind === CONIFER) tmpColour.set(palette.needle);
   else {
-    const list = hash(xdm, zdm, 3) < WARM_SHARE ? palette.leafWarm : palette.leaf;
-    tmpColour.set(list[Math.floor(hash(xdm, zdm, 4) * list.length) % list.length]);
+    const list = warm ? palette.leafWarm : palette.leaf;
+    tmpColour.set(list[Math.floor(pick * list.length) % list.length]);
   }
   return tmpColour.multiplyScalar(bright);
+}
+
+// What stands at entry i (the index of its first number) of a tile's `t` list, the tile's corner at (ox, oz): its place,
+// height h, the width and height it is drawn at, its turn and kind, and three of the rolls that make it itself: how
+// bright it is (0.9 to 1.1), and which colour and which shape to pick (each 0 to 1). Every look places trees by this.
+export function treePlace(list, i, ox, oz) {
+  const xdm = list[i], zdm = list[i + 1], h = list[i + 2], kind = list[i + 3] === CONIFER ? CONIFER : BROADLEAF;
+  return {
+    x: ox + xdm / 10, z: oz + zdm / 10, h, kind, xdm, zdm,
+    wide: h * (kind === CONIFER ? 0.8 + hash(xdm, zdm, 1) * 0.3 : 0.85 + hash(xdm, zdm, 1) * 0.3),
+    tall: h * (0.92 + hash(xdm, zdm, 6) * 0.16),
+    turn: hash(xdm, zdm, 2) * Math.PI * 2,
+    warm: kind === BROADLEAF && hash(xdm, zdm, 3) < WARM_SHARE,
+    bright: 0.9 + hash(xdm, zdm, 5) * 0.2,
+    pick: hash(xdm, zdm, 4),
+    shape: hash(xdm, zdm, 7),
+  };
 }
 
 // Trees of one tile as a Group of at most two InstancedMeshes. `heightAt(x, z)` is the ground height in world metres.
@@ -119,14 +135,12 @@ export function buildTileTrees(tileData, heightAt) {
     if (!idx.length) continue;
     const mesh = new THREE.InstancedMesh(treeGeometry(kind), treeMaterial(), idx.length);
     idx.forEach((i, n) => {
-      const xdm = list[i], zdm = list[i + 1], h = list[i + 2];
-      const x = ox + xdm / 10, z = oz + zdm / 10;
-      const wide = h * (kind === CONIFER ? 0.8 + hash(xdm, zdm, 1) * 0.3 : 0.85 + hash(xdm, zdm, 1) * 0.3);
-      tmpPos.set(x, heightAt(x, z), z);
-      tmpQuat.setFromAxisAngle(UP, hash(xdm, zdm, 2) * Math.PI * 2);
-      tmpScale.set(wide, h * (0.92 + hash(xdm, zdm, 6) * 0.16), wide);
+      const t = treePlace(list, i, ox, oz);
+      tmpPos.set(t.x, heightAt(t.x, t.z), t.z);
+      tmpQuat.setFromAxisAngle(UP, t.turn);
+      tmpScale.set(t.wide, t.tall, t.wide);
       mesh.setMatrixAt(n, tmpMatrix.compose(tmpPos, tmpQuat, tmpScale));
-      mesh.setColorAt(n, crownColour(kind, xdm, zdm));
+      mesh.setColorAt(n, crownColour(t));
     });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.instanceColor.needsUpdate = true;

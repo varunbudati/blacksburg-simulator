@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { buildTileTrees, treesLayer, treeGeometry } from '../../src/world/trees.js';
 import { palette } from '../../src/world/look.js';
 
@@ -126,5 +128,15 @@ test('each mesh bounding sphere holds every instance, so tiles are culled as a u
       p.y += 7 * 1.15; // the crown top of the tallest tree is inside too
       assert.ok(m.boundingSphere.containsPoint(p) || p.distanceTo(m.boundingSphere.center) < m.boundingSphere.radius + 20);
     }
+  }
+});
+
+// the Realistic look reads the same places (treePlace): Classic's matrices and colours must not move by it
+test('Classic places its trees as before', () => {
+  for (const [tx, tz, count, hash] of [[0, 0, 125, 'c206555b6616d427c2cba2db5f650a314911b2db'], [-3, 2, 55, 'e2cf7449cab6a931fac8dff7f850b9d1f300bf1b']]) {
+    const json = JSON.parse(readFileSync(new URL(`../../public/data/t/${tx}_${tz}.json`, import.meta.url)));
+    const g = buildTileTrees({ tx, tz, json }, flat), sha = createHash('sha1');
+    for (const m of meshes(g)) for (const a of [m.instanceMatrix.array, m.instanceColor.array]) sha.update(Array.from(a, v => v.toFixed(3)).join());
+    assert.deepEqual([g.userData.count, sha.digest('hex')], [count, hash], `tile ${tx}_${tz}`);
   }
 });

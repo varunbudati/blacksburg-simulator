@@ -94,7 +94,13 @@ vec3 fog(vec3 col, vec3 wp) {
 // with instance colours multiply them in where the vertex attribute aTint says so. Share it: a new ShaderMaterial
 // per object costs a program switch.
 export function solidMaterial() {
-  return makeSolid(false);
+  return solid ? solid() : makeSolid(false);
+}
+
+// A look with its own light hands out its own material instead.
+let solid = null;
+export function setSolid(fn) {
+  solid = fn;
 }
 
 // The same material for a near terrain tile, which also reads its ground colour from a texture (uMap) wherever uPaint is

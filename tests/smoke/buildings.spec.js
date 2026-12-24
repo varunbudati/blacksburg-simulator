@@ -53,7 +53,9 @@ test('a house stands under its real roof', async ({ page }) => {
   expect(at.eaves - at.ground).toBeGreaterThan(2.5);
 });
 
+// In a window of a quarter of the pixels: without a graphics card a frame of this look takes over a second at full size.
 async function bootRealistic(page, quality) {
+  await page.setViewportSize({ width: 640, height: 360 });
   await page.goto(`./?style=realistic&quality=${quality}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
   await page.evaluate(() => window.__sim.ready);
@@ -61,18 +63,44 @@ async function bootRealistic(page, quality) {
   expect((await page.evaluate(() => window.__sim.choice())).style).toBe('realistic');
 }
 
+// at the start, and in the woods where the most trees stand round the player
 for (const quality of ['smooth', 'detailed']) {
-  test(`Realistic keeps the budget, ${quality}`, async ({ page }) => {
+  test(`Realistic keeps the budget with its shadow redraw, ${quality}`, async ({ page }) => {
+    test.slow();
     await bootRealistic(page, quality);
-    await page.evaluate(() => window.__sim.step(2));
-    const s = await page.evaluate(() => window.__sim.stats());
-    expect(s.calls).toBeLessThanOrEqual(250);
-    expect(s.triangles).toBeLessThanOrEqual(1_200_000);
-    expect(s.glError).toBe(0);
+    for (const at of [null, [-448, 352]]) {
+      const s = await page.evaluate(async at => {
+        if (at) { await window.__sim.teleport(...at); await window.__sim.settled(); }
+        window.__sim.step(2); // draws the shadows as they are here
+        return window.__sim.stats();
+      }, at);
+      expect(s.shadowCalls).toBeGreaterThan(0);
+      expect(s.calls + s.shadowCalls).toBeLessThanOrEqual(250);
+      expect(s.triangles + s.shadowTriangles).toBeLessThanOrEqual(1_200_000);
+      expect(s.glError).toBe(0);
+    }
   });
 }
 
+// Which tiles stay loaded depends on the way come, so the same round is gone twice and the counts at its end compared.
+test('Realistic gives its textures back after walking away and back', async ({ page }) => {
+  test.slow();
+  await bootRealistic(page, 'smooth');
+  const round = () => page.evaluate(async () => {
+    const S = window.__sim;
+    for (const [x, z] of [[-600, 700], [700, -500], [600, 900], [0, 0]]) {
+      await S.teleport(x, z);
+      await S.settled();
+      S.step(2); // a texture is counted once it has been drawn
+    }
+    return S.stats().textures;
+  });
+  const first = await round();
+  expect(await round()).toBe(first);
+});
+
 test('a house in Realistic still stands under its roof', async ({ page }) => {
+  test.slow(); // two areas of this look on a software renderer
   await bootRealistic(page, 'detailed');
   const at = await page.evaluate(async () => {
     await window.__sim.teleport(564.6, 370);

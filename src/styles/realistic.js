@@ -1,12 +1,33 @@
-// realistic.js: the second style. It keeps Classic's ground, sky, trees, far boxes and hand-built landmarks (the same
-// objects, so a change to Classic shows here too) and adds the colours of the materials that generated buildings are
-// made of. Each colour is the average colour of its material, which the material sheet's pattern is laid over.
+// realistic.js: the second style: its light, and the colours of its ground, far land, trees and the materials that
+// generated buildings are made of. The rest is Classic's (the same objects, so a change to Classic shows here too): the
+// hand-built landmarks and the figure take their colours from it, under this light. A material's colour is its average
+// colour, which the material sheet's pattern is laid over.
 import classic from './classic.js';
+
+const ground = { grass: '#5d753a', litter: '#6e5a3a', asphalt: '#4b4c50', concrete: '#938e83', paver: '#83604f', pitch: '#537539', water: '#2f4a52',
+  dryGrass: '#827f4b', lushGrass: '#4b6f32', mud: '#4b4230' };   // patches in a worn lawn, and a shore
 
 export default {
   ...classic,
   id: 'realistic',
   name: 'Realistic',
+  // The look's own afternoon light. Colours and strengths are linear; the angles are degrees, clockwise from north and
+  // above the horizon.
+  realLight: {
+    sun: [2.72, 2.33, 1.80], sunAzimuth: 200, sunElevation: 45,
+    skyAmbient: [0.77, 0.95, 1.34], groundAmbient: [0.50, 0.43, 0.32],
+    bounce: [0.13, 0.09, 0.05],                       // on walls, from the ground around them
+    haze: [0.60, 0.79, 1.07], hazeSun: [0.79, 0.79, 0.84], hazeDensity: 0.00068, hazeStart: 140,
+    zenith: [0.058, 0.186, 0.64], sunGlow: [0.5, 0.42, 0.28],
+    exposure: 0.43, saturation: 0.87,
+  },
+  // the average colour of each near surface
+  ground,
+  // over Classic's palette, for the far land: the near colours, so that the change from near to far does not show. Two
+  // differ. Far woods are seen as tree tops, not as the litter under them, and are darker than one leaf because a canopy
+  // shades itself. Far water is lighter: near water mirrors the sky, which the far land cannot.
+  farCover: { grass: ground.grass, pitch: ground.pitch, water: '#4f6a7c', paving: ground.paver, parking: ground.asphalt, wood: '#3f5329' },
+  foliage: { leaf: ['#5d7e33', '#537430', '#698639'], warm: ['#b9821f', '#a8561c', '#85392a'], needle: '#32472f', bark: '#60574e' },
   // Lists are [colour, weight]: a building takes one of them by its id, the heavier ones more often.
   materials: {
     wall: {

@@ -251,3 +251,28 @@ test('a tile built a building at a time is the tile built at once, also after on
   assert.equal(last.done, true);
   assert.deepEqual(arrays(last.value), whole);
 });
+
+test('a tile built in pieces casts a shadow, as one built at once does', () => {
+  const ctx = { heightAt: () => 0, around: surroundings([]), campus: [0, 0, 1, 0, 1, 1], plain: [], detail: 1, material: new THREE.MeshBasicMaterial() };
+  const tile = { tx: 0, tz: 0, records: [decode(PLAIN_ONE)] };
+  const pieces = realisticPieces(tile, new Set(), ctx);
+  let step;
+  do step = pieces.next(); while (!step.done);
+  assert.equal(step.value.userData.cast, true);
+  assert.equal(buildRealisticTile(tile, new Set(), ctx).userData.cast, true);
+});
+
+test('every wall vertex knows the ground under it, so the shade follows the true foot of the wall', () => {
+  const heightAt = x => 2.5 + x / 10;
+  const ctx = { heightAt, around: surroundings([]), campus: [0, 0, 1, 0, 1, 1], plain: [], detail: 1, material: new THREE.MeshBasicMaterial() };
+  const tile = { tx: 0, tz: 0, records: [decode(PLAIN_ONE)] };
+  const { attributes: a } = buildRealisticTile(tile, new Set(), ctx).geometry;
+  let walls = 0;
+  for (let i = 0; i < a.position.count; i++) {
+    const kind = a.aFac.array[4 * i + 3];
+    if (kind !== 1 && kind !== 2) continue;
+    walls++;
+    assert.ok(Math.abs(a.aGround.array[i] - heightAt(a.position.array[3 * i])) < 1e-3, `vertex ${i}: ${a.aGround.array[i]}`);
+  }
+  assert.ok(walls > 0);
+});

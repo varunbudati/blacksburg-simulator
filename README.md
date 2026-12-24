@@ -3,7 +3,7 @@
 An open, community-built 3D simulator of Blacksburg, Virginia and the Virginia Tech campus that runs in the browser.
 It starts with campus and grows to cover the whole town. Walk the Drillfield, head down Main Street, and add the Hokie traditions you care about.
 
-> **Status:** Phase 1, the core of campus, is playable at https://varunbudati.github.io/blacksburg-simulator/ on a computer or a phone. Burruss Hall and the War Memorial are modelled by hand, and the other buildings are generated from map data, most of them with their real height and roof shape from a public laser scan. The start screen also offers a Realistic look, with materials, windows, doors and porches on the generated buildings, all chosen by rule rather than surveyed; Classic stays the default. The blocks of downtown next to campus are already there as generated buildings and roads; the rest of downtown and of the town come later. Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Status:** Phase 1, the core of campus, is playable at https://varunbudati.github.io/blacksburg-simulator/ on a computer or a phone. Burruss Hall and the War Memorial are modelled by hand, and the other buildings are generated from map data, most of them with their real height and roof shape from a public laser scan. The start screen also offers a Realistic look, with an afternoon sun that casts shadows, textured ground, leafy trees, a clouded sky, and materials, windows, doors and porches on the generated buildings. Those details are chosen by rule rather than surveyed, and the wooded hills on the horizon are invented scenery; Classic stays the default. The blocks of downtown next to campus are already there as generated buildings and roads; the rest of downtown and of the town come later. Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > Unofficial fan project. Not affiliated with or endorsed by Virginia Tech.
 
@@ -20,6 +20,7 @@ Based on how other open campus simulators are built (see [docs/RESEARCH.md](docs
 
 - [three.js](https://threejs.org/) + [Vite](https://vite.dev/), plain JavaScript
 - Building footprints from [OpenStreetMap](https://www.openstreetmap.org/), roof shapes from a USGS laser scan and terrain from USGS 3DEP elevation data, prepared ahead of time by scripts in `tools/`
+- The Realistic look's wall, ground and leaf pictures are made by scripts in `tools/materials/` from CC0 photographs and our own drawing (see [Building materials, ground and leaves](CONTRIBUTING.md#building-materials-ground-and-leaves))
 - Hosted on GitHub Pages
 - Multiplayer is an idea for later
 

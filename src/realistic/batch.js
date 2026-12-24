@@ -5,10 +5,11 @@
 // It takes the place of the Classic batch without extending it: this look has many more vertices, and pushing each number
 // onto a plain array and copying the arrays over at the end was a large part of the time a tile took.
 import * as THREE from 'three';
-import { FACADE, NO_STYLE, ROOF } from '../world/batch.js';
+import { FACADE, NO_STYLE, PLAIN, ROOF } from '../world/batch.js';
 
 export const SHAPE = 4; // vertex kind of every new shape: no windows, never tinted as foundation
 const NO_DOOR = -1e4;
+const NO_GROUND = -1e4;
 const DOOR_REACH = 0.121; // m: a wall this close to the door's plane is the wall the door is in
 
 const sum = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -18,9 +19,10 @@ const sum = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const room = (verts, indices) => ({
   P: new Float64Array(3 * verts), N: new Float64Array(3 * verts), F: new Float64Array(4 * verts),
   C: new Float64Array(3 * verts), S: new Float32Array(4 * verts), M: new Float32Array(3 * verts), D: new Float32Array(4 * verts),
+  G: new Float32Array(verts),
   I: new Uint32Array(indices), verts,
 });
-const ATTRIBUTES = [['position', 'P', 3], ['normal', 'N', 3], ['color', 'C', 3], ['aFac', 'F', 4], ['aStyle', 'S', 4], ['aMat', 'M', 3], ['aDoor', 'D', 4]];
+const ATTRIBUTES = [['position', 'P', 3], ['normal', 'N', 3], ['color', 'C', 3], ['aFac', 'F', 4], ['aStyle', 'S', 4], ['aMat', 'M', 3], ['aDoor', 'D', 4], ['aGround', 'G', 1]];
 let spare = null; // the room of the last tile that was finished, for the next one
 
 export class RealBatch {
@@ -36,13 +38,14 @@ export class RealBatch {
 
   // What has been drawn so far, by the names the Classic batch gives it: P N C F S, aMat (layer, windowType, seed) in M,
   // aDoor (u of the door's middle along this wall, NO_DOOR for none, its half width, and how low and how high it reaches
-  // above the floor) in D, and the indices in I.
+  // above the floor) in D, the height of the ground under a wall's vertex in G, and the indices in I.
   get P() { return this.a.P.subarray(0, 3 * this.n); }
   get N() { return this.a.N.subarray(0, 3 * this.n); }
   get C() { return this.a.C.subarray(0, 3 * this.n); }
   get F() { return this.a.F.subarray(0, 4 * this.n); }
   get M() { return this.a.M.subarray(0, 3 * this.n); }
   get D() { return this.a.D.subarray(0, 4 * this.n); }
+  get G() { return this.a.G.subarray(0, this.n); }
   get I() { return this.a.I.subarray(0, this.ni); }
   get empty() { return this.ni === 0; }
 
@@ -65,7 +68,7 @@ export class RealBatch {
     }
     const n = this.n;
     if (n === this.a.verts) this.grow(2 * n, this.a.I.length);
-    const { P, N, C, F, S, M, D } = this.a, i3 = 3 * n, i4 = 4 * n;
+    const { P, N, C, F, S, M, D, G } = this.a, i3 = 3 * n, i4 = 4 * n;
     P[i3] = x; P[i3 + 1] = y; P[i3 + 2] = z;
     N[i3] = nrm[0]; N[i3 + 1] = nrm[1]; N[i3 + 2] = nrm[2];
     C[i3] = col[0]; C[i3 + 1] = col[1]; C[i3 + 2] = col[2];
@@ -73,6 +76,7 @@ export class RealBatch {
     S[i4] = style[0]; S[i4 + 1] = style[1]; S[i4 + 2] = style[2]; S[i4 + 3] = style[3];
     M[i3] = layer; M[i3 + 1] = d.windowType; M[i3 + 2] = d.seed;
     D[i4] = NO_DOOR; D[i4 + 1] = 0; D[i4 + 2] = 0; D[i4 + 3] = 0;
+    G[n] = NO_GROUND;
     this.n = n + 1;
     return n;
   }
@@ -151,6 +155,16 @@ export class RealBatch {
       D[4 * i + 1] = half;
       D[4 * i + 2] = low;
       D[4 * i + 3] = high;
+    }
+  }
+
+  // Gives the wall vertices from `fromVertex` on the height of the ground under them, so that a wall is shaded where it
+  // meets the ground, however far that is below the floor.
+  setGround(fromVertex, heightAt) {
+    const { P, F, G } = this.a;
+    for (let i = fromVertex; i < this.n; i++) {
+      const kind = F[4 * i + 3];
+      if (kind === FACADE || kind === PLAIN) G[i] = heightAt(P[3 * i], P[3 * i + 2]);
     }
   }
 

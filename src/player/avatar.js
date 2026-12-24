@@ -65,30 +65,32 @@ function figure(p) {
   return geo;
 }
 
-function limbMaterial(uAng, uLift) {
+const limbVertexShader = /* glsl */`
+attribute float aPart; attribute vec3 aPivot;
+uniform vec4 uAng; uniform vec3 uLift;
+varying vec3 vCol, vN, vWorld;
+void main() {
+  vec3 p = position, n = normal;
+  if (aPart > 0.5) {
+    float a = aPart < 1.5 ? uAng.x : aPart < 2.5 ? uAng.y : aPart < 3.5 ? uAng.z : uAng.w;
+    float c = cos(a), s = sin(a);
+    vec3 r = p - aPivot;
+    p = aPivot + vec3(r.x, r.y * c - r.z * s, r.z * c + r.y * s);
+    n = vec3(n.x, n.y * c - n.z * s, n.z * c + n.y * s);
+    if (aPart < 2.5) p.y += aPart < 1.5 ? uLift.x : uLift.y;
+  }
+  p.y += uLift.z;
+  vCol = color;
+  vec4 wp = modelMatrix * vec4(p, 1.0); vWorld = wp.xyz;
+  vN = normalize(mat3(modelMatrix) * n);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+
+function limbMaterial(uAng, uLift, vertexShader) {
   return new THREE.ShaderMaterial({
     uniforms: { ...U, uAng, uLift },
     vertexColors: true,
-    vertexShader: /* glsl */`
-      attribute float aPart; attribute vec3 aPivot;
-      uniform vec4 uAng; uniform vec3 uLift;
-      varying vec3 vCol, vN, vWorld;
-      void main() {
-        vec3 p = position, n = normal;
-        if (aPart > 0.5) {
-          float a = aPart < 1.5 ? uAng.x : aPart < 2.5 ? uAng.y : aPart < 3.5 ? uAng.z : uAng.w;
-          float c = cos(a), s = sin(a);
-          vec3 r = p - aPivot;
-          p = aPivot + vec3(r.x, r.y * c - r.z * s, r.z * c + r.y * s);
-          n = vec3(n.x, n.y * c - n.z * s, n.z * c + n.y * s);
-          if (aPart < 2.5) p.y += aPart < 1.5 ? uLift.x : uLift.y;
-        }
-        p.y += uLift.z;
-        vCol = color;
-        vec4 wp = modelMatrix * vec4(p, 1.0); vWorld = wp.xyz;
-        vN = normalize(mat3(modelMatrix) * n);
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }`,
+    vertexShader,
     fragmentShader: /* glsl */`${LIGHT}${FOG}
       varying vec3 vCol, vN, vWorld;
       void main() {
@@ -100,10 +102,11 @@ function limbMaterial(uAng, uLift) {
 
 // buildAvatar(palette) -> { object, update(state) }. The object stands on the ground at (state.x, state.y, state.z) and
 // faces state.yaw; update() moves it and swings the limbs by state.phase, with no allocation. swing() is the angles the
-// shader is given for the left leg, right leg, left arm and right arm, for __sim.
-export function buildAvatar(palette) {
+// shader is given for the left leg, right leg, left arm and right arm, for __sim. A look with its own light passes
+// makeMaterial(uAng, uLift, vertexShader).
+export function buildAvatar(palette, makeMaterial = limbMaterial) {
   const uAng = { value: new THREE.Vector4() }, uLift = { value: new THREE.Vector3() };
-  const mesh = new THREE.Mesh(figure(palette), limbMaterial(uAng, uLift));
+  const mesh = new THREE.Mesh(figure(palette), makeMaterial(uAng, uLift, limbVertexShader));
   const object = new THREE.Group();
   object.add(mesh);
   const pose = {};

@@ -36,10 +36,10 @@ function check(rings, decks) {
 // The record ids the generated buildings leave out (an id with a suffix _k is left out with its relation).
 export const landmarkSkipIds = (modules = LANDMARKS) => new Set(modules.flatMap(m => m.osmIds));
 
-// The streamer layer. `prepare` runs when a tile's data arrives and sets the landmark walls, surfaces and passage
+// The streamer layer. `fallback(tileData, skipIds)` draws the generated building in place of a module that failed. `prepare` runs when a tile's data arrives and sets the landmark walls, surfaces and passage
 // heights; `build` makes the meshes; `spawn(id, { aspect })` is where a jump to that landmark puts the player, or null; `list()` is
 // for __sim. A landmark's records lie in one tile (a unit test holds the data to that).
-export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e) => console.error(`landmark ${m.id} failed`, e) }) {
+export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e) => console.error(`landmark ${m.id} failed`, e), fallback = buildTileBuildings }) {
   const broken = new Set();             // modules that threw: the generated building stands in from then on
   const shown = new Map();              // module -> the object it built that is still alive
   const own = new WeakMap();            // object built by this layer -> its module's objects
@@ -115,7 +115,7 @@ export function landmarksLayer({ heightAt, modules = LANDMARKS, onError = (m, e)
           }
         }
         if (!object) {
-          object = buildTileBuildings({ records, json: tileData.json }, new Set());
+          object = fallback({ tx: tileData.tx, tz: tileData.tz, records, json: tileData.json }, new Set());
         }
         group.add(object);
       }
