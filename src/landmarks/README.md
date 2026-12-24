@@ -22,8 +22,8 @@ A landmark is a building made by hand. It takes the place of the generated block
 2. Import it in `index.js` and add it to `LANDMARKS`.
 
 `ctx` holds `THREE`, `records` (the map records of `osmIds` in the tile: footprint rings, passages, pad height),
-`heightAt(x, z)`, `palette`, `paint(geometry, colour)`, `mergeGeometries` and `material`, the shared vertex-colour
-material. `spawn` gets no records.
+`heightAt(x, z)`, `palette`, `paint(geometry, colour)`, `mergeGeometries`, `material`, the shared vertex-colour
+material, and `dress` (`null` except in the Realistic look; see below). `spawn` gets no records.
 
 The records of a landmark must lie in one tile, so that it is built once and as a whole. A unit test checks this against
 the baked data. `heightAt` is fine-grained (4 m) only for loaded tiles and coarse (16 m) elsewhere, and nothing is
@@ -55,6 +55,12 @@ generated building is shown instead (in the dev server a message says so).
 ## Limits
 
 - At most 20,000 triangles and 3 draw calls per landmark. Merge your parts into one mesh and use the shared material.
+- The Realistic look draws the same model with real materials and may add shape to it, within the budgets in
+  [docs/DESIGN.md](../../docs/DESIGN.md#budgets). A model names what each surface is with `surface()` in `shared.js`
+  (the names are in `src/realistic/surfaces.js`), and every polygon needs a name. Classic ignores the names.
+  This is by choice: a model that does nothing keeps its own colours in both looks. To be dressed, it builds with
+  `new Mesh3(frame, dress)` and draws with `dress?.material ?? material`; that material needs what `Mesh3` writes, so
+  never give it any other geometry.
 - Colours come only from `palette`, by role. A tone that is missing is mixed from roles.
 - Keep flat overlays (window trim, glass) a few centimetres proud of the wall, so they don't flicker far away.
 - No logos, seals, flag designs or lettering.

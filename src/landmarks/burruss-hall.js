@@ -7,7 +7,7 @@
 //   h  height above the front door's sill
 // What could not be seen (the roofs behind, both end walls, the rear) is kept plain, in the same stone.
 
-import { lerp, low, face, front, rear, side, edge, hash, Mesh3, coursed, hokieStone, HOKIE_MIX } from './shared.js';
+import { lerp, low, face, front, rear, side, edge, hash, Mesh3, coursed, hokieStone, HOKIE_MIX, surfaces as tagged, boxUv } from './shared.js';
 
 const COS = 0.729, SIN = 0.6845;                  // the front runs 43 degrees off north
 const OX = -102.956, OZ = -119.525;               // where u = 0, d = 0 is in the world
@@ -146,7 +146,7 @@ function colours(THREE, palette) {
   const mix = (a, b, t) => c(a).lerp(c(b), t);
   const dim = (v, k) => c(v).multiplyScalar(k);
   const [stone, blue, tan, rose] = hokieStone(THREE, palette);
-  return {
+  const C = {
     stone, blue, tan, rose,
     cap: stone.clone().lerp(c(palette.trim), 0.35),
     trim: c(palette.trim), shade: mix(palette.trim, palette.base, 0.45), carve: mix(palette.trim, palette.base, 0.75),
@@ -156,6 +156,12 @@ function colours(THREE, palette) {
     paving: c(palette.paving), steps: c(palette.steps), riser: dim(palette.steps, 0.78), lamp: mix(palette.sun, palette.accent2, 0.35),
     plaster: mix(palette.trim, palette.wall, 0.2), vault: dim(mix(palette.wall, palette.trunk, 0.3), 0.6),
   };
+  // what each is the colour of; `dark` is the slits, and what else is drawn in it says so where it is drawn
+  return tagged(C, {
+    hokie: ['stone', 'blue', 'tan', 'rose'], limestone: ['trim', 'shade', 'cap', 'lead'], carved: ['carved', 'carve'],
+    plinth: ['base'], slate: ['roof'], flatRoof: ['flat'], glass: ['glass'], void: ['dark'], wood: ['door', 'doorDark'],
+    concrete: ['steps', 'riser', 'paving'], lamp: ['lamp'], plaster: ['plaster'], hokieDark: ['vault'],
+  });
 }
 
 // Shares of grey, blue-grey, tan and rose blocks: few warm ones in front, many behind and at the ends.
@@ -170,12 +176,15 @@ function stone(M, C, f, s0, s1, h0, h1, { mix = FRONT_MIX, big = false, small = 
   const vary = small ? 0.22 : 0.1; // how much the blocks differ in lightness
   coursed(M, f, s0, s1, h0, h1, {
     course: small ? 0.36 : big ? 1.3 : 0.72, length: small ? 0.7 : big ? 2.6 : 1.2, mix,
+    mat: mix === BACK_MIX ? 'hokieWarm' : small ? 'hokieSmall' : 'hokie',
     tone: (k, shade) => [C.stone, C.blue, C.tan, C.rose][k].clone().multiplyScalar(1 - vary / 2 + vary * shade),
   });
 }
 
 // A light-framed window: frame, dark glass and mullions, each a little proud of the last.
-function window_(M, C, f, s, w, sill, head, { lights = 2, tiers = 2, rise = 0, frame = C.trim } = {}) {
+function window_(M, C, f, s, w, sill, head, opts = {}) {
+  if (M.dress?.burruss.window) return M.dress.burruss.window(M, C, f, s, w, sill, head, opts);
+  const { lights = 2, tiers = 2, rise = 0, frame = C.trim } = opts;
   const half = w / 2, top = x => (rise ? arch(x, half + 0.001, head - rise, head, 2) : head);
   const outline = (grow, low) => {
     const pts = [[s - half - grow, low], [s + half + grow, low]];
@@ -187,7 +196,8 @@ function window_(M, C, f, s, w, sill, head, { lights = 2, tiers = 2, rise = 0, f
     return pts;
   };
   M.on(f, outline(0.16, sill - 0.2), 0.07, frame);
-  M.on(f, outline(0, sill), 0.1, C.glass);
+  const glass = outline(0, sill);
+  M.on(f, glass, 0.1, C.glass, boxUv(glass));
   for (let i = 1; i < lights; i++) {
     const x = -half + (w * i) / lights;
     M.rect(f, s + x - 0.045, s + x + 0.045, sill, top(x), 0.13, C.lead);
@@ -200,8 +210,15 @@ function window_(M, C, f, s, w, sill, head, { lights = 2, tiers = 2, rise = 0, f
 
 // A crenellated edge along a face: merlons `size` wide with gaps, standing from h0 to h1.
 function merlons(M, col, f, s0, s1, h0, h1, size, depth = 0.3, count = Math.max(2, Math.round((s1 - s0) / (size * 1.8)))) {
+  if (M.dress?.burruss.merlons) return M.dress.burruss.merlons(M, col, f, s0, s1, h0, h1, size, depth, count);
   const gap = (s1 - s0 - count * size) / (count - 1);
   for (let i = 0; i < count; i++) M.block(f, s0 + i * (size + gap), s0 + i * (size + gap) + size, h0, h1, -depth, 0, col);
+}
+
+// A limestone string course or coping along a face.
+function ledge(M, C, f, s0, s1, h0, h1, p0, p1) {
+  if (M.dress?.burruss.ledge) return M.dress.burruss.ledge(M, C, f, s0, s1, h0, h1, p0, p1);
+  M.block(f, s0, s1, h0, h1, p0, p1, C.trim);
 }
 
 // ---- The tower ------------------------------------------------------------------------------------------------------
@@ -223,10 +240,10 @@ function tower(M, C) {
     stone(M, C, f, TURRET_DEEP, DEPTH - TURRET_DEEP, STAGES[0][1], 26.6);
     // the carved panel and coping of the side screens
     panel(M, C, f, DEPTH / 2, 1.4);
-    M.block(f, TURRET_DEEP, DEPTH - TURRET_DEEP, 26.5, 26.85, -0.3, 0.1, C.trim);
+    ledge(M, C, f, TURRET_DEEP, DEPTH - TURRET_DEEP, 26.5, 26.85, -0.3, 0.1);
   }
-  M.block(coreF, -INNER, INNER, 26.5, 26.85, -0.3, 0.1, C.trim);
-  M.block(coreB, -INNER, INNER, 26.5, 26.85, -0.3, 0.1, C.trim);
+  ledge(M, C, coreF, -INNER, INNER, 26.5, 26.85, -0.3, 0.1);
+  ledge(M, C, coreB, -INNER, INNER, 26.5, 26.85, -0.3, 0.1);
   M.poly([[-5.6, 26.6, 0.65], [5.6, 26.6, 0.65], [5.6, 26.6, DEPTH - 0.65], [-5.6, 26.6, DEPTH - 0.65]], [0, 1, 0], C.flat);
 
   // Four square turrets, stepped, with crenellated tops.
@@ -246,11 +263,11 @@ function tower(M, C) {
         M.poly([[u0, h1, d0], [u1, h1, d0], [u1, h1, d1], [u0, h1, d1]], [0, 1, 0], top ? C.flat : C.trim);
         // a light string course at each setback, on the two faces that show
         if (!top) {
-          M.block(back ? fB : fF, u0, u1, h1 - 0.16, h1 + 0.08, 0, 0.12, C.trim);
-          M.block(fOut, d0, d1, h1 - 0.16, h1 + 0.08, 0, 0.12, C.trim);
+          ledge(M, C, back ? fB : fF, u0, u1, h1 - 0.16, h1 + 0.08, 0, 0.12);
+          ledge(M, C, fOut, d0, d1, h1 - 0.16, h1 + 0.08, 0, 0.12);
         }
         if (top) for (const [f, a, b] of [[fF, u0, u1], [fB, u0, u1], [fOut, d0 + 0.3, d1 - 0.3], [fIn, d0 + 0.3, d1 - 0.3]]) {
-          merlons(M, C.stone, f, a, b, 29.1, 29.5, b - a > 3.6 ? 0.62 : 0.55, 0.3, 4);
+          M.as(back ? 'hokieWarm' : null, () => merlons(M, C.stone, f, a, b, 29.1, 29.5, b - a > 3.6 ? 0.62 : 0.55, 0.3, 4));
         }
       }
       // three tall blind slots on each outward face of the turret
@@ -264,7 +281,7 @@ function tower(M, C) {
       stone(M, C, front(step - proud), a, b, h0, h1);
       for (const [x, way] of [[a, -1], [b, 1]]) stone(M, C, side(x, way), step - proud, step, h0, h1);
       M.poly([[a, h0, step - proud], [b, h0, step - proud], [b, h0, step], [a, h0, step]], [0, -1, 0], C.stone);
-      M.block(f, a - 0.08, b + 0.08, h1 - 0.14, h1 + 0.12, 0, proud + 0.08, C.trim);
+      ledge(M, C, f, a - 0.08, b + 0.08, h1 - 0.14, h1 + 0.12, 0, proud + 0.08);
     }
     const f = front(STAGES[2][3] - 0.45);
     M.rect(f, su * 3.85 - 0.3, su * 3.85 + 0.3, 16.9, 19.3, 0.05, C.shade);
@@ -283,6 +300,7 @@ function tower(M, C) {
 // The cream carved panel high on the tower: a warm field with a diamond lattice and a row of little pointed heads.
 // No device.
 function panel(M, C, f, s, half) {
+  if (M.dress?.burruss.panel) return M.dress.burruss.panel(M, C, f, s, half);
   M.rect(f, s - half, s + half, 21, 26.5, 0.06, C.carved);
   const w = half / 4, high = 0.42;
   for (let j = 0; j < 9; j++) {
@@ -299,6 +317,7 @@ function panel(M, C, f, s, half) {
 }
 
 function lancets(M, C, f, s) {
+  if (M.dress?.burruss.lancets) return M.dress.burruss.lancets(M, C, f, s);
   for (let i = -1; i <= 1; i++) {
     const x = s + i * 0.95;
     M.on(f, [[x - 0.4, 22.8], [x + 0.4, 22.8], [x + 0.4, 26.3], [x, 26.95], [x - 0.4, 26.3]], 0.05, C.trim);
@@ -312,7 +331,8 @@ const DOOR_HALF = 1.75, DOOR_SPRING = 3.55, DOOR_APEX = 4.7;
 const doorHead = x => arch(x, DOOR_HALF, DOOR_SPRING, DOOR_APEX);
 
 // Dressed limestone: large even blocks with a faint difference in tone.
-function ashlar(M, C, f, s0, s1, h0, h1) {
+export function ashlar(M, C, f, s0, s1, h0, h1) {
+  if (M.dress) return M.rect(f, s0, s1, h0, h1, 0, C.trim); // the material draws the blocks
   const n = Math.max(1, Math.round((h1 - h0) / 0.75));
   for (let j = 0; j < n; j++) {
     const a = lerp(h0, h1, j / n), b = lerp(h0, h1, (j + 1) / n);
@@ -346,7 +366,9 @@ function entrance(M, C) {
   for (let i = 0; i < n; i++) {
     const x0 = lerp(-DOOR_HALF, DOOR_HALF, i / n), x1 = lerp(-DOOR_HALF, DOOR_HALF, (i + 1) / n);
     M.on(f, [[x0, doorHead(x0)], [x1, doorHead(x1)], [x1, 11.8], [x0, 11.8]], 0, C.trim);
-    M.poly([[x0, doorHead(x0), -0.3], [x1, doorHead(x1), -0.3], [x1, doorHead(x1), -0.02], [x0, doorHead(x0), -0.02]], [0, -1, 0], C.shade);
+    // the underside of the arch: Classic lights all of it as a ceiling, the Realistic look as it curves
+    const rise = doorHead(x1) - doorHead(x0), under = M.dress ? [rise, x0 - x1, 0].map(v => v / Math.hypot(rise, x1 - x0)) : [0, -1, 0];
+    M.poly([[x0, doorHead(x0), -0.3], [x1, doorHead(x1), -0.3], [x1, doorHead(x1), -0.02], [x0, doorHead(x0), -0.02]], under, C.shade);
   }
   // mouldings round the arch, and the square hood over them
   archBand(M, f, 0.03, C.shade, [1.75, 3.55, 4.7], [2.1, 3.75, 5.05]);
@@ -361,7 +383,7 @@ function entrance(M, C) {
   M.rect(f, -2.05, 2.05, 6.95, 10.9, 0.03, C.shade);
   const shape = [[-1.6, 7.4], [1.6, 7.4]];
   for (let i = 10; i >= 0; i--) { const x = -1.6 + (3.2 * i) / 10; shape.push([x, head(x)]); }
-  M.on(f, shape, 0.07, C.glass);
+  M.on(f, shape, 0.07, C.glass, boxUv(shape));
   for (let i = 1; i < 5; i++) { const x = -1.6 + 0.64 * i; M.rect(f, x - 0.055, x + 0.055, 7.4, head(x), 0.1, C.trim); }
   M.rect(f, -1.6, 1.6, 9.12, 9.28, 0.12, C.trim);
   for (let i = 0; i < 5; i++) {
@@ -390,8 +412,8 @@ function entrance(M, C) {
     M.on(f, [[s * 4.2 - 0.5, 6.0], [s * 4.2 + 0.5, 6.0], [s * 4.2, 6.6]], 0.14, C.shade);
     M.block(f, s * 4.2 - 0.42, s * 4.2 + 0.42, 4.2, 4.4, 0, 0.2, C.trim);
     M.block(f, s * 4.2 - 0.14, s * 4.2 + 0.14, 4.45, 5.6, 0, 0.14, C.trim); // a plain figure-sized stone
-    M.block(f, s * 4.2 - 0.18, s * 4.2 + 0.18, 2.55, 3.2, 0.06, 0.36, C.dark);
-    M.rect(f, s * 4.2 - 0.11, s * 4.2 + 0.11, 2.65, 3.05, 0.37, C.lamp);
+    M.as('bronze', () => M.block(f, s * 4.2 - 0.18, s * 4.2 + 0.18, 2.55, 3.2, 0.06, 0.36, C.dark)); // the lantern
+    M.rect(f, s * 4.2 - 0.11, s * 4.2 + 0.11, 2.65, 3.05, M.dress ? 0.375 : 0.37, C.lamp); // clear of the lantern from afar
     // tall blind panels between the shafts, above the niches
     M.rect(f, s * 4.2 - 0.32, s * 4.2 + 0.32, 7.3, 10.6, 0.04, C.shade);
     M.on(f, [[s * 4.2 - 0.32, 10.6], [s * 4.2 + 0.32, 10.6], [s * 4.2, 11.05]], 0.04, C.shade);
@@ -403,11 +425,17 @@ function entrance(M, C) {
   for (let i = n; i >= 0; i--) { const x = lerp(-DOOR_HALF, DOOR_HALF, i / n); opening.push([x, doorHead(x)]); }
   M.on(d, opening, 0, C.door);
   M.rect(d, -DOOR_HALF, DOOR_HALF, 2.95, 3.15, 0.03, C.doorDark);
-  for (let i = 0; i < 6; i++) {
-    const x = -1.45 + i * 0.58;
-    M.on(d, [[x - 0.2, 3.25], [x + 0.2, 3.25], [x + 0.2, doorHead(x + 0.2) - 0.2], [x - 0.2, doorHead(x - 0.2) - 0.2]], 0.02, C.glass);
-  }
-  for (const x of [-1.3, -0.45, 0.45, 1.3]) M.on(d, [[x - 0.24, 0.7], [x + 0.24, 0.7], [x + 0.24, 2.3], [x, 2.75], [x - 0.24, 2.3]], 0.02, C.glass);
+  M.as('doorGlass', () => { // clear glass in dark leading, not the painted bars of the windows
+    for (let i = 0; i < 6; i++) {
+      const x = -1.45 + i * 0.58;
+      const light = [[x - 0.2, 3.25], [x + 0.2, 3.25], [x + 0.2, doorHead(x + 0.2) - 0.2], [x - 0.2, doorHead(x - 0.2) - 0.2]];
+      M.on(d, light, 0.02, C.glass, boxUv(light));
+    }
+    for (const x of [-1.3, -0.45, 0.45, 1.3]) {
+      const light = [[x - 0.24, 0.7], [x + 0.24, 0.7], [x + 0.24, 2.3], [x, 2.75], [x - 0.24, 2.3]];
+      M.on(d, light, 0.02, C.glass, boxUv(light));
+    }
+  });
   M.rect(d, -0.05, 0.05, -0.05, 2.95, 0.04, C.doorDark);
 }
 
@@ -431,8 +459,8 @@ function links(M, C) {
     stone(M, C, out, 8.7, 17, 11, 15.7, { big: true });
     stone(M, C, rear(17), a, b, 13.5, 15.7, { big: true });
     M.poly([[a, 15.4, 7.7], [b, 15.4, 7.7], [b, 15.4, 17], [a, 15.4, 17]], [0, 1, 0], C.flat);
-    M.block(f, a, b, 15.55, 15.75, -0.3, 0.1, C.trim);
-    M.block(out, 7.7, 17, 15.55, 15.75, -0.3, 0.1, C.trim);
+    ledge(M, C, f, a, b, 15.55, 15.75, -0.3, 0.1);
+    ledge(M, C, out, 7.7, 17, 15.55, 15.75, -0.3, 0.1);
     M.parapet(f, a, b, 15.4, 15.75, C.shade);
     M.parapet(out, 7.7, 17, 15.4, 15.75, C.shade);
     M.parapet(rear(17), a, b, 15.4, 15.7, C.shade);
@@ -445,7 +473,7 @@ function links(M, C) {
     merlons(M, C.stone, rear(17), a, b, 15.75, 16.2, 0.55);
     // a shallow buttress at the outer corner
     M.block(f, ...span(s, LINK_BUTTRESS.at, LINK_BUTTRESS.half), FOOT, 12.2, 0, LINK_BUTTRESS.proud, C.stone);
-    M.block(f, ...span(s, LINK_BUTTRESS.at, LINK_BUTTRESS.half + 0.03), 12.2, 12.4, 0, LINK_BUTTRESS.proud + 0.04, C.trim);
+    ledge(M, C, f, ...span(s, LINK_BUTTRESS.at, LINK_BUTTRESS.half + 0.03), 12.2, 12.4, 0, LINK_BUTTRESS.proud + 0.04);
     window_(M, C, f, s * 8.7, 0.65, 11.65, 13.6, { lights: 2, tiers: 2 });
     window_(M, C, f, s * 8.7, 1.2, 7.75, 9.7);
     window_(M, C, f, s * 8.7, 1.2, 2.45, 4.65);
@@ -458,8 +486,8 @@ function wings(M, C) {
     const [a, b] = s < 0 ? [-27.4, -11.4] : [11.4, 27.4];
     stone(M, C, f, a, b, FOOT, PARAPET);
     plinth(M, C, f, a, b);
-    M.block(f, a, b, CORNICE, CORNICE + 0.2, 0, 0.12, C.trim);
-    M.block(f, a, b, PARAPET - 0.1, PARAPET + 0.08, -0.45, 0.1, C.trim);
+    ledge(M, C, f, a, b, CORNICE, CORNICE + 0.2, 0, 0.12);
+    ledge(M, C, f, a, b, PARAPET - 0.1, PARAPET + 0.08, -0.45, 0.1);
     for (const x of [13, 16.2, 19.4, 22.6, 25.8]) M.block(f, s * x - 0.45, s * x + 0.45, PARAPET + 0.08, PARAPET + 0.55, -0.35, 0.02, C.shade);
     for (const x of BAYS) {
       window_(M, C, f, s * x, 1.95, ROWS[2][0], ROWS[2][1], { lights: 4 });
@@ -508,8 +536,10 @@ function pavilions(M, C) {
     }
     // the back of the gable where it stands up past its roof, so the coping never hangs in the air
     const edge = s < 0 ? uSW : uNE; // the end wall, which the outline draws at a slant
-    M.on(rear(8), [[inner, EAVE], [outer, EAVE], [outer, SPRING + 0.32], [mid, APEX + 0.32], [inner, SPRING + 0.32]], 0, C.stone);
-    for (const [u, way] of [[inner, -s], [outer, s]]) M.poly([[u, EAVE, 7.7], [u, EAVE, 8], [u, SPRING + 0.32, 8], [u, SPRING + 0.32, 7.7]], [way, 0, 0], C.stone);
+    M.as('hokieWarm', () => {
+      M.on(rear(8), [[inner, EAVE], [outer, EAVE], [outer, SPRING + 0.32], [mid, APEX + 0.32], [inner, SPRING + 0.32]], 0, C.stone);
+      for (const [u, way] of [[inner, -s], [outer, s]]) M.poly([[u, EAVE, 7.7], [u, EAVE, 8], [u, SPRING + 0.32, 8], [u, SPRING + 0.32, 7.7]], [way, 0, 0], C.stone);
+    });
     M.block(f, mid - 0.14, mid + 0.14, APEX + 0.2, APEX + 0.9, -0.14, 0.14, C.trim);
     // the roof behind it, ridge running back; its outer eave follows the end wall
     for (const [near, far] of [[inner, inner], [edge(8), edge(21)]]) {
@@ -517,7 +547,7 @@ function pavilions(M, C) {
     }
     // the back of the pavilion, all of it: the gable, and the wall from the flat roof up to it
     const end = edge(21);
-    M.poly([[inner, EAVE, 21], [end, EAVE, 21], [mid, APEX - 0.35, 21]], [0, 0, 1], C.stone);
+    M.as('hokieWarm', () => M.poly([[inner, EAVE, 21], [end, EAVE, 21], [mid, APEX - 0.35, 21]], [0, 0, 1], C.stone));
     stone(M, C, rear(21), Math.min(inner, end), Math.max(inner, end), 12.4, EAVE, { mix: BACK_MIX, big: true });
 
     window_(M, C, f, mid, 1.9, ROWS[2][0], ROWS[2][1], { lights: 3 });
@@ -544,7 +574,7 @@ function grid(M, C, f, s0, s1, { gap = null, clear = 3.2, rise = 0 } = {}) {
   for (let i = 0; i < n; i++) {
     const s = (s0 + s1) / 2 + (i - (n - 1) / 2) * 3.7;
     if (gap !== null && Math.abs(s - gap) < clear) continue;
-    ROWS.forEach(([sill, head], row) => window_(M, C, f, s, 1.6, sill, head, { rise: row === 0 ? rise : 0 }));
+    ROWS.forEach(([sill, head], row) => window_(M, C, f, s, 1.6, sill, head, { rise: row === 0 ? rise : 0, plain: true }));
   }
 }
 
@@ -561,7 +591,7 @@ function ends(M, C, line, ceil) {
     run(hi, far, FOOT, 12.9);
     run(lo, hi, ceil, 12.9);
     for (const [d0, d1, top] of [[7.7, 21, EAVE], [21, far, 12.9]]) {
-      M.block(f, Math.min(at(d0), at(d1)), Math.max(at(d0), at(d1)), top - 0.2, top, -0.3, 0.1, C.trim);
+      ledge(M, C, f, Math.min(at(d0), at(d1)), Math.max(at(d0), at(d1)), top - 0.2, top, -0.3, 0.1);
     }
     M.parapet(f, Math.min(at(21), at(far)), Math.max(at(21), at(far)), 12.4, 12.9, C.shade);
     grid(M, C, f, 0, f.length, { gap: at(TUNNEL.d), clear: 3.6 });
@@ -576,7 +606,7 @@ function back(M, C) {
     const centre = ad > 101 && au === -5.2, pier = (ad > 101.5 && au === -31.3) || (ad > 100 && au === 26.5);
     const top = centre ? 13.9 : pier ? 13.4 : 12.9;
     stone(M, C, f, 0, f.length, -0.6, top, opts);
-    M.block(f, 0, f.length, top - 0.2, top, -0.3, 0.1, C.trim);
+    ledge(M, C, f, 0, f.length, top - 0.2, top, -0.3, 0.1);
     M.parapet(f, 0, f.length, 12.4, top, C.shade);
     if (!centre) {
       grid(M, C, f, 0, f.length, { rise: bd > 95 && ad > 95 ? 0.6 : 0 });
@@ -591,12 +621,14 @@ function back(M, C) {
       door.push([s + x * 1.3, arch(x * 1.3, 1.3, 3.0, 3.9)]);
     }
     M.on(f, surround, 0.08, C.trim);
-    M.on(f, door, 0.11, C.dark);
-    M.rect(f, s - 0.03, s + 0.03, 0, 3.6, 0.13, C.base);
+    M.as('wood', () => M.on(f, door, 0.11, C.dark));
+    M.as('bronze', () => M.rect(f, s - 0.03, s + 0.03, 0, 3.6, 0.13, C.base));
     for (const [sill, head] of [[5.2, 7.6], [8.3, 10.2], [10.8, 12.6]]) window_(M, C, f, s, 2.6, sill, head, { lights: 3 });
     for (const x of [1.4, f.length - 1.4]) {
-      M.block(f, x - 1, x + 1, 13.9, 14.4, -0.6, 0.02, C.stone);
-      merlons(M, C.stone, f, x - 1, x + 1, 14.4, 14.8, 0.45);
+      M.as('hokieWarm', () => {
+        M.block(f, x - 1, x + 1, 13.9, 14.4, -0.6, 0.02, C.stone);
+        merlons(M, C.stone, f, x - 1, x + 1, 14.4, 14.8, 0.45);
+      });
     }
   }
 }
@@ -668,7 +700,7 @@ function tunnel(M, C, line, ceil, heightAt) {
       const u = (uAt(i, 0) + uAt(i + 1, 0)) / 2;
       for (const s of [-1, 1]) {
         const f = face(0, line(u) + s * half, 1, 0, 0, -s);
-        M.block(f, u - 0.2, u + 0.2, spring - 0.75, spring - 0.3, 0, 0.14, C.dark);
+        M.as('bronze', () => M.block(f, u - 0.2, u + 0.2, spring - 0.75, spring - 0.3, 0, 0.14, C.dark));
         M.poly([f.at(u - 0.14, spring - 0.7, 0.15), f.at(u + 0.14, spring - 0.7, 0.15), f.at(u + 0.14, spring - 0.36, 0.15), f.at(u - 0.14, spring - 0.36, 0.15)], f.out, C.lamp, UP);
       }
     }
@@ -739,6 +771,7 @@ function grounds(M, C, heightAt) {
   const profile = stepProfile(heightAt);
   const ground = groundOf(heightAt);
   const UP = [0, 1, 0], { half, cheek, landing, head, foot, toe } = STEPS;
+  const treads = [], cheeks = [];          // what the Realistic look trims
 
   // The steps: flat treads, each one height from side to side, following the ramp walked on and clear of the lawn.
   const flight = (d0, d1, count) => {
@@ -748,6 +781,7 @@ function grounds(M, C, heightAt) {
       for (let j = 0; j <= 36; j++) for (let k = 0; k <= 4; k++) h = Math.max(h, ground(lerp(-half, half, j / 36), lerp(a, b, k / 4)) + 0.02);
       M.poly([[-half, h, a], [half, h, a], [half, h, b], [-half, h, b]], UP, C.steps.clone().multiplyScalar(i % 2 ? 0.93 : 1.03));
       M.rect(front(b), -half, half, h - 0.45, h, 0, C.riser);
+      treads.push({ b, h, half });
       for (const s of [-1, 1]) M.rect(side(s * half, s), b, a, h - 0.75, h, 0, C.riser);
     }
   };
@@ -765,12 +799,16 @@ function grounds(M, C, heightAt) {
       const a = head - CHEEK_PIECE * i, b = a - CHEEK_PIECE;
       for (let j = 0; j < 3; j++) {
         const h = (d, k) => lerp(base(d), top(d), k / 3);
-        const tone = [C.stone, C.blue, C.tan][Math.floor(hash(i, j, s + 5) * 3)].clone().multiplyScalar(0.88 + 0.22 * hash(j, i, 7));
-        for (const [u, way] of [[u0, -s], [u1, s]]) M.poly([[u, h(a, j), a], [u, h(b, j), b], [u, h(b, j + 1), b], [u, h(a, j + 1), a]], [way, 0, 0], tone);
+        // the Realistic material draws its own blocks, which a patchwork of tones would cross
+        const tone = M.dress ? C.stone : [C.stone, C.blue, C.tan][Math.floor(hash(i, j, s + 5) * 3)].clone().multiplyScalar(0.88 + 0.22 * hash(j, i, 7));
+        M.as('hokieSmall', () => {
+          for (const [u, way] of [[u0, -s], [u1, s]]) M.poly([[u, h(a, j), a], [u, h(b, j), b], [u, h(b, j + 1), b], [u, h(a, j + 1), a]], [way, 0, 0], tone);
+        });
       }
       M.poly([[u0, top(a), a], [u1, top(a), a], [u1, top(b), b], [u0, top(b), b]], UP, C.cap);
+      cheeks.push({ u0, u1, a, b, top0: top(a), top1: top(b) });
     }
-    for (const [d, way] of [[head, 1], [foot, -1]]) M.poly([[u0, base(d), d], [u1, base(d), d], [u1, top(d), d], [u0, top(d), d]], [0, 0, way], C.stone);
+    for (const [d, way] of [[head, 1], [foot, -1]]) M.as('hokieSmall', () => M.poly([[u0, base(d), d], [u1, base(d), d], [u1, top(d), d], [u0, top(d), d]], [0, 0, way], C.stone));
   }
 
   // low rough-stone walls out from the head of the steps
@@ -782,6 +820,7 @@ function grounds(M, C, heightAt) {
   }
   // the middle bastion below
   lowWall(M, C, -BASTION.half, BASTION.half, BASTION.d0, BASTION.d1, ground(0, BASTION.d0) - 0.6, bastionHead(ground));
+  return { treads, cheeks };
 }
 
 function lowWall(M, C, u0, u1, d0, d1, h0, h1) {
@@ -796,14 +835,14 @@ function lowWall(M, C, u0, u1, d0, d1, h0, h1) {
 
 // Building it takes longer than a frame has to spare, so it is built once and the geometry is kept: a tile that is
 // loaded again only uploads it again. It is built again if the passage ceiling differs, or the height function or the
-// palette is another one. The ground's values are not compared: in one run of the game they are the same every time,
+// palette or the dress is another one. The ground's values are not compared: in one run of the game they are the same every time,
 // because the steps and floors lie in the building's own tile, which is loaded whenever this is built.
 let kept = null;
 
-function geometryFor(THREE, records, heightAt, palette) {
+function geometryFor(THREE, records, heightAt, palette, dress) {
   const line = tunnelLine(records[0]), ceil = records[0].gaps[0].ceil - SILL;
-  if (kept && kept.heightAt === heightAt && kept.palette === palette && Math.abs(kept.ceil - ceil) < 1e-6) return kept.geometry;
-  const M = new Mesh3(FRAME), C = colours(THREE, palette);
+  if (kept && kept.heightAt === heightAt && kept.palette === palette && kept.dress === dress && Math.abs(kept.ceil - ceil) < 1e-6) return kept.geometry;
+  const M = new Mesh3(FRAME, dress), C = colours(THREE, palette);
   tower(M, C);
   entrance(M, C);
   links(M, C);
@@ -813,13 +852,14 @@ function geometryFor(THREE, records, heightAt, palette) {
   back(M, C);
   roofs(M, C, THREE);
   tunnel(M, C, line, ceil, heightAt);
-  grounds(M, C, heightAt);
-  kept = { heightAt, palette, ceil, geometry: M.geometry(THREE) };
+  const trimmed = grounds(M, C, heightAt);
+  M.dress?.burruss.extras?.(M, C, { profile: stepProfile(heightAt), heightAt, ...trimmed });
+  kept = { heightAt, palette, dress, ceil, geometry: M.geometry(THREE) };
   return kept.geometry;
 }
 
-function build({ THREE, records, heightAt, palette, material }) {
-  const mesh = new THREE.Mesh(geometryFor(THREE, records, heightAt, palette), material);
+function build({ THREE, records, heightAt, palette, material, dress }) {
+  const mesh = new THREE.Mesh(geometryFor(THREE, records, heightAt, palette, dress), dress?.material ?? material);
   mesh.matrixAutoUpdate = false; // built in world coordinates
   return mesh;
 }

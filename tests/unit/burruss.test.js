@@ -12,13 +12,15 @@ import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
 import { toWorld, toLocal, SILL } from '../../src/landmarks/burruss-hall.js';
 import { rayTree, rimEdges, seeded } from './rays.js';
+import { landmarkDress } from '../../src/realistic/dress.js';
+import style from '../../src/styles/realistic.js';
 import { cameraPose } from '../../src/player/camera.js';
 import { pointInRing } from '../../src/shared/poly.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 
-let store, layer, mesh, env;
+let store, layer, mesh, env, home;
 before(() => {
   const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
@@ -35,7 +37,8 @@ before(() => {
     layer.prepare(t);
     tiles.push(t);
   }
-  const group = layer.build(tiles.find(t => t.records.some(r => r.id === 'r1074686')));
+  home = tiles.find(t => t.records.some(r => r.id === 'r1074686'));
+  const group = layer.build(home);
   group.updateMatrixWorld(true);
   group.traverse(o => { if (o.isMesh) mesh = o; });
   env = {
@@ -331,8 +334,18 @@ const underground = (eye, d, far) => {
   return false;
 };
 
-test('watertight: from outside, no ray gets to the back of a surface', () => {
-  const geometry = mesh.geometry, cast = rayTree(geometry), eyes = viewpoints(), random = seeded(1074686);
+
+// The same from outside for what the Realistic look draws, at both of its levels.
+function dressedGeometry(detail) {
+  const dress = landmarkDress(style, detail, new THREE.MeshBasicMaterial());
+  const dressed = landmarksLayer({ heightAt: store.heightAt, dress, onError: (m, e) => { throw e; } });
+  let geometry = null;
+  dressed.build(home).traverse(o => { if (o.isMesh && o.name === 'landmark:burruss-hall') geometry = o.geometry; });
+  return geometry;
+}
+
+function watertight(geometry) {
+  const cast = rayTree(geometry), eyes = viewpoints(), random = seeded(1074686);
   const bad = [];
   let rays = 0;
   const look = (eye, at) => {
@@ -374,7 +387,12 @@ test('watertight: from outside, no ray gets to the back of a surface', () => {
   if (process.env.LEAKS) console.log(`${rays} rays, ${bad.length} leaks\n${places.join('\n')}`);
   assert.ok(rays > 100_000, `${rays} rays`);
   assert.deepEqual(places.slice(0, 6), [], `${bad.length} of ${rays} rays got through, at ${places.length} places`);
-});
+}
+
+test('watertight: from outside, no ray gets to the back of a surface', () => watertight(mesh.geometry));
+for (const [name, detail] of [['detailed', 1], ['smooth', 0]]) {
+  test(`watertight in the Realistic look, ${name}`, () => watertight(dressedGeometry(detail)));
+}
 
 // The camera as main.js sets it up, for a player at (u, d) on the ground or the steps.
 function cameraAt(u, d, yaw, pitch, lows = true) {

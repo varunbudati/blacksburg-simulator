@@ -284,3 +284,14 @@ test('a build that returns nothing to draw leaves the ordinary building', () => 
   assert.ok(object.children[0]?.isMesh);
   assert.equal(store.inside(20, 25), true);
 });
+
+// The Realistic look's material reads what each vertex is made of, which only a model that was dressed says.
+test('under a dress, `material` is still the plain one, so a module that knows nothing of it is drawn in its own colours', () => {
+  const { store, data } = world();
+  const dress = { material: new THREE.MeshBasicMaterial() };
+  const layer = landmarksLayer({ heightAt: store.heightAt, modules: [boxModule()], dress });
+  layer.prepare(data);
+  const { material } = layer.build(data).children[0];
+  assert.notEqual(material, dress.material);
+  assert.equal(material.vertexColors, true);
+});

@@ -1,12 +1,16 @@
 // material.js: the material sheet of the Realistic look and the one shader every Realistic building is drawn with. The
 // sheet holds ten materials (public/materials/walls.webp, made by tools/materials/make.py); the shader picks one per
 // vertex and tints it with the vertex colour, and draws the windows, which are not geometry.
+// The same source compiled with SURFACE draws the hand-built landmarks, whose vertices name a surface (surfaces.js)
+// in place of a wall of a building: no windows in rows and no rooms, and a finish of its own for each kind of surface.
 //
 // It has one texture fetch, made after everything that decides what to fetch and never inside a branch: the Direct3D
 // compiler behind Chrome on Windows can take minutes over a shader that branches around its fetches.
 import * as THREE from 'three';
 import { palette } from '../world/look.js';
 import { rlMaterial } from './light.js';
+import { FINISH } from './surfaces.js';
+import style from '../styles/realistic.js';
 import { getBytes, IDLE_LIMIT_MS } from '../world/store.js';
 
 const COUNT = 10;
@@ -52,20 +56,28 @@ export async function loadMaterials(url, anisotropy, count = COUNT, idleMs = IDL
   return texture;
 }
 
+// aMat is (layer, type, seed) on a building and (layer, finish, scale) with SURFACE.
 const vertexShader = /* glsl */`
-attribute vec4 aFac, aStyle;
+attribute vec4 aFac;
 attribute vec3 aMat;
+varying vec3 vWorld, vN, vCol;
+varying vec4 vFac;
+flat varying vec3 vMat;
+#ifndef SURFACE
+attribute vec4 aStyle;
 attribute vec4 aDoor;
 attribute float aGround;       // the height of the ground under a wall's vertex
 varying float vAbove;          // how far over that ground the point is
-varying vec3 vWorld, vN, vCol;
-varying vec4 vFac, vStyle;
-flat varying vec3 vMat;
+varying vec4 vStyle;
 flat varying vec4 vDoor;
+#endif
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorld = wp.xyz; vN = normalize(mat3(modelMatrix) * normal); vCol = color;
-  vFac = aFac; vStyle = aStyle; vMat = aMat; vDoor = aDoor; vAbove = wp.y - aGround;
+  vFac = aFac; vMat = aMat;
+#ifndef SURFACE
+  vStyle = aStyle; vDoor = aDoor; vAbove = wp.y - aGround;
+#endif
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
@@ -73,15 +85,21 @@ void main() {
 // uGlass (the tint of the panes), besides the sky's.
 const fragmentShader = /* glsl */`
 precision highp sampler2DArray;
+${Object.entries(FINISH).map(([name, n]) => `#define F_${name.toUpperCase()} ${n}`).join('\n')}
 uniform sampler2DArray uMap;
 uniform vec2 uTile[${COUNT}], uRow[${COUNT}];
 uniform float uWander[${COUNT}];
 uniform vec3 uTrim, uBase, uGlass;
 varying vec3 vWorld, vN, vCol;
-varying vec4 vFac, vStyle;
-varying float vAbove;
+varying vec4 vFac;
 flat varying vec3 vMat;
+#ifdef SURFACE
+uniform vec3 uMuntin;
+#else
+varying vec4 vStyle;
+varying float vAbove;
 flat varying vec4 vDoor;
+#endif
 
 // how much of a pixel px wide lies on the positive side of an edge d away
 float cov(float d, float px) { return clamp(d / px + 0.5, 0.0, 1.0); }
@@ -100,6 +118,13 @@ float noise(vec2 p) {
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y);
 }
 
+// The slope of noise(), a cell to the unit.
+vec2 noiseSlope(vec2 p) {
+  vec2 i = floor(p), f = fract(p), t = f * f * (3.0 - 2.0 * f);
+  float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + 1.0);
+  return 6.0 * f * (1.0 - f) * vec2(mix(b - a, d - c, t.y), mix(c - a, d - b, t.x));
+}
+
 // What a pane mirrors: the sky, and under a ragged horizon the dull tones of the trees and houses across the way.
 vec3 mirrored(vec3 r, vec3 at) {
   vec3 sky = rlSky(r);
@@ -114,21 +139,38 @@ vec3 shown(vec3 c) { return pow(rlFinish(c, vWorld), vec3(1.0 / 2.2)); }
 
 void main() {
   vec3 n = normalize(vN);
-  bool level = abs(n.y) > 0.999;                               // a flat roof, a ceiling, the top of a step
-  vec3 T = level ? vec3(1.0, 0.0, 0.0) : normalize(vec3(-n.z, 0.0, n.x));
-  vec3 Bi = cross(T, n);                                       // up the wall or up the slope
+  vec3 lies = n;                                               // the way the surface faces, which what is laid on it follows
+#ifdef SURFACE
+  int finish = int(vMat.y + 0.5);
+  // a landmark's wall may be lit as though it faced another way; its aFac then holds 10 plus the true heading
+  if (finish != F_FLAG && finish != F_PANE && vFac.y > 5.0) lies = vec3(cos(vFac.y - 10.0), 0.0, sin(vFac.y - 10.0));
+#endif
+  bool level = abs(lies.y) > 0.999;                            // a flat roof, a ceiling, the top of a step
+  vec3 T = level ? vec3(1.0, 0.0, 0.0) : normalize(vec3(-lies.z, 0.0, lies.x));
+  vec3 Bi = cross(T, lies);                                    // up the wall or up the slope
   vec2 s = vec2(dot(vWorld, T), dot(vWorld, Bi));              // metres on the surface
   vec3 wx = dFdx(vWorld), wy = dFdy(vWorld);
   vec2 gx = vec2(dot(wx, T), dot(wx, Bi)), gy = vec2(dot(wy, T), dot(wy, Bi));
   float px = max(abs(gx.x) + abs(gy.x), abs(gx.y) + abs(gy.y)) + 1e-5;   // metres per pixel
   vec3 ray = normalize(vWorld - cameraPosition);
   float sh = rlShadow(vWorld, n);                              // once, and before any branch
+#ifdef SURFACE
+  // which way along T a pane's x runs; taken here, as a derivative inside a branch is not to be had
+  float sx = dFdx(vFac.x) * gx.x + dFdy(vFac.x) * gy.x < 0.0 ? -1.0 : 1.0;
+#endif
 
-  int layer = int(vMat.x + 0.5), type = int(vMat.y + 0.5);
+  int layer = int(vMat.x + 0.5);
+#ifdef SURFACE
+  float size = vMat.z > 0.0 ? vMat.z : 1.0;                    // the picture's scale
+  float seed = 0.0;
+#else
+  int type = int(vMat.y + 0.5);
   float seed = vMat.z, kind = vFac.w;
   float u = vFac.x, v = vFac.y, top = abs(vFac.z);
   bool upright = kind > 0.5 && kind < 3.5;                     // a wall of the building itself, not a new shape
   bool glazed = upright && (kind < 1.5 || kind > 2.5) && type > 0;
+  float size = 1.0;
+#endif
 
   // ---- the surface: which material, where on it, what colour, which way it faces
   vec3 tint = vCol, nn = n;
@@ -136,6 +178,7 @@ void main() {
   float ao = 1.0;
   float foot = 1.0;             // a wall sees less of the sky and ground where it meets the ground
   bool plain = true;            // the wall or roof itself, with its own grain, courses and seams
+#ifndef SURFACE
   float found = 0.0;
   if (upright) {
     if (vFac.z > 0.0) ao *= mix(0.7, 1.0, smoothstep(0.0, 0.5, top - v));            // under the eave or coping
@@ -306,10 +349,11 @@ void main() {
       around = max((wide + 2.0 * rim) * (high + 2.0 * rim) / area - fraction, 0.0);
     }
   }
+#endif
 
   // ---- grain: slide the rows, then the one fetch
-  vec2 tile = uTile[layer];
-  vec2 rows = uRow[layer];
+  vec2 tile = uTile[layer] * size;
+  vec2 rows = uRow[layer] * vec2(size, 1.0);
   vec2 at = st + vec2(seed * 13.7, 0.0);
   if (rows.x > 0.0) at.x += hash(vec2(floor(-at.y / rows.x + rows.y), seed * 89.0)) * tile.x;
   vec2 flip = vec2(1.0, -1.0) / tile;                             // the sheet's rows run downwards
@@ -325,6 +369,11 @@ void main() {
     uv = (piece + vec2(x, fract(down))) / count;
   }
   vec3 texel = textureGrad(uMap, vec3(uv, float(layer)), gx * turn, gy * turn).rgb;
+  // the stone picture's dark and tan pieces are stronger than the walls': brought a little toward the others
+  if (layer == 0) {
+    texel += 0.5 * max(0.42 - texel, 0.0);
+    texel = mix(vec3(dot(texel, vec3(0.2126, 0.7152, 0.0722))), texel, 0.65);
+  }
   float mul = 1.0;
   if (plain) {
     float wander = uWander[layer];
@@ -345,13 +394,105 @@ void main() {
       mul *= 1.0 + 0.45 * line(x + 0.018, 0.016, px) - 0.5 * line(x - 0.018, 0.02, px);
     }
   }
+#ifdef SURFACE
+  // ---- what each finish does to the grain, and the joints a surface draws itself
+  if (finish == F_POLISHED) mul = 1.0;
+  if (finish == F_PLAIN && size < 0.4) {                        // granite, the finest: speckled
+    mul += 0.3 * (noise(st * 28.0) - 0.5) * (1.0 - smoothstep(0.015, 0.035, px));
+  } else if (finish == F_WOOD) {                                // the grain stands upright, in place of the wander
+    float fine = (noise(st * vec2(32.0, 2.0)) - 0.5) * (1.0 - smoothstep(0.012, 0.035, px));
+    mul = 1.0 + 0.36 * (0.6 * fine + 0.8 * (noise(st * vec2(8.0, 0.5) + 3.0) - 0.5));
+  } else if (finish == F_PLANT) {
+    mul *= 1.0 + 0.5 * (noise(st * 7.0) - 0.5) * (1.0 - smoothstep(0.04, 0.1, px)) + 0.35 * (noise(st * 2.1) - 0.5);
+  } else if (finish == F_ASHLAR) {
+    // courses counted up from the datum, of three heights in turn; along each, joints a block apart, each moved a little
+    bool faint = size < 0.55;                                   // the pylons: fainter joints, blocks that differ more
+    float course = vFac.z, long_ = vFac.w, joint = 0.0, row = 0.0;
+    if (course > 0.0 && !level) {
+      float up = (vWorld.y - vFac.x) / (3.0 * course), group = floor(up), y = (up - group) * 3.0;
+      float k = y < 0.85 ? 0.0 : y < 2.02 ? 1.0 : 2.0;
+      float from = k < 0.5 ? 0.0 : k < 1.5 ? 0.85 : 2.02, to = k < 0.5 ? 0.85 : k < 1.5 ? 2.02 : 3.0;
+      row = 3.0 * group + k;
+      joint = line(min(y - from, to - y) * course, 0.006, px);
+    }
+    float x = dot(vWorld.xz, T.xz) + hash(vec2(row, 7.0)) * long_;
+    float i = floor(x / long_);
+    i -= step(x, (i + 0.5 * (hash(vec2(i, row)) - 0.5)) * long_);
+    i += step((i + 1.0 + 0.5 * (hash(vec2(i + 1.0, row)) - 0.5)) * long_, x);
+    float left = (i + 0.5 * (hash(vec2(i, row)) - 0.5)) * long_;
+    float right = (i + 1.0 + 0.5 * (hash(vec2(i + 1.0, row)) - 0.5)) * long_;
+    joint = max(joint, line(min(x - left, right - x), 0.006, px));
+    mul *= 1.0 - (faint ? 0.1 : 0.18) * joint;
+    mul *= 1.0 + (faint ? 0.1 : 0.08) * (hash(vec2(i, row) + 31.0) - 0.5) * (1.0 - smoothstep(0.1, 0.3, px));
+  } else if (finish == F_FLAG) {                                // a joint round each flag: aFac says where on it
+    float edge = min(min(vFac.x, vFac.z - vFac.x), min(vFac.y, vFac.w - vFac.y));
+    mul *= 1.0 - 0.18 * line(edge, 0.006, px);
+  }
+#endif
   vec3 albedo = tint * texel * 2.0 * mul;
+
+  // ---- the rock face of the stone: the surface tipped by bumps a block high, gone before they could shimmer. Gently:
+  // the bumps do not follow the blocks, and strong ones smear a wall the sun only grazes
+  if (layer == 0) {
+    vec2 cell = st / vec2(0.45, 0.27);
+    vec2 slope = noiseSlope(cell) + 0.5 * noiseSlope(cell * 2.1 + 17.0);
+    nn = normalize(nn - (T * slope.x + Bi * slope.y) * (0.07 * (1.0 - smoothstep(0.05, 0.12, px))));
+  }
 
   // ---- light, then the window over it
   vec3 lit = rlLit(albedo, nn, foot, sh) * ao;
   vec3 col = lit;
   float farness = 0.0;          // how far the wall has gone over to its far colour, and that colour
   vec3 farShown = vec3(0.0);
+#ifdef SURFACE
+  float facing = clamp(dot(-ray, n), 0.0, 1.0);
+  float grazing = pow(1.0 - facing, 4.0);
+  if (finish == F_METAL) {
+    col = 0.5 * lit + rlSky(reflect(ray, n)) * (0.04 + 0.2 * grazing);
+  } else if (finish == F_POLISHED) {
+    col = mix(lit, mirrored(reflect(ray, n), vWorld), 0.04 + 0.46 * grazing);
+  } else if (finish == F_LAMP) {
+    col = tint * 1.6;
+  } else if (finish == F_PANE) {
+    // ---- a pane, or a window of small panes: aFac is where on it, from its own corner, and its size
+    vec2 sizes = vFac.zw, p = vFac.xy;
+    vec3 rt = vec3(dot(ray, T) * sx, ray.y, max(-dot(ray, n), 0.04));
+#ifdef DETAIL
+    vec2 q = p + rt.xy / rt.z * (0.15 * (1.0 - smoothstep(0.05, 0.12, px)));   // the glass stands back
+#else
+    vec2 q = p;
+#endif
+    // not + 0.5: a width of 11.5 panes, which a model has, would round either way from one pixel to the next
+    vec2 count = max(floor(sizes / vec2(0.2, 0.22) + 0.53), 1.0), cell = sizes / count;
+    vec2 id = floor(clamp(q, vec2(0.0), sizes - 0.001) / cell);
+    // the same for every pixel of one window: from where its middle and its foot are in the world
+    float middle = floor(2.0 * (dot(vWorld.xz, T.xz) - sx * (p.x - 0.5 * sizes.x)) + 0.53);
+    vec2 window_ = vec2(middle, floor(2.0 * (vWorld.y - p.y) + 0.53));
+    float r1 = hash(window_), r2 = hash(window_ + 17.3);
+    vec3 room = uBase * (0.05 + 0.08 * r2) + tint * 0.25;
+    if (vMat.z > 0.0 && r1 < 0.2) {                             // a blind, part of the way down
+      room = mix(room, uTrim * 0.25, cov(q.y - sizes.y * (0.25 + 0.5 * r2), px));
+    }
+    vec3 bent = normalize(n + T * (hash(id + window_) - 0.5) * 0.04 + vec3(0.0, (hash(id + window_ + 5.0) - 0.5) * 0.04, 0.0));
+    float fresnel = 0.08 + 0.9 * pow(clamp(1.0 - dot(-ray, bent), 0.0, 1.0), 4.0);
+    vec3 pane = mix(room, mirrored(reflect(ray, bent), vWorld), fresnel);
+    pane *= 1.0 - 0.45 * cov(q.y - (sizes.y - 0.12), px);       // under the head of the opening
+    // muntins between the small panes and a sash round all; too fine to see, they average into the pane
+    vec2 near = abs(fract(q / cell + 0.5) - 0.5) * cell;
+    float bars = max(line(near.x, 0.012, px), line(near.y, 0.012, px));
+    vec2 clear = 1.0 - min(0.024 / cell, 1.0);
+    bars = mix(bars, 1.0 - clear.x * clear.y, smoothstep(0.03, 0.05, px));
+    float sash = 1.0 - cov(min(min(q.x, sizes.x - q.x), min(q.y, sizes.y - q.y)) - 0.04, px);
+    // scale 0: dark bars and a dark reveal
+    vec3 bar = vMat.z > 0.0 ? uMuntin : uMuntin * 0.2;
+    col = mix(pane, rlLit(bar, n, 1.0, sh) * 0.9, max(bars, sash));
+    // the side of the reveal, where the line of sight meets it before the glass
+    float side = 1.0 - cov(min(min(q.x, sizes.x - q.x), min(q.y, sizes.y - q.y)), px);
+#ifdef DETAIL
+    col = mix(col, rlLit(uTrim * (vMat.z > 0.0 ? 0.35 : 0.08), n, 0.6, sh * 0.35), side);
+#endif
+  }
+#else
   if (on > 0.5) {
     // where the surround ends inside a pixel the other material is not fetched: its plain colour smooths the edge
     // (on the side of the opening that neighbour is the reveal: brick, stone or trim)
@@ -382,17 +523,19 @@ void main() {
     float column = line(mod(u, 7.5) - 3.75, 0.25, px);
     col = mix(col, uBase * mix(0.36, 0.09, clamp((y - 1.1) / (fh - 1.45), 0.0, 1.0)), band * (1.0 - column));
   }
+#endif
 
   gl_FragColor = vec4(mix(rlFinish(col, vWorld), pow(farShown, vec3(2.2)), farness), 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb = rlDither(gl_FragColor.rgb);
 }`;
 
-// detail 0 (Smooth) leaves out the depth of the windows, the room behind them and the curtains.
-export function realisticMaterial(texture, detail) {
+// detail 0 (Smooth) leaves out the depth of the windows, the room behind them and the curtains. With `surface`, the
+// material of the hand-built landmarks.
+export function realisticMaterial(texture, detail, { surface = false } = {}) {
   return rlMaterial({
     vertexColors: true,
-    defines: detail ? { DETAIL: '' } : {},
+    defines: { ...(detail && { DETAIL: '' }), ...(surface && { SURFACE: '' }) },
     uniforms: {
       uMap: { value: texture },
       uTile: { value: TILES.map(t => new THREE.Vector2(...t)) },
@@ -401,6 +544,7 @@ export function realisticMaterial(texture, detail) {
       uTrim: { value: new THREE.Color(palette.trim) },
       uBase: { value: new THREE.Color(palette.base) },
       uGlass: { value: new THREE.Color(palette.glass) },
+      uMuntin: { value: new THREE.Color(style.muntins) },
     },
     vertexShader,
     fragmentShader,
