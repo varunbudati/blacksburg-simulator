@@ -261,3 +261,38 @@ export function splitSegmentByBand(ax, az, bx, bz, band) {
   if (t1 < 1 - 1e-9) outside.push([...at(t1), bx, bz]);
   return { inside, outside };
 }
+
+// Sutherland-Hodgman: the flat ring clipped to the convex polygon `clip` ([x, z] corners, any orientation). The result
+// can be empty, and for a concave ring it may carry zero-width bridges along the clip edges, which cost no area.
+export function clipRing(ring, clip) {
+  let area = 0;
+  for (let i = 0, j = clip.length - 1; i < clip.length; j = i++) area += clip[j][0] * clip[i][1] - clip[i][0] * clip[j][1];
+  const sign = area >= 0 ? 1 : -1;
+  let out = [];
+  for (let i = 0; i < ring.length; i += 2) out.push([ring[i], ring[i + 1]]);
+  for (let e = 0; e < clip.length && out.length; e++) {
+    const a = clip[e], b = clip[(e + 1) % clip.length];
+    const side = p => sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+    const next = [];
+    for (let i = 0; i < out.length; i++) {
+      const p = out[i], q = out[(i + 1) % out.length], sp = side(p), sq = side(q);
+      if (sp >= 0) next.push(p);
+      if ((sp >= 0) !== (sq >= 0)) { const t = sp / (sp - sq); next.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+    }
+    out = next;
+  }
+  return out.length >= 3 ? out.flat() : null;
+}
+
+// A passage's baked ends lie near the outline, on either side of it (measured over the whole map: 0.26 to 11.5 m from the
+// outer ring; an end lies at most 0.54 m outside it, and some lie about 1.1 m inside). The band reaches this far beyond each end along its line, so the wall it
+// crosses is always cut. wallSpans, passageParts, ceilingAt, passageCeiling and
+// lowestRoofOver all use this one value; collision does too.
+export const BAND_REACH = 1.5;
+
+export function passageReach(g) {
+  const dx = g.bx - g.ax, dz = g.bz - g.az, L = Math.hypot(dx, dz);
+  if (L < 1e-6) return { ax: g.ax, az: g.az, bx: g.bx, bz: g.bz };
+  const k = BAND_REACH / L;
+  return { ax: g.ax - dx * k, az: g.az - dz * k, bx: g.bx + dx * k, bz: g.bz + dz * k };
+}

@@ -39,3 +39,16 @@ test('far boxes appear only where the tile is coarse', async ({ page }) => {
   const near = await page.evaluate(() => window.__sim.tileLod('-1_-1'));
   expect(near).toEqual({ detail: true, farTerrain: false, farBoxes: false });
 });
+
+test('a house stands under its real roof', async ({ page }) => {
+  await boot(page);
+  // Christ's Church at Virginia Tech, a house with one gable: a point on its ridge and one near the eaves below it.
+  const at = await page.evaluate(async () => {
+    await window.__sim.teleport(564.6, 370);
+    await window.__sim.settled();
+    const s = window.__sim;
+    return { ridge: s.topAt(564.55, 387.35), eaves: s.topAt(561.6, 383.95), ground: s.heightAt(561.6, 383.95) };
+  });
+  expect(at.ridge - at.eaves).toBeGreaterThan(1.8); // a flat box has the same height at both
+  expect(at.eaves - at.ground).toBeGreaterThan(2.5);
+});

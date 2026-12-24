@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { writePack } from '../../src/shared/binpack.js';
 import { obb, pointInRings } from '../../src/shared/poly.js';
+import { decodeRoof, meanRoofHeight } from '../../src/shared/roofs.js';
 import { tileKey } from '../../src/shared/tilegrid.js';
 import { DATA, G, config, loadGrid, originElevation, toCm } from './terrain.mjs';
 import { buildModel } from './world.mjs';
@@ -65,7 +66,9 @@ export function farStage() {
       const b = byId.get(rec.id);
       const world = b.outerDm.map((v, i) => v / 10 + (i % 2 ? t.tz : t.tx) * size);
       const box = obb(world);
-      boxes.push(box.cx, box.cz, box.halfW, box.halfD, box.angle, b.y0, b.y + b.h);
+      // a box is flat: under a shaped roof it ends at the roof's mean height, so that the building does not grow far off
+      const top = rec.f ? meanRoofHeight(decodeRoof(rec.f, t.tx * size, t.tz * size, b.y, rec.r)) : b.y + b.h;
+      boxes.push(box.cx, box.cz, box.halfW, box.halfD, box.angle, b.y0, top);
       count++;
     }
   }

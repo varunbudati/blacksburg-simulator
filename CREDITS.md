@@ -10,6 +10,12 @@ The terrain is baked from the U.S. Geological Survey 3D Elevation Program (3DEP)
 
 Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). https://www.usgs.gov/3d-elevation-program
 
+## Roof heights and shapes
+
+The roofs are fitted to the U.S. Geological Survey's public laser scan of the area, which is in the U.S. public domain.
+
+USGS 3DEP lidar point cloud VA_South_Central_B1_2017, flown in January 2018, courtesy of the U.S. Geological Survey.
+
 ## Software
 
 ### three.js
@@ -42,7 +48,7 @@ THE SOFTWARE.
 
 ### Campus toolkit
 
-`src/world/look.js`, `src/world/sky.js`, `src/debug.js` and `src/landmarks/index.js` are adapted from the Campus toolkit, which is released under the MIT licence. So are the facade shader and the wall, cap and parapet builders in `src/world/buildings.js`, the building-height rule in `tools/lib/classify.mjs`, the rules that simplify outlines and drop slivers in `tools/lib/world.mjs`, and the loading bar styles in `index.html`:
+`src/world/look.js`, `src/world/sky.js`, `src/debug.js` and `src/landmarks/index.js` are adapted from the Campus toolkit, which is released under the MIT licence. So are the facade shader and the parapet builder in `src/world/buildings.js`, the wall and cap builders in `src/world/batch.js`, the building-height rule in `tools/lib/classify.mjs`, the rules that simplify outlines and drop slivers in `tools/lib/world.mjs`, and the loading bar styles in `index.html`:
 
 ```
 MIT License

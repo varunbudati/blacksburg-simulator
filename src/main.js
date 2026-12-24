@@ -17,7 +17,7 @@ import { groundAt } from './shared/move.js';
 import { landmarkSkipIds, landmarksLayer } from './landmarks/index.js';
 import { TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
-import { buildingsLayer } from './world/buildings.js';
+import { buildingsLayer, buildingMaterial } from './world/buildings.js';
 import { treesLayer } from './world/trees.js';
 import { makeProjector } from './shared/geo.js';
 import { installDebug } from './debug.js';
@@ -288,6 +288,12 @@ async function main() {
     },
     tileLod: key => streamer.tileLod(key),
     landmarks: () => landmarks.list(),
+    topAt: (x, z) => {
+      const meshes = [];
+      scene.traverse(o => { if (o.isMesh && o.material === buildingMaterial()) meshes.push(o); });
+      const hit = new THREE.Raycaster(new THREE.Vector3(x, 500, z), new THREE.Vector3(0, -1, 0)).intersectObjects(meshes, false)[0];
+      return hit ? hit.point.y : null;
+    },
     teleport: async (x, z) => {
       if (typeof x === 'string') {
         const place = PLACES.find(p => p.id === x);
