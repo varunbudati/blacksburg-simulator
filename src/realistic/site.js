@@ -64,16 +64,21 @@ const inPassage = (rec, a, b) => (rec.gaps ?? []).some((g) => {
   return apart(a, b, [r.ax, r.az], [r.bx, r.bz]) < g.w / 2 + CLEAR;
 });
 
-// The road a wall looks at from its middle: { dist, w } of the nearest one within reach, or null.
+// The road a wall looks at from its middle: { dist, w } of the nearest one within reach, or null. roads are what
+// roadsBy gave: one segment each.
 function street(front, roads) {
+  const { x, z, nx, nz } = front;
   let best = null;
   for (const { pts, w } of roads) {
-    for (let i = 0; i + 3 < pts.length; i += 2) {
-      const [x, z] = nearest(front.x, front.z, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
-      const dx = x - front.x, dz = z - front.z, dist = Math.hypot(dx, dz);
-      if (dist > STREET || (best && dist >= best.dist) || dist === 0 || (dx * front.nx + dz * front.nz) / dist < FACING) continue;
-      best = { dist, w };
-    }
+    const ax = pts[0], az = pts[1], sx = pts[2] - ax, sz = pts[3] - az, len2 = sx * sx + sz * sz;
+    const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * sx + (z - az) * sz) / len2)) : 0;
+    const dx = ax + sx * t - x, dz = az + sz * t - z;
+    // most are plainly too far, and Math.hypot is slow
+    const reach = best ? best.dist : STREET;
+    if (dx * dx + dz * dz > reach * reach * 1.001) continue;
+    const dist = Math.hypot(dx, dz);
+    if (dist > STREET || (best && dist >= best.dist) || dist === 0 || (dx * nx + dz * nz) / dist < FACING) continue;
+    best = { dist, w };
   }
   return best;
 }
@@ -85,30 +90,26 @@ function clearOfRoads(front, roads) {
   let room = Infinity;
   for (const { pts, w } of roads) {
     const half = w / 2 + EDGE;
-    for (let i = 0; i + 3 < pts.length; i += 2) {
-      // the segment as [along, out], cut to the strip in front of the wall
-      const s = [0, 2].map((k) => {
-        const x = pts[i + k] - a[0], z = pts[i + k + 1] - a[1];
-        return [x * tx + z * tz, x * nx + z * nz];
-      });
-      let t0 = 0, t1 = 1;
-      const ds = s[1][0] - s[0][0];
-      if (ds === 0) { if (s[0][0] < -half || s[0][0] > len + half) continue; }
-      else {
-        const u = (-half - s[0][0]) / ds, v = (len + half - s[0][0]) / ds;
-        t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
-        if (t0 > t1) continue;
-      }
-      const o0 = s[0][1] + (s[1][1] - s[0][1]) * t0, o1 = s[0][1] + (s[1][1] - s[0][1]) * t1;
-      if (Math.max(o0, o1) <= 0) continue; // behind the wall
-      room = Math.min(room, Math.max(0, Math.min(o0, o1)) - half);
+    // the segment's ends as along and out, then cut to the strip in front of the wall
+    const x0 = pts[0] - a[0], z0 = pts[1] - a[1], x1 = pts[2] - a[0], z1 = pts[3] - a[1];
+    const s0 = x0 * tx + z0 * tz, p0 = x0 * nx + z0 * nz, s1 = x1 * tx + z1 * tz, p1 = x1 * nx + z1 * nz;
+    let t0 = 0, t1 = 1;
+    const ds = s1 - s0;
+    if (ds === 0) { if (s0 < -half || s0 > len + half) continue; }
+    else {
+      const u = (-half - s0) / ds, v = (len + half - s0) / ds;
+      t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+      if (t0 > t1) continue;
     }
+    const o0 = p0 + (p1 - p0) * t0, o1 = p0 + (p1 - p0) * t1;
+    if (Math.max(o0, o1) <= 0) continue; // behind the wall
+    room = Math.min(room, Math.max(0, Math.min(o0, o1)) - half);
   }
   return room;
 }
 
 const boxes = new WeakMap(); // outline -> [minx, minz, maxx, maxz]
-function boxOf(ring) {
+export function boxOf(ring) {
   let box = boxes.get(ring);
   if (!box) {
     box = [Infinity, Infinity, -Infinity, -Infinity];
@@ -121,18 +122,66 @@ function boxOf(ring) {
   return box;
 }
 
-// The road segments that pass within reach of a building, each as a road of two points. Looking at every road of nine
-// tiles from every wall is most of the time a tile takes to build.
-function roadsBy(ring, roads) {
+// The same list of nine tiles' footprints is gone through for every building of a tile, so their boxes are laid out
+// once, side by side.
+const laidOut = new WeakMap(); // records -> Float64Array, four numbers each
+
+function lay(records) {
+  let flat = laidOut.get(records);
+  if (!flat) {
+    flat = new Float64Array(4 * records.length);
+    records.forEach((r, i) => flat.set(boxOf(r.rings[0]), 4 * i));
+    laidOut.set(records, flat);
+  }
+  return flat;
+}
+
+// The records whose outline's box comes within `reach` of the ring's box, without the one called id.
+export function recordsBy(records, ring, id, reach) {
+  const b = lay(records);
   const [x0, z0, x1, z1] = boxOf(ring);
   const near = [];
-  for (const { pts, w } of roads) {
-    const reach = STREET + w / 2 + EDGE;
+  for (let i = 0, k = 0; i < records.length; i++, k += 4) {
+    if (b[k] < x1 + reach && b[k + 2] > x0 - reach && b[k + 1] < z1 + reach && b[k + 3] > z0 - reach && records[i].id !== id) near.push(records[i]);
+  }
+  return near;
+}
+
+// A road as its segments, each a road of two points with the box it can count in. A road is in nine neighbourhoods, so
+// this is worked out once for it.
+const segments = new WeakMap(); // road -> [{ pts, w, x0, z0, x1, z1 }]
+function segmentsOf(road) {
+  let got = segments.get(road);
+  if (!got) {
+    const { pts, w } = road, reach = STREET + w / 2 + EDGE;
+    got = [];
     for (let i = 0; i + 3 < pts.length; i += 2) {
       const ax = pts[i], az = pts[i + 1], bx = pts[i + 2], bz = pts[i + 3];
-      if (Math.min(ax, bx) > x1 + reach || Math.max(ax, bx) < x0 - reach || Math.min(az, bz) > z1 + reach || Math.max(az, bz) < z0 - reach) continue;
-      near.push({ pts: [ax, az, bx, bz], w });
+      got.push({ pts: [ax, az, bx, bz], w, x0: Math.min(ax, bx) - reach, z0: Math.min(az, bz) - reach, x1: Math.max(ax, bx) + reach, z1: Math.max(az, bz) + reach });
     }
+    segments.set(road, got);
+  }
+  return got;
+}
+
+const joined = new WeakMap(); // roads -> { all: their segments, boxes: Float64Array, four numbers each }
+function allSegments(roads) {
+  let got = joined.get(roads);
+  if (!got) {
+    const all = roads.flatMap(segmentsOf), boxes = new Float64Array(4 * all.length);
+    all.forEach((s, i) => boxes.set([s.x0, s.z0, s.x1, s.z1], 4 * i));
+    joined.set(roads, got = { all, boxes });
+  }
+  return got;
+}
+
+// The road segments that pass within reach of a building. Looking at every road of nine tiles from every wall is most of
+// the time a tile takes to build.
+function roadsBy(ring, roads) {
+  const [x0, z0, x1, z1] = boxOf(ring), { all, boxes: b } = allSegments(roads);
+  const near = [];
+  for (let i = 0, k = 0; i < all.length; i++, k += 4) {
+    if (!(b[k] > x1 || b[k + 2] < x0 || b[k + 1] > z1 || b[k + 3] < z0)) near.push(all[i]);
   }
   return near;
 }
@@ -143,12 +192,7 @@ function roadsBy(ring, roads) {
 export function frontOf(rec, near, heightAt) {
   const ring = rec.rings[0], n = ring.length, walls = [];
   // only a footprint whose box comes near this one's can hold a point just outside its walls
-  const [x0, z0, x1, z1] = boxOf(ring);
-  const others = near.records.filter((r) => {
-    if (r.id === rec.id) return false;
-    const b = boxOf(r.rings[0]);
-    return b[0] < x1 + PROBE && b[2] > x0 - PROBE && b[1] < z1 + PROBE && b[3] > z0 - PROBE;
-  });
+  const others = recordsBy(near.records, ring, rec.id, PROBE);
   const roads = roadsBy(ring, near.roads);
   for (let i = 0; i < n; i += 2) {
     const a = [ring[i], ring[i + 1]], b = [ring[(i + 2) % n], ring[(i + 3) % n]];

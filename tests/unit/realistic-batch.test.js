@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { RealBatch, SHAPE } from '../../src/realistic/batch.js';
-import { buildRealisticTile } from '../../src/realistic/index.js';
+import { buildRealisticTile, realisticPieces } from '../../src/realistic/index.js';
 import { surroundings } from '../../src/realistic/site.js';
 import { addBuilding, buildTileBuildings } from '../../src/world/buildings.js';
 import { FACADE } from '../../src/world/batch.js';
@@ -41,7 +41,7 @@ function draw(records, after = () => {}) {
 }
 const vertex = (B, i) => ({
   p: B.P.slice(3 * i, 3 * i + 3), n: B.N.slice(3 * i, 3 * i + 3), c: B.C.slice(3 * i, 3 * i + 3),
-  u: B.F[4 * i], kind: B.F[4 * i + 3], layer: B.M[3 * i], door: B.D.slice(2 * i, 2 * i + 2),
+  u: B.F[4 * i], kind: B.F[4 * i + 3], layer: B.M[3 * i], door: Array.from(B.D.subarray(2 * i, 2 * i + 2)),
 });
 const vertices = B => Array.from({ length: B.n }, (_, i) => vertex(B, i));
 const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
@@ -153,7 +153,7 @@ test('the door carries its half width', () => {
     const B = draw([PLAIN_ONE], (B, from) => B.setDoor(from, { ...DOOR, z }));
     const south = vertices(B).filter(onSouth);
     assert.ok(south.length >= 4);
-    for (const v of south) assert.ok(Math.abs(v.door[1] - 1.2) < 1e-9);
+    for (const v of south) assert.ok(Math.abs(v.door[1] - 1.2) < 1e-6);
     for (const v of vertices(B).filter(v => !onSouth(v))) assert.deepEqual(v.door, [-1e4, 0]);
   }
 });
@@ -234,4 +234,20 @@ test('any five by five tiles stay under 350,000 building triangles', () => {
   }
   console.log(`# the fullest five by five tiles hold ${worst} building triangles`);
   assert.ok(worst > 50_000 && worst < 350_000, `${worst} triangles`);
+});
+
+test('a tile built a building at a time is the tile built at once, also after one given up half way', () => {
+  const ctx = { heightAt: () => 0, around: surroundings([]), campus: [0, 0, 1, 0, 1, 1], plain: [], detail: 1, material: new THREE.MeshBasicMaterial() };
+  const tile = { tx: 0, tz: 0, records: [PLAIN_ONE, GABLE].map(decode) };
+  const arrays = mesh => [...Object.values(mesh.geometry.attributes), mesh.geometry.index].map(a => Array.from(a.array));
+  const whole = arrays(buildRealisticTile(tile, new Set(), ctx));
+  const given = realisticPieces(tile, new Set(), ctx);
+  given.next();
+  given.return();
+  const pieces = realisticPieces(tile, new Set(), ctx);
+  assert.equal(pieces.next().done, false);
+  assert.equal(pieces.next().done, false);
+  const last = pieces.next();
+  assert.equal(last.done, true);
+  assert.deepEqual(arrays(last.value), whole);
 });

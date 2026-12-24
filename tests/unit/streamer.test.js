@@ -110,3 +110,68 @@ test('a download that stalled fails its tile at once; another failure is tried a
   assert.deepEqual(attempts, { '0_0': 2, '1_0': 1 });
   streamer.update(5000, 5000); // let both go, so that no retry is left pending
 });
+
+// A layer in pieces: each takes long enough to use up a frame's budget, so every frame runs one.
+function pieceLayer(count, log, fail = () => false) {
+  const object = new THREE.Object3D();
+  return {
+    name: 'slow',
+    build: () => assert.fail('the pieces are used instead'),
+    pieces: function* (t) {
+      try {
+        for (let i = 0; i < count; i++) {
+          if (fail(t)) throw new Error('boom');
+          const from = performance.now(); while (performance.now() - from < 5);
+          log.push(`${t.key}:${i}`);
+          yield;
+        }
+        return object;
+      } finally { log.push(`${t.key}:end`); }
+    },
+    dispose: o => log.push(o === object ? 'disposed' : 'other'),
+  };
+}
+const oneTile = { ...manifest, tileRange: { tx0: 0, tz0: 0, tx1: 0, tz1: 0 } };
+const single = () => { const store = makeWorld(); store.manifest.tileRange = oneTile.tileRange; return store; };
+
+test('a layer in pieces is built over several frames', async () => {
+  const log = [], ready = [];
+  const streamer = new TileStreamer({ store: single(), scene, quality: { nearRadius: 1 }, layers: [pieceLayer(3, log)], onTileReady: t => ready.push(t.key) });
+  streamer.update(10, 10);
+  await new Promise(r => setTimeout(r, 5));
+  streamer.update(10, 10);
+  assert.deepEqual(log, ['0_0:0']);
+  assert.equal(streamer.tileState(10, 10), 'loading');
+  assert.equal(streamer.busy(), true);
+  for (let i = 0; i < 3; i++) streamer.update(10, 10);
+  assert.deepEqual(log, ['0_0:0', '0_0:1', '0_0:2', '0_0:end']);
+  assert.deepEqual(ready, ['0_0']);
+  assert.equal(streamer.busy(), false);
+});
+
+test('a tile released half-built ends its pieces and disposes what it had', async () => {
+  const log = [];
+  const store = single();
+  const layers = [{ name: 'ground', build: () => new THREE.Object3D(), dispose: () => log.push('ground disposed') }, pieceLayer(3, log)];
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers });
+  streamer.update(10, 10);
+  await new Promise(r => setTimeout(r, 5));
+  streamer.update(10, 10);
+  assert.deepEqual(log, ['0_0:0']);
+  streamer.update(5000, 10); // far away
+  assert.deepEqual(log, ['0_0:0', '0_0:end', 'ground disposed']);
+  assert.equal(store.tile('0_0'), undefined);
+  assert.equal(streamer.busy(), false);
+});
+
+test('a layer that throws between pieces fails its tile', async () => {
+  const log = [], failed = [];
+  const errors = console.error; console.error = () => {};
+  try {
+    const layers = [pieceLayer(3, log, () => log.length > 0)];
+    const streamer = new TileStreamer({ store: single(), scene, quality: { nearRadius: 1 }, layers, onTileFailed: k => failed.push(k) });
+    assert.ok(await run(streamer, streamer.ensureNear(10, 10)), 'ensureNear resolved');
+    assert.deepEqual(failed, ['0_0']);
+    assert.equal(streamer.tileState(10, 10), 'failed');
+  } finally { console.error = errors; }
+});
