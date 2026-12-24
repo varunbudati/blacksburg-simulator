@@ -32,7 +32,7 @@ export function hash(s) {
 const STAND_STYLE = [0.9, 0, 1e6, 0];
 
 // Offset a ring by d metres toward its solid side, with mitred corners. Holes grow, outer rings shrink.
-function inset(r, d) {
+export function inset(r, d) {
   const n = r.length / 2, out = new Array(r.length);
   const normal = (ax, az, bx, bz) => { const L = Math.hypot(bx - ax, bz - az) || 1; return [(bz - az) / L, -(bx - ax) / L]; };
   for (let i = 0; i < n; i++) {
@@ -78,14 +78,22 @@ function look(id, kind, h, lv) {
   return { wallCol, style: [fh, ww, ww + (small ? 1.8 : 1.1 + hash(`${id}b`) * 1.4), 0] };
 }
 
-// Everything of one building into B.
-function addBuilding(B, rec, lv) {
+// Classic's colours and rhythm for one building, in the shape addBuilding asks a paint for.
+function classicPaint(rec, height, lv) {
+  const { wallCol, style } = look(rec.id, rec.kind, height, lv);
+  return { wall: wallCol, roof: rgb(palette.roof, 0.94 + hash(rec.id) * 0.12), trim: rgb(palette.trim), style };
+}
+
+// Everything of one building into B. `paint(rec, height, lv)` gives { wall, roof, trim, style }: linear colours and the
+// facade's [floor height, window width, bay width, 0]; height is how high the main facade stands above the pad. It is
+// called before anything is drawn. A batch with a `parapetEdges` list is told where the parapet tops are.
+export function addBuilding(B, rec, lv, paint = classicPaint) {
   const { rings, base, foot } = rec;
   const outer = rings[0], j = hash(rec.id);
   const lift = j * 0.05; // roofs differ by up to 5 cm, so overlapping footprints do not flicker
   const T = rec.top + lift;
   const facades = rec.roof ? facadesOf(rec.roof, rec.base) : null;
-  const { wallCol, style } = look(rec.id, rec.kind, (facades ? facades.height : rec.top) - base, lv);
+  const { wall: wallCol, roof, trim, style } = paint(rec, (facades ? facades.height : rec.top) - base, lv);
   // A passage the streamer gave no ceiling (no ground heights were known): its clear height above the pad.
   const over = g => (rec.roof && lowestRoofOver(rec.roof, g)) ?? rec.top;
   const gaps = rec.gaps.map(g => (g.ceil != null ? g : { ...g, ceil: Math.min(base + g.c, over(g) - 0.5) }));
@@ -98,7 +106,7 @@ function addBuilding(B, rec, lv) {
     if (!ok) ins = null;
   }
   const parapet = ins !== null;
-  const wallTop = parapet ? T + PARAPET_H : T, trim = rgb(palette.trim), roof = rgb(palette.roof, 0.94 + j * 0.12);
+  const wallTop = parapet ? T + PARAPET_H : T;
 
   const face = rec.kind === 'stadium' ? STAND_STYLE : style;
   if (rec.roof) addRoofed(B, rec, facades, gaps, lift, { wall: wallCol, roof, trim }, face);
@@ -139,6 +147,7 @@ function addBuilding(B, rec, lv) {
         const m = (i + 1) % n;
         B.quad(B.vert(r[2 * i], wallTop, r[2 * i + 1], up, trim), B.vert(r[2 * m], wallTop, r[2 * m + 1], up, trim),
           B.vert(s[2 * m], wallTop, s[2 * m + 1], up, trim), B.vert(s[2 * i], wallTop, s[2 * i + 1], up, trim));
+        B.parapetEdges?.push({ x0: r[2 * i], z0: r[2 * i + 1], x1: r[2 * m], z1: r[2 * m + 1], y: wallTop });
       }
     });
     cap(B, ins, T, roof);

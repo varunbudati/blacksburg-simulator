@@ -42,9 +42,9 @@
   #start h1 { margin: 0; font-size: clamp(28px, 6vw, 44px); letter-spacing: .01em; }
   #start .go { justify-self: center; padding: 12px 28px; border-radius: 999px; background: #861F41; border-bottom: 3px solid #E5751F; font-weight: 600; font-size: 17px; }
   #start .small { margin: 0; font-size: 14px; }
-  #quality { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; font-size: 14px; cursor: default; }
-  #quality button { padding: 8px 14px; border: 1px solid rgb(255 255 255 / .6); border-radius: 999px; background: none; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; }
-  #quality button[aria-pressed="true"] { border-color: #E5751F; background: #861F41; font-weight: 600; }
+  #look, #quality { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; font-size: 14px; cursor: default; }
+  #look button, #quality button { padding: 8px 14px; border: 1px solid rgb(255 255 255 / .6); border-radius: 999px; background: none; color: #fff; font: inherit; cursor: pointer; touch-action: manipulation; }
+  #look button[aria-pressed="true"], #quality button[aria-pressed="true"] { border-color: #E5751F; background: #861F41; font-weight: 600; }
   .touch-only { display: none; }
   @media (pointer: coarse) { .touch-only { display: inline; } .mouse-only { display: none; } }
   #error { z-index: 30; background: #f3eee6; }
@@ -73,8 +73,8 @@
     #start .panel { gap: 7px; padding: 14px 24px; max-width: 540px; }
     #start h1 { font-size: 24px; }
     #start .go { padding: 8px 24px; font-size: 16px; }
-    #start .small, #quality { font-size: 13px; }
-    #quality button { padding: 5px 12px; }
+    #start .small, #look, #quality { font-size: 13px; }
+    #look button, #quality button { padding: 5px 12px; }
   }
   /* The map screen stops above the map credit, and scrolls when the screen is too short for it. */
   #map { position: fixed; z-index: 26; inset: 0 0 calc(24px + env(safe-area-inset-bottom)) 0; display: flex; overflow: auto; outline: none; background: rgb(43 35 38 / .55); touch-action: pan-y; overscroll-behavior: contain;
@@ -108,6 +108,11 @@
     <h1>Blacksburg Simulator</h1>
     <div class="go"><span class="mouse-only">Click to start</span><span class="touch-only">Tap to play</span></div>
     <p class="small"><span class="mouse-only">W A S D or the arrow keys to walk, Shift to run, the mouse to look around, V to switch views. M opens the map.</span><span class="touch-only">Left thumb to walk, pushed further to run. Right thumb to look around. The Map button jumps to places.</span></p>
+    <div id="look" role="group" aria-label="Look">
+      <span>Look</span>
+      <button type="button" value="classic">Classic</button>
+      <button type="button" value="realistic">Realistic</button>
+    </div>
     <div id="quality" role="group" aria-label="Quality">
       <span>Quality</span>
       <button type="button" value="auto">Auto</button>

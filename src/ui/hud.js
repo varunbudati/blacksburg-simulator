@@ -63,9 +63,9 @@ export function wireCredits() {
   addEventListener('keydown', e => { if (e.code === 'Escape') panel.hidden = true; });
 }
 
-// The Auto / Smooth / Detailed buttons on the start overlay. Using them never starts the game.
-export function wireQuality(current, choose) {
-  const group = $('quality');
+// A row of choices on the start overlay (the look, the quality). Using them never starts the game.
+export function wireChoice(groupId, current, choose) {
+  const group = $(groupId);
   group.addEventListener('click', e => {
     e.stopPropagation();
     const b = e.target.closest('button');

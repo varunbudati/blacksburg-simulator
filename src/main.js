@@ -26,7 +26,7 @@ import { createMinimap } from './ui/minimap.js';
 import { createMapScreen } from './ui/mapscreen.js';
 import { PLACES, arrivalBlocked, arrivalPoint } from './ui/places.js';
 import worldConfig from '../world.config.json';
-import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireQuality, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
+import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireChoice, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
 
 window.__mainRan = true; // from here on failures are handled below; index.html reports a script that never got this far
 
@@ -41,15 +41,16 @@ function storedChoice() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; } catch { return {}; }
 }
 
-// Keep a quality choice and start again with it (antialias can only be set when the renderer is made). A quality in the
-// address would overrule the stored one, so it is dropped; if storage is refused, the choice goes in the address instead.
-function chooseQuality(value) {
+// Keep a choice of look or quality and start again with it (antialias can only be set when the renderer is made, and the
+// buildings' materials before the first tile). The same choice in the address would overrule the stored one, so it is
+// dropped; if storage is refused, the choice goes in the address instead.
+function chooseSetting(name, value) {
   const url = new URL(location.href);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...storedChoice(), quality: value }));
-    url.searchParams.delete('quality');
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...storedChoice(), [name]: value }));
+    url.searchParams.delete(name);
   } catch {
-    url.searchParams.set('quality', value);
+    url.searchParams.set(name, value);
   }
   if (url.href === location.href) location.reload();
   else location.replace(url);
@@ -60,7 +61,8 @@ async function main() {
   wireCredits();
   const choice = readChoice(location.search, storedChoice(), STYLES.map(s => s.id));
   applyStyle(getStyle(choice.style));
-  wireQuality(choice.quality, chooseQuality);
+  wireChoice('look', choice.style, value => chooseSetting('style', value));
+  wireChoice('quality', choice.quality, value => chooseSetting('quality', value));
   const profileName = resolveProfile(choice.quality, {
     coarsePointer: matchMedia('(pointer: coarse)').matches,
     minScreen: Math.min(screen.width, screen.height),
@@ -91,6 +93,25 @@ async function main() {
   const store = await loadWorld(import.meta.env.BASE_URL);
   scene.add(sky.mesh, buildFloorDisc(store), avatar.object);
 
+  // The Realistic look is a chunk of its own with a sheet of materials, loaded before the first tile: Classic asks for
+  // neither. When they cannot be had the game goes on in Classic, and the stored choice stays for the next visit.
+  let realistic = null, materialsFailed = false;
+  if (choice.style === 'realistic') {
+    setProgress(0.4, 'Loading the materials');
+    try {
+      const { loadRealistic } = await import('./realistic/index.js');
+      realistic = await loadRealistic({
+        base: import.meta.env.BASE_URL, heightAt: store.heightAt, config: worldConfig, tileRange: store.manifest.tileRange,
+        profileName, version: store.manifest.bakedAt,
+      });
+    } catch (e) {
+      console.warn(`the Realistic look is not available: ${e.message}`);
+      materialsFailed = true;
+      choice.style = 'classic';
+      applyStyle(getStyle(choice.style));
+    }
+  }
+
   const wb = store.worldBounds;
   const env = {
     heightAt: store.heightAt,
@@ -112,8 +133,9 @@ async function main() {
       if (import.meta.env.DEV) toast(`Landmark ${module.name} failed to build: ${e.message}`, 8000);
     },
   });
+  const buildings = realistic ? realistic.layer(landmarkSkipIds()) : buildingsLayer(landmarkSkipIds(), store.heightAt);
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildingsLayer(landmarkSkipIds(), store.heightAt), trees, landmarks],
+    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildings, trees, landmarks],
     onTileReady: () => { player.refit(); player.recover(); }, // the ground, and the walls, under the player may have changed
     onTileFailed: () => {
       if (performance.now() - lastFailToast < TOAST_QUIET_MS) return;
@@ -290,7 +312,8 @@ async function main() {
     landmarks: () => landmarks.list(),
     topAt: (x, z) => {
       const meshes = [];
-      scene.traverse(o => { if (o.isMesh && o.material === buildingMaterial()) meshes.push(o); });
+      const material = realistic ? realistic.material : buildingMaterial();
+      scene.traverse(o => { if (o.isMesh && o.material === material) meshes.push(o); });
       const hit = new THREE.Raycaster(new THREE.Vector3(x, 500, z), new THREE.Vector3(0, -1, 0)).intersectObjects(meshes, false)[0];
       return hit ? hit.point.y : null;
     },
@@ -331,6 +354,7 @@ async function main() {
   hideLoading();
   booted = true;
   updateHud();
+  if (materialsFailed) toast('The materials could not be loaded, so this is the Classic look.', 8000);
   finish();
 }
 
