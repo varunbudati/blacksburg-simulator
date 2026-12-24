@@ -209,3 +209,29 @@ test('Realistic holds every Classic triangle at the same place', () => {
   }
   assert.ok(total > 10_000, `${total} triangles`);
 });
+
+test('any five by five tiles stay under 350,000 building triangles', () => {
+  const dir = new URL('../../public/data/t/', import.meta.url), heightAt = () => 0;
+  const config = JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8'));
+  const tiles = readdirSync(dir).filter(n => n.endsWith('.json')).map(name => {
+    const [tx, tz] = parseKey(name.slice(0, -5));
+    return { tx, tz, json: JSON.parse(readFileSync(new URL(name, dir), 'utf8')) };
+  });
+  const ctx = { heightAt, around: surroundings(tiles), campus: config.campus, plain: config.plainGround, detail: 1, material: new THREE.MeshBasicMaterial() };
+  const count = new Map(tiles.map(tile => {
+    const records = decodeBuildings(tile.json, tile.tx, tile.tz, heightAt);
+    const mesh = buildRealisticTile({ ...tile, records }, new Set(), ctx);
+    return [`${tile.tx},${tile.tz}`, mesh.geometry ? mesh.geometry.index.count / 3 : 0];
+  }));
+  const { tx0, tz0, tx1, tz1 } = config.tileRange;
+  let worst = 0;
+  for (let z = tz0; z <= tz1; z++) {
+    for (let x = tx0; x <= tx1; x++) {
+      let sum = 0;
+      for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) sum += count.get(`${x + dx},${z + dz}`) || 0;
+      worst = Math.max(worst, sum);
+    }
+  }
+  console.log(`# the fullest five by five tiles hold ${worst} building triangles`);
+  assert.ok(worst > 50_000 && worst < 350_000, `${worst} triangles`);
+});

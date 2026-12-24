@@ -59,7 +59,8 @@ export async function loadRealistic({ base, heightAt, config, tileRange, profile
   for (let tz = tileRange.tz0; tz <= tileRange.tz1; tz++) {
     for (let tx = tileRange.tx0; tx <= tileRange.tx1; tx++) {
       const url = `${base}data/t/${tileKey(tx, tz)}.json${query}`;
-      loads.push(fetch(url).then(async res => {
+      // a request that stalls must end in the Classic look, not in a loading screen that stays
+      loads.push(fetch(url, { signal: AbortSignal.timeout(60_000) }).then(async res => {
         if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
         return { tx, tz, json: await res.json() };
       }));

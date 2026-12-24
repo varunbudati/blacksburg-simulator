@@ -52,3 +52,34 @@ test('a house stands under its real roof', async ({ page }) => {
   expect(at.ridge - at.eaves).toBeGreaterThan(1.8); // a flat box has the same height at both
   expect(at.eaves - at.ground).toBeGreaterThan(2.5);
 });
+
+async function bootRealistic(page, quality) {
+  await page.goto(`./?style=realistic&quality=${quality}`);
+  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.evaluate(() => window.__sim.ready);
+  await page.evaluate(() => window.__sim.settled());
+  expect((await page.evaluate(() => window.__sim.choice())).style).toBe('realistic');
+}
+
+for (const quality of ['smooth', 'detailed']) {
+  test(`Realistic keeps the budget, ${quality}`, async ({ page }) => {
+    await bootRealistic(page, quality);
+    await page.evaluate(() => window.__sim.step(2));
+    const s = await page.evaluate(() => window.__sim.stats());
+    expect(s.calls).toBeLessThanOrEqual(250);
+    expect(s.triangles).toBeLessThanOrEqual(1_200_000);
+    expect(s.glError).toBe(0);
+  });
+}
+
+test('a house in Realistic still stands under its roof', async ({ page }) => {
+  await bootRealistic(page, 'detailed');
+  const at = await page.evaluate(async () => {
+    await window.__sim.teleport(564.6, 370);
+    await window.__sim.settled();
+    const s = window.__sim;
+    return { ridge: s.topAt(564.55, 387.35), eaves: s.topAt(561.6, 383.95), ground: s.heightAt(561.6, 383.95) };
+  });
+  expect(at.ridge - at.eaves).toBeGreaterThan(1.8);
+  expect(at.eaves - at.ground).toBeGreaterThan(2.5);
+});

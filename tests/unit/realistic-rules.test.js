@@ -249,3 +249,9 @@ test('Realistic keeps Classic for everything but the materials', () => {
   for (const k of ['palette', 'light', 'fog', 'facade']) assert.equal(realistic[k], classic[k], k);
   assert.equal(realistic.id, 'realistic');
 });
+
+test('a parking deck is marked for open floors, and a shed is not', () => {
+  const [deck] = many('parking'), [shed] = many('shed');
+  assert.ok(deck.windowType === 0 && deck.style[1] < 0, `${deck.style}`);
+  assert.equal(shed.style[1], 0);
+});

@@ -21,10 +21,10 @@ const ROWS = [
   [0, 0], [0, 0], [2.32 / 16, 0.07], [0, 0], [0, 0],
 ];
 // How much the brightness wanders over a surface, per layer: stones and bricks differ most, paint hardly at all.
-const WANDER = [0.3, 0.22, 0.2, 0.05, 0.05, 0.12, 0.05, 0.16, 0.18, 0.2];
+const WANDER = [0.18, 0.22, 0.2, 0.05, 0.05, 0.12, 0.05, 0.16, 0.18, 0.2];
 
 export async function loadMaterials(url, anisotropy) {
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
   const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   if (image.width !== SIZE || image.height !== SIZE * COUNT) throw new Error(`${url} is ${image.width} x ${image.height}`);
@@ -128,9 +128,9 @@ void main() {
   if (upright) {
     if (vFac.z > 0.0) ao *= mix(0.7, 1.0, smoothstep(0.0, 0.5, top - v));            // under the eave or coping
     if (kind < 2.5) {
-      ao *= mix(0.75, 1.0, smoothstep(-0.1, 0.7, v));                                // where it meets the ground
+      ao *= mix(0.85, 1.0, smoothstep(-0.1, 0.7, v));                                // where it meets the ground
       found = cov(0.5 - v, px);
-      tint = mix(tint, uBase, found);
+      tint = mix(tint, mix(uBase, uTrim, 0.25), found);                                // lighter: it can stand tall on a slope
       if (found > 0.5) { layer = 5; plain = false; }
       ao *= 1.0 - 0.25 * line(v - 0.47, 0.025, px);
     }
@@ -225,7 +225,7 @@ void main() {
       vec2 id = vec2(floor(u / bay) + seed * 977.0, fl + floor(s.x / 97.0));
       float r1 = hash(id), r2 = hash(id + 17.3);
       bool shop = type == 4 && base < 0.5;
-      vec3 room = uBase * (shop ? 0.09 : 0.03 + 0.06 * r2);
+      vec3 room = uBase * (shop ? 0.25 : 0.03 + 0.06 * r2);
 #ifdef DETAIL
       float floorAt = -(sill + half_.y), ceilingAt_ = floorAt + fh - 0.25;
       float tx2 = abs(rt.x) > 1e-4 ? (sign(rt.x) * 0.5 * bay - q.x) / rt.x : 1e9;
@@ -233,8 +233,8 @@ void main() {
       float tz = (shop ? 5.0 : 3.5) / rt.z;
       float t2 = max(min(min(tx2, ty2), tz), 0.0);
       room = ty2 <= t2 ? (rt.y < 0.0 ? uBase * 0.22 : uTrim * 0.07) : (tx2 <= t2 ? uBase * 0.05 : uBase * (0.035 + 0.11 * r2));
-      if (shop) room = ty2 <= t2 ? room * 1.6 : uTrim * (tx2 <= t2 ? 0.035 : 0.015 + 0.11 * hash(id + floor((q.x + rt.x * t2) / 1.3)));
-      room *= 1.0 - 0.6 * clamp(t2 * rt.z / (shop ? 6.0 : 3.5), 0.0, 1.0);
+      if (shop) room = ty2 <= t2 ? room * 2.5 : uTrim * (tx2 <= t2 ? 0.14 : 0.06 + 0.42 * hash(id + floor((q.x + rt.x * t2) / 1.3)));
+      room *= 1.0 - 0.6 * clamp(t2 * rt.z / (shop ? 8.0 : 3.5), 0.0, 1.0);
 #endif
       // a blind, down or part of the way; with DETAIL, curtains drawn to the sides of some of the rest
       if (type != 5 && !shop) {
@@ -282,8 +282,9 @@ void main() {
     mul += wander * (noise(st * vec2(1.3, 1.9) + seed * 7.0) - 0.5) * clamp(1.0 - px * 3.0, 0.0, 1.0);
     if (layer == 3 && !level) {                                   // lap siding: each board shades the one below
       float f = fract(-at.y / rows.x);
-      float lap = 1.0 - 0.42 * cov((0.14 - f) * rows.x, px) * cov(f * rows.x + 0.004, px) + 0.1 * (f - 0.5);
-      mul *= mix(lap, 0.955, smoothstep(0.3, 0.9, px / rows.x));
+      float lap = 1.0 - 0.42 * line((f - 0.07) * rows.x, 0.07 * rows.x, px) + 0.1 * (f - 0.5);
+      // gone well before two boards share a pixel, or the shadow lines beat against the pixels in long waves
+      mul *= mix(lap, 0.94, smoothstep(0.12, 0.35, px / rows.x));
     } else if (layer == 7 && !level) {                            // shingle courses, each tab its own tone
       float course = floor(-at.y / rows.x + rows.y), f = fract(-at.y / rows.x + rows.y);
       float fade = 1.0 - smoothstep(0.3, 0.8, px / rows.x);
@@ -315,6 +316,14 @@ void main() {
       vec3 far = mix(mix(wall, twoTone(uTrim, n, 1.0), around), farPane, fraction);
       col = mix(far, near, detail);
     } else col = near;
+  }
+
+  // ---- a parking deck: open floors between the slabs and the columns, dark inside (the rules mark it by a negative width)
+  if (upright && type == 0 && vStyle.y < 0.0) {
+    float fh = vStyle.x, base = floor(v / fh) * fh, y = v - base;
+    float band = cov(y - 1.1, px) * cov(fh - 0.35 - y, px) * step(0.0, base) * step(base + fh - 0.35, top - 0.2);
+    float column = line(mod(u, 7.5) - 3.75, 0.25, px);
+    col = mix(col, uBase * mix(0.2, 0.05, clamp((y - 1.1) / (fh - 1.45), 0.0, 1.0)), band * (1.0 - column));
   }
 
   gl_FragColor = vec4(fog(col, vWorld), 1.0);

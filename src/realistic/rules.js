@@ -109,7 +109,8 @@ export function dressFor(rec, { height, lv = 0, campus = false }) {
   const trimLayer = painted ? LAYER.plaster : LAYER.concrete;
 
   const windowType = cls === 'campusBig' && wall !== 'stone' ? 3 : rule.windows;
-  const [winW, bay] = WINDOWS[windowType];
+  let [winW, bay] = WINDOWS[windowType];
+  if (cls === 'deck') winW = -1; // no windows: the shader draws open floors where the width is negative
 
   const doorType = cls === 'outbuilding' ? (WITH_CAR_DOOR.has(rec.kind) ? 'garage' : null) : rule.door;
   const doorList = doorType === 'shop' ? C.door.shop : university ? C.door.campus : C.door.town;
