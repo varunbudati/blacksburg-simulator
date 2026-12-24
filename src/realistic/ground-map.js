@@ -69,7 +69,8 @@ const touches = (rings, x, z, by) => rings.some(f => {
   for (let i = 0, k = f.length - 2; i < f.length; k = i, i += 2) {
     const dx = f[i] - f[k], dz = f[i + 1] - f[k + 1], l2 = dx * dx + dz * dz;
     const t = l2 ? Math.min(1, Math.max(0, ((x - f[k]) * dx + (z - f[k + 1]) * dz) / l2)) : 0;
-    if (Math.hypot(x - f[k] - t * dx, z - f[k + 1] - t * dz) <= by) return true;
+    const ex = x - f[k] - t * dx, ez = z - f[k + 1] - t * dz;
+    if (ex * ex + ez * ez <= by * by) return true;
   }
   return false;
 });
@@ -91,8 +92,9 @@ function areaField(field, areas) {
           if (Math.max(x0, x1) < -FIELD_RANGE || Math.min(x0, x1) > SIZE + FIELD_RANGE
             || Math.max(z0, z1) < -FIELD_RANGE || Math.min(z0, z1) > SIZE + FIELD_RANGE) continue;
           const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
-          if (others.some(o => pointInRings(o.rings, mx, mz))) continue;
-          if (others.some(o => touches(o.rings, mx, mz, JOINED))) { bridged.push(x0, z0, x1, z1); continue; }
+          const by = others.filter(o => mx >= o.box.x0 - JOINED && mx <= o.box.x1 + JOINED && mz >= o.box.z0 - JOINED && mz <= o.box.z1 + JOINED);
+          if (by.some(o => pointInRings(o.rings, mx, mz))) continue;
+          if (by.some(o => touches(o.rings, mx, mz, JOINED))) { bridged.push(x0, z0, x1, z1); continue; }
           nearSegment(x0, z0, x1, z1, FIELD_RANGE, (p, d) => { if (d < dist[p]) dist[p] = d; });
         }
       }
