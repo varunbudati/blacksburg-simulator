@@ -127,11 +127,23 @@ void main() {
   float found = 0.0;
   if (upright) {
     if (vFac.z > 0.0) ao *= mix(0.7, 1.0, smoothstep(0.0, 0.5, top - v));            // under the eave or coping
-    if (kind < 2.5) {
+    if (kind < 2.5 && layer <= 2) {
+      // stone and brick run down to the ground; only a thin course projects under the floor, lit on top, shading below
+      found = cov(0.075 - abs(v + 0.075), px);
+      tint = mix(tint, layer == 0 ? uTrim * 0.62 : tint * 0.68, found);
+      if (found > 0.5) { layer = 5; plain = false; }
+      ao *= 1.0 + 0.12 * line(v + 0.02, 0.02, px) - 0.3 * line(v + 0.18, 0.03, px);
+    } else if (kind < 2.5) {
       ao *= mix(0.85, 1.0, smoothstep(-0.1, 0.7, v));                                // where it meets the ground
       found = cov(0.5 - v, px);
-      tint = mix(tint, mix(uBase, uTrim, 0.25), found);                                // lighter: it can stand tall on a slope
+      tint = mix(tint, mix(uBase, uTrim, 0.15), found);
       if (found > 0.5) { layer = 5; plain = false; }
+      // laid in blocks: it can stand metres tall on a slope, where one plain face reads as a grey slab
+      float drop = (0.5 - v) / 0.2, course = floor(drop);
+      float along = s.x / 0.4 + 0.5 * course;
+      float joint = max(line((fract(drop + 0.5) - 0.5) * 0.2, 0.008, px), line((fract(along + 0.5) - 0.5) * 0.4, 0.008, px));
+      float tone = hash(vec2(floor(along), course)) - 0.5;
+      ao *= 1.0 + found * (0.14 * tone - 0.26 * joint) * (1.0 - smoothstep(0.05, 0.12, px));
       ao *= 1.0 - 0.25 * line(v - 0.47, 0.025, px);
     }
   }
