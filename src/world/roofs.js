@@ -5,6 +5,7 @@ import { segmentSpans, ceilingAt } from '../shared/tiledata.js';
 import { FACADE, PLAIN, UPPER, NO_STYLE, panel, bays, wall } from './batch.js';
 
 export const PARAPET_H = 0.7, PARAPET_W = 0.3;
+export const PARAPET_AREA = 80; // m2: bigger footprints get a parapet
 const PARAPET_ROOF = 12;   // m2: a flat part smaller than this (a stair head, plant) gets none: it would be a box in a box
 const PARAPET_DROP = 0.25; // m: a neighbour has to be at least this much lower, or the parapet would be a line across a roof
 const SHARE = 0.3;         // m: neighbouring stretches of wall whose lower ends differ by no more share one facade
@@ -193,7 +194,7 @@ function crossing(segments) {
   return false;
 }
 
-// The parapets of a roof: `edges`, the face edges (edgeKey) along which the wall goes PARAPET_H higher, and `regions`
+// The parapets of a roof: `edges`, the face edges (key.edge) along which the wall goes PARAPET_H higher, and `regions`
 // with what has to be drawn on the roof side.
 function parapetsOf(roof) {
   const key = numbering(), edges = new Set(), regions = [];
@@ -318,11 +319,19 @@ function drawRun(B, run, eave, col, kind, style, v0) {
   }
 }
 
+// The floor height under a low eave: lowered, down to 2.4 m, where the building's own would leave the wall without a row
+// of windows. The shader draws a row when 60% of the window fits under the cornice: 0.6 m and 0.612 floors in all.
+function fitted(style, height) {
+  const room = (height - 0.6) / 0.613;
+  return style[1] > 0 && room >= 2.4 && room < style[0] ? [room, ...style.slice(1)] : style;
+}
+
 function drawOutline(B, rec, groups, gaps, lift, parapets, col, style) {
   const { base, foot } = rec;
   for (const g of groups) {
     let run = [], raised = false;
-    const flush = () => { if (run.length) drawRun(B, run, g.eave, col, FACADE, style, base); run = []; };
+    const floors = fitted(style, g.eave - base);
+    const flush = () => { if (run.length) drawRun(B, run, g.eave, col, FACADE, floors, base); run = []; };
     for (const e of g.edges) {
       const extra = lift + (parapets.has(e) ? PARAPET_H : 0);
       const dx = e.x1 - e.x0, dz = e.z1 - e.z0, len2 = dx * dx + dz * dz;
@@ -397,7 +406,7 @@ export function facadesOf(roof, base) {
 // [floor height, window width, bay width, 0].
 export function addRoofed(B, rec, facades, gaps, lift, colours, style) {
   const { roof, base } = rec;
-  const parapets = Math.abs(ringArea(rec.rings[0])) > 80 ? parapetsOf(roof) : { has: () => false, regions: [] };
+  const parapets = Math.abs(ringArea(rec.rings[0])) > PARAPET_AREA ? parapetsOf(roof) : { has: () => false, regions: [] };
   for (const { xz, y, normal } of roof.faces) {
     const at = y.map((h, i) => B.vert(xz[2 * i], h + lift, xz[2 * i + 1], normal, colours.roof));
     // Wound by the corners' order seen from above, not by the face's normal: a sliver of a face that is not quite flat

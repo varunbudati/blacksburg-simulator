@@ -15,9 +15,8 @@ import { tileOrigin } from '../shared/tilegrid.js';
 import { decodeBuildings, wallSpans, passageParts, ceilingAt, isSkipped } from '../shared/tiledata.js';
 import { lowestRoofOver } from '../shared/roofs.js';
 import { Batch, FACADE, PLAIN, NO_STYLE, rgb, wall, cap } from './batch.js';
-import { addRoofed, facadesOf, PARAPET_H, PARAPET_W } from './roofs.js';
+import { addRoofed, facadesOf, PARAPET_AREA, PARAPET_H, PARAPET_W } from './roofs.js';
 
-const PARAPET_AREA = 80;   // m2: bigger footprints get a parapet
 const FLOOR_H = 3.6;       // metres per floor when the building has no level count
 const SMALL = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'shed', 'garage', 'hut', 'cabin']);
 

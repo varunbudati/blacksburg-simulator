@@ -40,6 +40,9 @@ npm run bake -- --stage=all
 npm run check:data
 ```
 
+An override wins over the roof shape: a building listed there is drawn with a flat roof at the height given, so add one
+only where the roof from the scan is wrong.
+
 **A new bake downloads today's OpenStreetMap data, so it changes more than your edit.** The downloads are kept in
 `tools/cache/` and used again by later bakes. Add `--refresh` to download again, or `--offline` to download nothing.
 

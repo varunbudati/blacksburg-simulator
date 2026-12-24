@@ -94,7 +94,8 @@ const PASSAGE_LOW = 2.5; // metres: a roof that leaves a passage lower than this
 
 // Gives each building the roof made for it, as its tile will hold it (b.roof), and its highest point (b.h). A roof is
 // made for one outline: where the map has changed it since, the building keeps its flat roof at the map's height.
-// b.mapH and b.mapSource keep what the map said. `low` lists buildings whose roof squeezes a passage.
+// b.mapH and b.mapSource keep what the map said. A height override wins over the roof: that building keeps its flat roof
+// at the height given. `low` lists buildings whose roof squeezes a passage.
 export function attachRoofs(buildings, roofs) {
   const unused = new Set(Object.keys(roofs.buildings));
   const stale = [], low = [];
@@ -102,6 +103,7 @@ export function attachRoofs(buildings, roofs) {
   for (const b of buildings) {
     if (!unused.has(b.id) || !hasRoof(b.id)) continue;
     unused.delete(b.id);
+    if (b.source === 'override') continue;
     const made = roofs.buildings[b.id], rings = outlineRings(b);
     if (made.key !== outlineKey(rings)) { stale.push(b.id); continue; }
     // from world decimetres and centimetres above zero to the tile's corner and the record's y

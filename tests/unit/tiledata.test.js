@@ -176,6 +176,13 @@ test('a record without a roof says so', () => {
   assert.equal(rec.roof, null);
 });
 
+test('a height override wins over the roof', () => {
+  const b = hall({ source: 'override' });
+  assert.deepEqual(attachRoofs([b], roofFor(b)), { used: 0, stale: [], gone: [], low: [] });
+  assert.equal(b.h, 10);
+  assert.equal(b.roof, undefined);
+});
+
 test('a passage under a low wing is limited by the roof over it, not by the top', () => {
   const b = hall();
   attachRoofs([b], roofFor(b, 320));

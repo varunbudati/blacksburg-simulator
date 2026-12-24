@@ -107,7 +107,7 @@ function faceNormal(xz, y) {
 }
 
 // Where two faces meet at different heights. Each stretch runs the way its higher face runs that edge, so the higher
-// face is on the right hand and wall() (src/world/buildings.js), which faces left, faces the lower one.
+// face is on the right hand and wall() (src/world/batch.js), which faces left, faces the lower one.
 function stepsOf(edges, X, Z, Y) {
   const all = byEnds(edges), out = [];
   for (const e of edges) {

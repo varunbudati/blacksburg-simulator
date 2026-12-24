@@ -320,18 +320,29 @@ test('no roof triangle is turned over, not even a sliver of a face that is not q
   assert.equal(over, 0);
 });
 
-// A loose limit: the two are timed on a computer that may be busy with other tests.
-test('the shipped tiles build in less than three times what flat boxes take', () => {
+// Counted, not timed: a clock fails on a busy machine. The tiles take about 1.4 times the triangles of flat boxes.
+test('roofs cost less than twice the triangles and vertices of flat boxes', () => {
   const roofs = shipped(), flat = roofs.map((t) => ({ json: t.json, records: t.records.map((r) => ({ ...r, roof: null })) }));
-  const time = (tiles) => {
-    const t0 = performance.now();
-    for (const t of tiles) buildTileBuildings(t);
-    return performance.now() - t0;
+  const count = (tiles) => tiles.map((t) => buildTileBuildings(t)).filter((m) => m.isMesh)
+    .reduce(([tri, vert], m) => [tri + tris(m), vert + m.geometry.attributes.position.count], [0, 0]);
+  const now = count(roofs), before = count(flat);
+  now.forEach((n, i) => assert.ok(n < before[i] * 2, `${n} with roofs, ${before[i]} without`));
+});
+
+test('a low side of a tall building still gets a row of windows, on lower floors', () => {
+  // a shed from 3.1 m on the north side up to 8.8 m on the south: two floors of 4.4 m, and a row of those needs 3.3 m
+  const shed = {
+    rings: [[0, 0, 200, 0, 200, 200, 0, 200]],
+    f: { v: V([0, 0, 310], [200, 0, 310], [200, 80, 880], [0, 80, 880], [200, 200, 880], [0, 200, 880]), f: [[0, 1, 2, 3], [3, 2, 4, 5]] },
   };
-  const best = (tiles) => Math.min(...[1, 2, 3, 4, 5].map(() => time(tiles)));
-  time(roofs); time(flat); // warm up
-  const [now, before] = [best(roofs), best(flat)];
-  assert.ok(now < before * 3, `${now.toFixed(0)} ms with roofs, ${before.toFixed(0)} ms without`);
+  const { position: P, aFac: F, aStyle: S } = buildTileBuildings(roofed(shed, { k: 'yes', h: 8.8 })).geometry.attributes;
+  let low = 0;
+  for (let i = 0; i < P.count; i++) {
+    if (F.getW(i) !== 1 || P.getZ(i) !== 0) continue;
+    low++;
+    assert.ok(0.6 + 0.612 * S.getX(i) <= Math.abs(F.getZ(i)), `no row fits: floor ${S.getX(i)} under ${F.getZ(i)}`);
+  }
+  assert.ok(low > 0);
 });
 
 test('the short level top of a clipped gable gets no cornice of its own', () => {
