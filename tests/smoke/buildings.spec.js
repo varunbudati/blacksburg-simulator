@@ -58,11 +58,13 @@ test('a house stands under its real roof', async ({ page }) => {
   expect(at.eaves - at.ground).toBeGreaterThan(2.5);
 });
 
-// In a window of a quarter of the pixels: without a graphics card a frame of this look takes over a second at full size.
+// In a window of a quarter of the pixels, and only the frames that are stepped are drawn: without a graphics card a frame
+// of this look takes over a second at full size.
 async function bootRealistic(page, quality) {
   await page.setViewportSize({ width: 640, height: 360 });
   await page.goto(`./?style=realistic&quality=${quality}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.evaluate(() => window.__sim.setDrawing(false));
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
   await page.evaluate(() => window.__sim.settled());
