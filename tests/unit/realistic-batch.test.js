@@ -41,7 +41,7 @@ function draw(records, after = () => {}) {
 }
 const vertex = (B, i) => ({
   p: B.P.slice(3 * i, 3 * i + 3), n: B.N.slice(3 * i, 3 * i + 3), c: B.C.slice(3 * i, 3 * i + 3),
-  u: B.F[4 * i], kind: B.F[4 * i + 3], layer: B.M[3 * i], door: Array.from(B.D.subarray(2 * i, 2 * i + 2)),
+  u: B.F[4 * i], kind: B.F[4 * i + 3], layer: B.M[3 * i], door: Array.from(B.D.subarray(4 * i, 4 * i + 4)),
 });
 const vertices = B => Array.from({ length: B.n }, (_, i) => vertex(B, i));
 const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
@@ -51,7 +51,7 @@ test('aMat and aDoor have one entry per vertex', () => {
   B.box([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], DRESS.trim, 3);
   const { attributes: a } = B.mesh(new THREE.MeshBasicMaterial()).geometry;
   assert.equal(a.aMat.itemSize, 3);
-  assert.equal(a.aDoor.itemSize, 2);
+  assert.equal(a.aDoor.itemSize, 4);
   assert.equal(a.aMat.count, a.position.count);
   assert.equal(a.aDoor.count, a.position.count);
   assert.deepEqual([...a.aMat.array.slice(1, 3)], [1, 0.5]); // window type and seed
@@ -145,16 +145,16 @@ test('trim, roof and flat faces get their own layer', () => {
 });
 
 // The south wall of the 20 m square: it runs from x = 20 to x = 0 and faces +z.
-const DOOR = { x: 5, z: 20, nx: 0, nz: 1, half: 1.2 };
+const DOOR = { x: 5, z: 20, nx: 0, nz: 1, half: 1.2, low: -0.5, high: 2.75 };
 const onSouth = v => v.kind === FACADE && v.n[2] > 0.999 && Math.abs(v.p[2] - 20) < 0.01;
 
-test('the door carries its half width', () => {
+test('the door carries its half width and how low and high it reaches', () => {
   for (const z of [20, 20.12]) { // on the wall, and as far proud of it as a door stands
     const B = draw([PLAIN_ONE], (B, from) => B.setDoor(from, { ...DOOR, z }));
     const south = vertices(B).filter(onSouth);
     assert.ok(south.length >= 4);
-    for (const v of south) assert.ok(Math.abs(v.door[1] - 1.2) < 1e-6);
-    for (const v of vertices(B).filter(v => !onSouth(v))) assert.deepEqual(v.door, [-1e4, 0]);
+    for (const v of south) assert.deepEqual(v.door.slice(1), [Math.fround(1.2), -0.5, 2.75]);
+    for (const v of vertices(B).filter(v => !onSouth(v))) assert.deepEqual(v.door, [-1e4, 0, 0, 0]);
   }
 });
 
@@ -168,7 +168,7 @@ test('the door is only told to the building it belongs to', () => {
 
 test('the door position is the same along one wall', () => {
   // a passage cuts the west wall into pieces, each with its own run of u
-  const door = { x: 0, z: 3, nx: -1, nz: 0, half: 1 };
+  const door = { x: 0, z: 3, nx: -1, nz: 0, half: 1, low: 0, high: 2 };
   const B = draw([PASSAGE], (B, from) => B.setDoor(from, door));
   const marked = vertices(B).filter(v => v.door[1] > 0);
   assert.ok(marked.length > 4, `${marked.length} vertices`);

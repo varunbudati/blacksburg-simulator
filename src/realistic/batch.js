@@ -17,10 +17,10 @@ const sum = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 // precision; the rest is only written.
 const room = (verts, indices) => ({
   P: new Float64Array(3 * verts), N: new Float64Array(3 * verts), F: new Float64Array(4 * verts),
-  C: new Float64Array(3 * verts), S: new Float32Array(4 * verts), M: new Float32Array(3 * verts), D: new Float32Array(2 * verts),
+  C: new Float64Array(3 * verts), S: new Float32Array(4 * verts), M: new Float32Array(3 * verts), D: new Float32Array(4 * verts),
   I: new Uint32Array(indices), verts,
 });
-const ATTRIBUTES = [['position', 'P', 3], ['normal', 'N', 3], ['color', 'C', 3], ['aFac', 'F', 4], ['aStyle', 'S', 4], ['aMat', 'M', 3], ['aDoor', 'D', 2]];
+const ATTRIBUTES = [['position', 'P', 3], ['normal', 'N', 3], ['color', 'C', 3], ['aFac', 'F', 4], ['aStyle', 'S', 4], ['aMat', 'M', 3], ['aDoor', 'D', 4]];
 let spare = null; // the room of the last tile that was finished, for the next one
 
 export class RealBatch {
@@ -35,13 +35,14 @@ export class RealBatch {
   }
 
   // What has been drawn so far, by the names the Classic batch gives it: P N C F S, aMat (layer, windowType, seed) in M,
-  // aDoor (u of the door's middle along this wall, NO_DOOR for none, and its half width) in D, and the indices in I.
+  // aDoor (u of the door's middle along this wall, NO_DOOR for none, its half width, and how low and how high it reaches
+  // above the floor) in D, and the indices in I.
   get P() { return this.a.P.subarray(0, 3 * this.n); }
   get N() { return this.a.N.subarray(0, 3 * this.n); }
   get C() { return this.a.C.subarray(0, 3 * this.n); }
   get F() { return this.a.F.subarray(0, 4 * this.n); }
   get M() { return this.a.M.subarray(0, 3 * this.n); }
-  get D() { return this.a.D.subarray(0, 2 * this.n); }
+  get D() { return this.a.D.subarray(0, 4 * this.n); }
   get I() { return this.a.I.subarray(0, this.ni); }
   get empty() { return this.ni === 0; }
 
@@ -71,7 +72,7 @@ export class RealBatch {
     F[i4] = u; F[i4 + 1] = v; F[i4 + 2] = top; F[i4 + 3] = kind;
     S[i4] = style[0]; S[i4 + 1] = style[1]; S[i4 + 2] = style[2]; S[i4 + 3] = style[3];
     M[i3] = layer; M[i3 + 1] = d.windowType; M[i3 + 2] = d.seed;
-    D[2 * n] = NO_DOOR; D[2 * n + 1] = 0;
+    D[i4] = NO_DOOR; D[i4 + 1] = 0; D[i4 + 2] = 0; D[i4 + 3] = 0;
     this.n = n + 1;
     return n;
   }
@@ -138,16 +139,18 @@ export class RealBatch {
   }
 
   // Tells the wall that holds the door where it is, so that no window is drawn over it. (x, z) is the door's middle on
-  // the wall, (nx, nz) the way it faces and `half` half its width. Only vertices from `fromVertex` on are looked at:
-  // those of one building.
-  setDoor(fromVertex, { x, z, nx, nz, half }) {
+  // the wall, (nx, nz) the way it faces, `half` half its width, and `low` and `high` how much of the wall's height it
+  // takes, from the floor. Only vertices from `fromVertex` on are looked at: those of one building.
+  setDoor(fromVertex, { x, z, nx, nz, half, low, high }) {
     const { P, N, F, D } = this.a;
     for (let i = fromVertex; i < this.n; i++) {
       if (F[4 * i + 3] !== FACADE || N[3 * i] * nx + N[3 * i + 2] * nz < 0.999) continue;
       const dx = x - P[3 * i], dz = z - P[3 * i + 2];
       if (Math.abs(dx * nx + dz * nz) > DOOR_REACH) continue;
-      D[2 * i] = F[4 * i] + dz * nx - dx * nz; // u runs toward (-nz, nx)
-      D[2 * i + 1] = half;
+      D[4 * i] = F[4 * i] + dz * nx - dx * nz; // u runs toward (-nz, nx)
+      D[4 * i + 1] = half;
+      D[4 * i + 2] = low;
+      D[4 * i + 3] = high;
     }
   }
 

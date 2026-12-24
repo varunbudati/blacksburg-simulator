@@ -16,6 +16,9 @@ const PORCH_D = 1.8, PORCH_LEAST = 1.2, PORCH_ROOM = 1.6, PORCH_WALL = 4, PORCH_
 const PORCH_UP = 0.45, ROOF_WALL = 2.75, ROOF_FRONT = 2.5, OVERHANG = 0.2, SLAB = 0.14;
 const POST = 0.14, POST_GAP = 3, BEAM = 0.16, BALUSTER_GAP = 0.3;
 const HOOD_D = 0.8;
+const TOO_HIGH = 1;                  // m: a shop or hall door further over the ground than this stands on the ground
+const NEARLY = 0.6;                  // m: another wall on a road this near the floor takes it instead
+const CORNER = 0.15;                 // m between a shop's door and the end of its wall
 const COPING_OUT = 0.12, COPING_H = 0.18, COPING_IN = 0.3, BAND = 0.3;
 const BLOCK_W = 0.14, BLOCK_H = 0.25, BLOCK_OUT = 0.24, MOST_BLOCKS = 24;
 const CHIMNEY_W = 0.7, CHIMNEY_D = 0.5;
@@ -84,7 +87,8 @@ function frame(B, f, heightAt) {
 }
 
 // The lowest top of the wall between s0 and s1 of the front: walls reach the roof line, or the record's top without one.
-function wallTop(rec, f, s0, s1) {
+// With `eave` it is the underside of the eave that hangs in front of the wall, that far out.
+function wallTop(rec, f, s0, s1, eave = 0) {
   if (!rec.roof) return rec.top;
   const tx = -f.nz, tz = f.nx, loop = rec.roof.loops[0], n = loop.y.length;
   let low = Infinity;
@@ -97,8 +101,13 @@ function wallTop(rec, f, s0, s1) {
     if (Math.abs(p.o) > 0.15 || Math.abs(q.o) > 0.15 || Math.abs(q.s - p.s) < 1e-6) continue;
     const from = Math.max(s0, Math.min(p.s, q.s)), to = Math.min(s1, Math.max(p.s, q.s));
     if (to - from < 0.01) continue;
-    const [y0, y1] = loop.y[i];
-    for (const s of [from, to]) low = Math.min(low, y0 + ((y1 - y0) * (s - p.s)) / (q.s - p.s));
+    const [y0, y1] = loop.y[i], slope = rec.roof.faces[loop.face[i]];
+    let drop = 0;
+    if (eave && !slope.flat) {
+      const [nx, ny, nz] = slope.normal;
+      drop = SLAB + (Math.max(0, nx * f.nx + nz * f.nz) * eave) / ny; // under a gable the eave comes out level
+    }
+    for (const s of [from, to]) low = Math.min(low, y0 + ((y1 - y0) * (s - p.s)) / (q.s - p.s) - drop);
   }
   return low === Infinity ? rec.top : low;
 }
@@ -119,12 +128,27 @@ function drawDoor(S, dress, type, w, h, head, D) {
 
 const risersFor = (height) => Math.ceil(height / RISE - 1e-6) - 1;
 
+// How many steps there is room and free ground for, from o0 out from the wall.
+function stepRoom(S, free, width, o0, room, detail) {
+  let most = Math.min(detail ? MOST_STEPS : FEW_STEPS, Math.floor((room - o0 + 1e-6) / TREAD));
+  while (most > 0 && !free(S.plan(-width / 2, width / 2, o0 + 0.02, o0 + most * TREAD))) most--;
+  return Math.max(0, most);
+}
+
+// The heights over the floor of the building that a row of house windows takes up, with frame and sill, for every row
+// the wall is high enough to have. The shader draws the same rows (material.js).
+function houseRows(dress, top) {
+  const fh = dress.style[0], sill = 0.28 * fh, tall = 0.52 * fh, rows = [];
+  for (let base = 0; top - 0.6 - base - sill >= 0.6 * tall; base += fh) {
+    rows.push([base + sill - 0.16, base + Math.min(sill + tall, top - 0.6 - base) + 0.07]);
+  }
+  return rows;
+}
+
 // Steps from a floor at `top`, o0 out from the wall, down to the ground, no further out than `room`. Each is a solid
 // block that reaches into the ground, so that on a slope none hangs in the air.
 function drawSteps(S, free, dress, top, width, o0, room, detail) {
-  const half = width / 2;
-  let most = Math.min(detail ? MOST_STEPS : FEW_STEPS, Math.floor((room - o0 + 1e-6) / TREAD));
-  while (most > 0 && !free(S.plan(-half, half, o0 + 0.02, o0 + most * TREAD))) most--;
+  const half = width / 2, most = stepRoom(S, free, width, o0, room, detail);
   if (most < 1) return;
   let n = 1;
   // further out the ground is lower, or higher: count again with the height where the flight ends
@@ -136,8 +160,9 @@ function drawSteps(S, free, dress, top, width, o0, room, detail) {
   }
 }
 
-// Where the porch of a house could stand: { half, depth, D }, or null when it fits neither the wall nor the ground.
-function porchFor(rec, f, S, free) {
+// Where the porch of a house could stand: { half, depth, D }, or null when it fits neither the wall nor the ground, or
+// its roof or floor would cross a row of windows.
+function porchFor(rec, dress, f, S, free) {
   if (f.len < PORCH_WALL || f.room < PORCH_ROOM) return null;
   const D = Math.max(rec.base, f.ground + PORCH_UP);
   let depth = Math.min(PORCH_D, f.room);
@@ -146,7 +171,11 @@ function porchFor(rec, f, S, free) {
   if (f.room - depth < need * TREAD) depth = Math.max(PORCH_LEAST, f.room - need * TREAD);
   for (const width of f.len <= PORCH_WIDE ? [f.len] : [PORCH_PART]) {
     const half = width / 2;
-    if (D + ROOF_WALL > wallTop(rec, f, -half, half) + 0.001) continue;
+    if (D + ROOF_WALL > wallTop(rec, f, -half, half, dress.eave) + 0.001) continue;
+    if (dress.windowType === 1) {
+      const up = D - rec.base, crosses = ([low, high]) => low < up || (low < up + ROOF_WALL && high > up + ROOF_FRONT - SLAB);
+      if (houseRows(dress, wallTop(rec, f, -half, half) - rec.base).some(crosses)) continue;
+    }
     if (free(S.plan(-half - OVERHANG, half + OVERHANG, 0.02, Math.min(f.room, depth + OVERHANG)))) return { half, depth, D };
   }
   return null;
@@ -216,43 +245,101 @@ function drawPorch(S, free, dress, f, { half, depth, D }, detail) {
 function drawHood(S, free, dress, f, half, above, top) {
   const out = Math.min(HOOD_D, f.room), w = half + 0.2;
   const y = Math.min(above + 0.28, top - 0.02);
-  if (out < 0.3 || y - 0.18 < above || !free(S.plan(-w, w, 0.02, out))) return;
+  if (out < 0.3 || y - 0.18 < above || !free(S.plan(-w, w, 0.02, out))) return null;
   const p = (s, o, d = 0) => S.at(s, y - (0.1 * o) / out - d, o);
   S.face(p(-w, 0), p(w, 0), p(w, out), p(-w, out), [0, 1, 0], { col: dress.roof, layer: dress.roofLayer });
   S.face(p(-w, 0, 0.08), p(w, 0, 0.08), p(w, out, 0.08), p(-w, out, 0.08), [0, -1, 0], dress.post);
   S.face(p(-w, out, 0.08), p(w, out, 0.08), p(w, out), p(-w, out), [0, 0, 1], dress.post);
   for (const s of [-1, 1]) S.face(p(s * w, 0, 0.08), p(s * w, out, 0.08), p(s * w, out), p(s * w, 0), [s, 0, 0], dress.post);
+  return y;
 }
 
-// The door on the first of the fronts that can take one, with whatever leads up to it. Gives the door, or null.
-function addDoor(B, rec, dress, fronts, heightAt, near, detail) {
-  if (!dress.door) return null;
-  const type = dress.door.type, house = type === 'house';
-  for (const f of fronts) {
-    const size = DOORS[type], w = type === 'garage' ? Math.min(size.w, f.len - 0.6) : size.w, half = w / 2 + size.edge;
-    if (2 * half > f.len - 0.05) continue;
-    const S = frame(B, f, heightAt);
-    const porch = house && dress.porch ? porchFor(rec, f, S, near.free) : null;
-    // a garage door stands on the ground; every other door is never below the floor of its building
-    const D = porch ? porch.D : type === 'garage' ? f.ground : Math.max(rec.base, f.ground);
-    const top = wallTop(rec, f, -half, half), h = Math.min(size.h, top - D - 0.15);
+// Where along a wall a door may stand, metres from its middle, best first. A shop's goes toward one end where that
+// leaves a window beside it: on a narrow front a door in the middle would take the only one.
+function places(rec, dress, f, half) {
+  const end = f.len / 2 - half - CORNER;
+  if (dress.door.type !== 'shop' || dress.windowType !== 4 || end <= 0) return [0];
+  const bay = dress.style[2], count = Math.floor((f.len - 1) / bay);
+  const clear = half + (bay - 0.5) / 2 + 0.2; // as the shader judges it (material.js)
+  const kept = (s) => Array.from({ length: count }, (_, k) => (k + 0.5 - count / 2) * bay).some((mid) => Math.abs(mid - s) >= clear);
+  const ends = hash(`${rec.id}e`) < 0.5 ? [-end, end] : [end, -end];
+  return [...ends.filter(kept), 0];
+}
+
+// The door as it would stand in this wall, or null when the wall cannot take one. With `onGround` it stands on the ground
+// whatever the floor of the building is.
+function fitDoor(B, rec, dress, f, heightAt, near, onGround) {
+  const type = dress.door.type, size = DOORS[type];
+  const w = type === 'garage' ? Math.min(size.w, f.len - 0.6) : size.w, half = w / 2 + size.edge;
+  if (2 * half > f.len - 0.05) return null;
+  for (const s of places(rec, dress, f, half)) {
+    const x = f.x - f.nz * s, z = f.z + f.nx * s;
+    const g = s ? { ...f, x, z, ground: heightAt(x + f.nx * 0.3, z + f.nz * 0.3) } : f;
+    const S = frame(B, g, heightAt);
+    // a wall off centre is a shorter run either side of its door, so nothing that needs the whole wall goes there
+    const porch = !onGround && type === 'house' && dress.porch ? porchFor(rec, dress, g, S, near.free) : null;
+    // a garage door stands on the ground; every other door is never below the floor of its building unless said so
+    const D = porch ? porch.D : type === 'garage' || onGround ? g.ground : Math.max(rec.base, g.ground);
+    const top = wallTop(rec, g, -half, half), h = Math.min(size.h, top - D - 0.15);
     if (h < LOWEST_DOOR || !near.free(S.plan(-half, half, 0.02, PROUD))) continue;
-    const head = Math.min(type === 'hall' ? size.edge : 0.14, top - D - h - 0.02);
-    drawDoor(S, dress, type, w, h, head, D);
-    if (porch) drawPorch(S, near.free, dress, f, porch, detail);
-    else if (type !== 'garage') {
-      const width = Math.min(type === 'hall' ? HALL_STEPS_W : STEPS_W, f.len);
-      if (D - f.ground > LEVEL) drawSteps(S, near.free, dress, D, width, 0, f.room, detail);
-      else if (house && f.room >= TREAD && near.free(S.plan(-width / 2, width / 2, 0.02, TREAD))) {
-        // on level ground a house still has its doorstep
-        const low = S.low(-width / 2, width / 2, 0, TREAD);
-        S.box(-width / 2, width / 2, low - SUNK, Math.max(D, f.ground + 0.06), 0, TREAD, dress.step, 'back bottom');
-      }
-      if (house && dress.porch) drawHood(S, near.free, dress, f, half, D + h + head, top);
-    }
-    return { x: f.x, z: f.z, nx: f.nx, nz: f.nz, half };
+    return { f, g, S, porch, D, top, h, w, half, type };
   }
   return null;
+}
+
+const stairs = (type, len) => Math.min(type === 'hall' ? HALL_STEPS_W : STEPS_W, len);
+
+// Which wall gets the door and how high it stands there. A door over the ground needs steps up to it: a wall with no
+// room for one passes it on to the next. A shop's or hall's door far over the ground stands on the ground, unless another
+// wall on a road is nearly level with the floor.
+function chooseDoor(B, rec, dress, fronts, heightAt, near, detail) {
+  const fits = fronts.map((f) => fitDoor(B, rec, dress, f, heightAt, near, false)).filter(Boolean);
+  const reached = (c) => c.porch || c.type === 'garage' || c.D - c.g.ground <= LEVEL
+    || stepRoom(c.S, near.free, stairs(c.type, c.g.len), 0, c.g.room, detail) > 0;
+  const tooHigh = (c) => (c.type === 'shop' || c.type === 'hall') && c.D - c.g.ground > TOO_HIGH;
+  const [first] = fits;
+  if (first && !tooHigh(first) && reached(first)) return first;
+  const level = (c) => c.g.road && Math.abs(c.g.ground - rec.base) <= NEARLY;
+  const other = fits.find((c) => !tooHigh(c) && reached(c) && (!first || !tooHigh(first) || level(c)));
+  if (other) return other;
+  // on the ground, in the wall that would have had it, or in the first that can
+  for (const f of first ? [first.f, ...fronts] : fronts) {
+    const c = fitDoor(B, rec, dress, f, heightAt, near, true);
+    if (c) return c;
+  }
+  return null;
+}
+
+// The door with whatever leads up to it. Gives { door, front }, or null.
+function addDoor(B, rec, dress, fronts, heightAt, near, detail) {
+  if (!dress.door) return null;
+  const c = chooseDoor(B, rec, dress, fronts, heightAt, near, detail);
+  if (!c) return null;
+  const { g: f, S, porch, D, top, h, w, half, type } = c, house = type === 'house';
+  const head = Math.min(type === 'hall' ? DOORS[type].edge : 0.14, top - D - h - 0.02);
+  drawDoor(S, dress, type, w, h, head, D);
+  let high = D + h + head;
+  if (porch) drawPorch(S, near.free, dress, f, porch, detail);
+  else if (type !== 'garage') {
+    const width = stairs(type, f.len);
+    if (D - f.ground > LEVEL) drawSteps(S, near.free, dress, D, width, 0, f.room, detail);
+    else if (house && f.room >= TREAD && near.free(S.plan(-width / 2, width / 2, 0.02, TREAD))) {
+      // on level ground a house still has its doorstep
+      const low = S.low(-width / 2, width / 2, 0, TREAD);
+      S.box(-width / 2, width / 2, low - SUNK, Math.max(D, f.ground + 0.06), 0, TREAD, dress.step, 'back bottom');
+    }
+    // where the ground falls away across a door that stands on it, a sill keeps it from hanging
+    const low = S.low(-half, half, 0, PROUD);
+    if (!house && D - f.ground <= LEVEL && D - low > 0.05 && near.free(S.plan(-half, half, 0.02, PROUD))) {
+      S.box(-half, half, low - SUNK, D, 0, PROUD, dress.step, 'back bottom');
+    }
+    if (house && dress.porch) {
+      const under = wallTop(rec, f, -half - 0.2, half + 0.2, dress.eave);
+      high = Math.max(high, drawHood(S, near.free, dress, f, half, high, under) ?? high);
+    }
+  }
+  // no window is drawn where the door or its hood is: low and high say how much of the wall that is, from the floor
+  return { door: { x: f.x, z: f.z, nx: f.nx, nz: f.nz, half, low: D - rec.base, high: high - rec.base }, front: c.f };
 }
 
 // -- eaves ----------------------------------------------------------------------------------
@@ -355,30 +442,38 @@ function addChimney(B, rec, dress, front) {
   }
   if (!high) return;
   const [cx, cz] = ringCentroid(rec.rings[0]);
-  const x = high[0] + (cx - high[0]) * 0.12, z = high[2] + (cz - high[2]) * 0.12;
-  const under = roofHeightAt(roof, x, z);
-  if (under === null) return;
   // square to the front wall, or to the first side of the outline
   const r = rec.rings[0], L = Math.hypot(r[2] - r[0], r[3] - r[1]) || 1;
   const [tx, tz] = front ? [-front.nz, front.nx] : [(r[2] - r[0]) / L, (r[3] - r[1]) / L];
-  const lift = hash(rec.id) * 0.05, foot = under - 0.4 + lift, w = CHIMNEY_W / 2, d = CHIMNEY_D / 2;
-  B.box([x - tx * w + tz * d, foot, z - tz * w - tx * d], [tx * CHIMNEY_W, 0, tz * CHIMNEY_W], [0, high[1] + 0.9 + lift - foot, 0],
-    [-tz * CHIMNEY_D, 0, tx * CHIMNEY_D], dress.chimney.col, dress.chimney.layer, 'bottom');
+  const w = CHIMNEY_W / 2, d = CHIMNEY_D / 2;
+  // all four corners have to stand over roof that is not much lower than under the middle, or part of it would hang past
+  // a step or an edge of the roof: a few tries further in, then none
+  for (const in_ of [0.12, 0.24, 0.36, 0.48]) {
+    const x = high[0] + (cx - high[0]) * in_, z = high[2] + (cz - high[2]) * in_;
+    const under = roofHeightAt(roof, x, z);
+    if (under === null) continue;
+    const corners = [[-w, -d], [w, -d], [w, d], [-w, d]].map(([s, o]) => roofHeightAt(roof, x + tx * s - tz * o, z + tz * s + tx * o));
+    if (corners.some((y) => y === null || y < under - 0.5)) continue;
+    const lift = hash(rec.id) * 0.05, foot = Math.min(under - 0.4, ...corners.map((y) => y - 0.1)) + lift;
+    B.box([x - tx * w + tz * d, foot, z - tz * w - tx * d], [tx * CHIMNEY_W, 0, tz * CHIMNEY_W], [0, high[1] + 0.9 + lift - foot, 0],
+      [-tz * CHIMNEY_D, 0, tx * CHIMNEY_D], dress.chimney.col, dress.chimney.layer, 'bottom');
+    return;
+  }
 }
 
 // -- the building ---------------------------------------------------------------------------
 
 // Everything of one building that is not wall or roof. front is what frontOf gave, records the footprints round it,
 // plain the rings of ground kept plain, detail 0 or 1. Call it after addBuilding: the cornice follows B.parapetEdges.
-// Gives the door that was placed, { x, z, nx, nz, half }, or null.
+// Gives the door that was placed, { x, z, nx, nz, half, low, high } (low and high from the floor), or null.
 export function addParts(B, rec, dress, front, { heightAt, records, plain, detail }) {
   const near = obstacles(rec, records, plain);
   const fronts = front ? [front, ...(front.others ?? [])] : [];
-  const door = addDoor(B, rec, dress, fronts, heightAt, near, detail);
+  const placed = addDoor(B, rec, dress, fronts, heightAt, near, detail);
   if (rec.roof && dress.eave > 0) addEaves(B, rec, dress, near, detail);
   // the blocks of a bracket cornice go on the wall with the door
-  const main = door ? fronts.find((f) => f.x === door.x && f.z === door.z) : front;
+  const main = placed ? placed.front : front;
   if (dress.cornice) addCornice(B, dress, main, near, detail);
   if (rec.roof && dress.chimney) addChimney(B, rec, dress, main);
-  return door;
+  return placed?.door ?? null;
 }

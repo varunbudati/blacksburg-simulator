@@ -6,6 +6,7 @@
 // compiler behind Chrome on Windows can take minutes over a shader that branches around its fetches.
 import * as THREE from 'three';
 import { U, LIGHT, FOG, palette } from '../world/look.js';
+import { getBytes, IDLE_LIMIT_MS } from '../world/store.js';
 
 const SIZE = 512, COUNT = 10;
 // Metres covered by one image, across and up, in the order of the layers. The shingles and the metal are stretched a
@@ -26,10 +27,9 @@ const ROWS = [
 // How much the brightness wanders over a surface, per layer: stones and bricks differ most, paint hardly at all.
 const WANDER = [0.18, 0.22, 0.2, 0.05, 0.05, 0.12, 0.05, 0.16, 0.18, 0.2];
 
-export async function loadMaterials(url, anisotropy) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
-  const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+export async function loadMaterials(url, anisotropy, idleMs = IDLE_LIMIT_MS) {
+  const file = new Blob([await getBytes(url, 'walls.webp', idleMs)], { type: 'image/webp' });
+  const image = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   if (image.width !== SIZE || image.height !== SIZE * COUNT) throw new Error(`${url} is ${image.width} x ${image.height}`);
   const canvas = document.createElement('canvas');
   canvas.width = image.width;
@@ -52,11 +52,11 @@ export async function loadMaterials(url, anisotropy) {
 const vertexShader = /* glsl */`
 attribute vec4 aFac, aStyle;
 attribute vec3 aMat;
-attribute vec2 aDoor;
+attribute vec4 aDoor;
 varying vec3 vWorld, vN, vCol;
 varying vec4 vFac, vStyle;
 flat varying vec3 vMat;
-flat varying vec2 vDoor;
+flat varying vec4 vDoor;
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorld = wp.xyz; vN = normalize(mat3(modelMatrix) * normal); vCol = color;
@@ -76,7 +76,7 @@ uniform vec3 uTrim, uBase, uGlass, uSkyTop, uSkyMid;
 varying vec3 vWorld, vN, vCol;
 varying vec4 vFac, vStyle;
 flat varying vec3 vMat;
-flat varying vec2 vDoor;
+flat varying vec4 vDoor;
 
 // how much of a pixel px wide lies on the positive side of an edge d away
 float cov(float d, float px) { return clamp(d / px + 0.5, 0.0, 1.0); }
@@ -177,7 +177,9 @@ void main() {
     float high = min(sill + tall, top - 0.6 - base) - sill;
     float middle = (floor(u / bay) + 0.5) * bay;
     bool row = fl >= 0.0 && high >= (type == 5 ? 1.0 : 0.6 * tall) && u > 0.0 && u < span && v < top - 0.5;
-    if (base < 0.5 && kind < 1.5 && vDoor.x > -9000.0 && abs(middle - vDoor.x) < vDoor.y + 0.5 * wide + rim + 0.1) row = false;
+    // a window of any floor makes way for the door: its frame, sill or hood may not reach into it
+    if (kind < 1.5 && vDoor.x > -9000.0 && abs(middle - vDoor.x) < vDoor.y + 0.5 * wide + rim + 0.15
+      && base + sill - rim - 0.09 < vDoor.w && base + sill + high + rim + 0.12 > vDoor.z) row = false;
     if (row) {
       on = 1.0;
       vec2 half_ = 0.5 * vec2(wide, high);
@@ -237,7 +239,8 @@ void main() {
       frame = max(edge, bars);
 
       // ---- behind the glass: a dim room, a blind or a curtain, and the sky mirrored on the pane
-      vec2 id = vec2(floor(u / bay) + seed * 977.0, fl + floor(s.x / 97.0));
+      // by where the window's middle is along the wall, so that every pixel of one window gets the same number
+      vec2 id = vec2(floor(u / bay) + seed * 977.0, fl + floor((s.x - u + middle) / 97.0 + 0.5));
       float r1 = hash(id), r2 = hash(id + 17.3);
       bool shop = type == 4 && base < 0.5;
       vec3 room = uBase * (shop ? 0.25 : 0.03 + 0.06 * r2);
@@ -270,7 +273,7 @@ void main() {
         room = mix(room, clothTint * (type == 2 ? 0.55 : 1.0), cloth);
       }
       vec3 bent = normalize(n + T * (r2 - 0.5) * 0.035 + vec3(0.0, (r1 - 0.5) * 0.03, 0.0));   // no two panes quite level
-      float fresnel = 0.08 + 0.9 * pow(1.0 - max(dot(-ray, bent), 0.0), 4.0);
+      float fresnel = 0.08 + 0.9 * pow(clamp(1.0 - dot(-ray, bent), 0.0, 1.0), 4.0);
       pane = mix(room + uGlass * 0.012, mirrored(reflect(ray, bent), vWorld), fresnel);
     }
     // what the windows of this floor come to, for walls too far off to show each one
@@ -336,7 +339,7 @@ void main() {
     if (detail < 1.0) {
       vec3 wall = casing > 0.5 || glass > 0.5 || !plain && found < 0.5 ? twoTone(wallTint, n, 1.0) : lit;
       vec3 farPane = mix(mix(uBase * 0.06, uTrim * 0.22, 0.3), mix(uBase * 0.25, uSkyMid, smoothstep(-0.1, 0.25, ray.y)),       // a wall mirrors what is as high as the look at it
-        0.1 + 0.9 * pow(1.0 - max(dot(-ray, n), 0.0), 4.0));
+        0.1 + 0.9 * pow(clamp(1.0 - dot(-ray, n), 0.0, 1.0), 4.0));
       vec3 far = mix(mix(wall, twoTone(uTrim, n, 1.0), around), farPane, fraction);
       col = mix(far, near, detail);
     } else col = near;

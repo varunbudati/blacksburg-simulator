@@ -186,8 +186,8 @@ function roadsBy(ring, roads) {
   return near;
 }
 
-// The wall of a building that gets the door: Front = { x, z, nx, nz, len, a, b, ground, room } (door point, outward
-// normal, wall ends, ground 0.3 m out, free space before the road), or null. near is around(tx, tz). `others` of the
+// The wall of a building that gets the door: Front = { x, z, nx, nz, len, a, b, road, ground, room } (door point,
+// outward normal, wall ends, whether it looks at a road, ground 0.3 m out, free space before the road), or null. near is around(tx, tz). `others` of the
 // front lists the other walls that could take a door, best first, for when the door does not fit under this one.
 export function frontOf(rec, near, heightAt) {
   const ring = rec.rings[0], n = ring.length, walls = [];
@@ -210,6 +210,7 @@ export function frontOf(rec, near, heightAt) {
     const toRoad = road ? road.dist - road.w / 2 - EDGE : NO_ROAD;
     return {
       ...wall,
+      road: road !== null,
       ground: heightAt(wall.x + wall.nx * 0.3, wall.z + wall.nz * 0.3),
       room: Math.max(0, Math.min(toRoad, clearOfRoads(wall, roads))),
     };

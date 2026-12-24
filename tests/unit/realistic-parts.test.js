@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { RealBatch } from '../../src/realistic/batch.js';
+import { hash } from '../../src/world/buildings.js';
 import { addParts } from '../../src/realistic/parts.js';
 import { frontOf, surroundings } from '../../src/realistic/site.js';
 import { addBuilding } from '../../src/world/buildings.js';
@@ -61,7 +62,7 @@ const close = (a, b, what, within = 1e-6) => assert.ok(Math.abs(a - b) <= within
 
 test('a door stands proud of the wall that faces the road', () => {
   const got = build(box());
-  assert.deepEqual(got.door, { x: 5, z: 8, nx: 0, nz: 1, half: 0.575 });
+  assert.deepEqual(got.door, { x: 5, z: 8, nx: 0, nz: 1, half: 0.575, low: 0, high: 2.1 + 0.14 });
   const leaf = of(got, DRESS.door.col);
   assert.deepEqual(span(leaf, 0).map((v) => +v.toFixed(3)), [4.525, 5.475]);
   assert.deepEqual(span(leaf, 1), [0, 2.1]);
@@ -174,7 +175,7 @@ test('eaves follow the slope', () => {
   assert.deepEqual(span(top, 0).map((v) => +v.toFixed(3)), [-0.35, 10.35]);
   assert.deepEqual(span(top, 2).map((v) => +v.toFixed(3)), [-0.35, 8.35]);
   const lift = span(top, 1)[1] - 6;
-  assert.ok(lift >= 0 && lift <= 0.05);
+  close(lift, hash(rec.id) * 0.05, 'as high as the roof itself is drawn');
   // the plane of each face, carried on: half a metre of rise for every metre toward the ridge
   for (const [x, y, z] of top) close(y - lift, 6 - Math.abs(z - 4) * 0.5, `at ${x}, ${z}`);
   assert.equal(roofHeightAt(rec.roof, 5, 4), 6);
@@ -309,4 +310,128 @@ test('no building adds more than its triangle limit', () => {
   }
   assert.ok(doors > buildings * 0.8, `${doors} doors on ${buildings} buildings`);
   console.log(`# ${doors} doors on ${buildings} buildings; at most ${worst} triangles besides the stretches`);
+});
+
+// -- where the door goes when the ground does not suit it -------------------------------------
+
+// the floor is `up` metres over the ground, except where `near` says the ground comes up to it
+const raised = (up, over = {}) => box(6, { y: up, y0: -1, h: 6, ...over });
+const north = { pts: [-20, -12, 30, -12], w: 6 };
+const doorFoot = (got) => span(of(got, DRESS.door.col), 1)[0];
+
+test('a door with no room for a step goes on to the next wall', () => {
+  // the road runs right against the south wall; the north one has room
+  const got = build(raised(0.8), dress(), { roads: [{ pts: [-20, 11, 30, 11], w: 6 }, north] });
+  assert.notEqual(got.door.nz, 1);
+  assert.ok(of(got, DRESS.step.col).length > 0, 'with steps');
+});
+
+test('a door with no room for a step on any wall is lowered to the ground', () => {
+  const next = [ // neighbours all round but the south, which has the road against it
+    { id: 'n', rings: [[0, -8, 10, -8, 10, -0.2, 0, -0.2]] },
+    { id: 'e', rings: [[10.2, 0, 16, 0, 16, 8, 10.2, 8]] },
+    { id: 'w', rings: [[-6, 0, -0.2, 0, -0.2, 8, -6, 8]] },
+  ];
+  const got = build(raised(0.8), dress(), { roads: [{ pts: [-20, 11, 30, 11], w: 6 }], records: next });
+  assert.equal(got.door.nz, 1);
+  close(doorFoot(got), 0, 'on the ground');
+});
+
+test('a shop or hall door far above the ground stands at ground level instead', () => {
+  for (const type of ['shop', 'hall']) {
+    const got = build(raised(2), dress({ door: door(type) }));
+    assert.equal(got.door.nz, 1);
+    close(doorFoot(got), 0, `${type}: on the ground`);
+    close(got.door.low, -2, `${type}: below the floor`);
+    assert.equal(of(got, DRESS.step.col).length, 0, `${type}: no flight of steps`);
+  }
+  // under a metre it keeps its steps
+  const low = build(raised(0.9), dress({ door: door('hall') }));
+  close(doorFoot(low), 0.9, 'at the floor');
+  // and a house keeps them at any height
+  close(doorFoot(build(raised(2), dress())), 2, 'a house');
+});
+
+test('another wall on a road, level with the floor, takes such a door', () => {
+  const rising = (x, z) => (z < 0 ? 1.8 : 0); // the ground behind is nearly at the floor
+  const got = build(raised(2), dress({ door: door('hall') }), { roads: [south[0], north], heightAt: rising });
+  assert.equal(got.door.nz, -1);
+  close(doorFoot(got), 2, 'at the floor');
+  // a wall that faces no road does not do
+  assert.equal(build(raised(2), dress({ door: door('hall') }), { heightAt: rising }).door.nz, 1);
+});
+
+test('a shop door stands toward one end, beside a window', () => {
+  const shop = dress({ door: door('shop'), windowType: 4, style: [3.6, 1, 2.4, 0] });
+  for (const width of [5.5, 6, 7, 10, 24]) {
+    const got = build(box(6, { r: [rect(0, 0, width, 8)] }), shop);
+    const s = got.door.x - width / 2, count = Math.floor((width - 1) / 2.4);
+    assert.ok(Math.abs(s) > 0.5, `${width} m: at ${s}`);
+    assert.ok(got.door.x - got.door.half >= 0 && got.door.x + got.door.half <= width, `${width} m: inside the wall`);
+    const beside = Array.from({ length: count }, (_, k) => (k + 0.5 - count / 2) * 2.4)
+      .filter((mid) => Math.abs(mid - s) >= got.door.half + 0.95 + 0.05 + 0.15);
+    assert.ok(beside.length >= 1, `${width} m: a window is left`);
+  }
+  // too narrow for both: the middle
+  close(build(box(6, { r: [rect(0, 0, 4, 8)] }), shop).door.x, 2, 'the middle');
+});
+
+test('the door says how low and how high it reaches', () => {
+  const got = build(box(6), dress({ door: door('hall') }));
+  close(got.door.low, 0, 'low');
+  close(got.door.high, 2.6 + 0.25, 'high');
+  // with a hood it reaches up to the hood
+  const hooded = build(box(2.9), dress({ porch: true }));
+  close(hooded.door.high, span(of(hooded, DRESS.roof), 1)[1], 'the hood');
+});
+
+test('no porch whose roof or floor would cross a row of windows', () => {
+  const porch = dress({ porch: true });
+  // the ground rises to the door, so a porch roof would reach the row above
+  const up = build(box(8), porch, { heightAt: () => 1.2 });
+  assert.equal(of(up, DRESS.post.col).filter((p) => p[2] > 9).length, 0, 'the roof');
+  // a high porch floor would cut the windows beside the door
+  const high = build(raised(0, { h: 8 }), porch, { heightAt: () => 0.5 });
+  assert.equal(of(high, DRESS.post.col).filter((p) => p[2] > 9).length, 0, 'the floor');
+  assert.ok(of(build(box(8), porch), DRESS.post.col).some((p) => p[2] > 9), 'on level ground it stands');
+});
+
+test('a porch or hood stays under the eave', () => {
+  const porch = dress({ porch: true, eave: 0.35 });
+  for (const eaves of [2.9, 3, 3.1, 3.2, 3.3, 4]) {
+    const got = build(gabled(eaves), porch, { heightAt: () => 0 });
+    const roof = of(got, DRESS.roof).filter((p) => p[2] > 8 && p[2] < 10.5 && p[1] < eaves - 0.001);
+    if (got.door.nz !== 1 || !roof.length) continue;
+    const under = eaves - 0.14 - 0.5 * 0.35; // the bottom of the fascia in front of the wall
+    for (const p of roof.filter((q) => q[2] < 8.3)) assert.ok(p[1] <= under + 1e-6, `eaves ${eaves}: ${p[1]} over ${under}`);
+  }
+});
+
+test('no steps or hood reach into a neighbour', () => {
+  const next = { id: 'w9', rings: [[0, 8.5, 10, 8.5, 10, 14, 0, 14]] };
+  for (const [rec, d] of [[box(6, { y: 0.6, y0: -1 }), dress()], [box(2.9), dress({ porch: true })]]) {
+    // only the neighbour across the south wall: frontOf would leave that wall out, so the front is given as it was
+    const front = frontOf(rec, { roads: south, records: [] }, flat);
+    const B = new RealBatch(), own = structuredClone(d);
+    addBuilding(B, rec, 0, () => { B.begin(own); return own; });
+    const from = B.n;
+    addParts(B, rec, own, { ...front, others: [] }, { heightAt: flat, records: [next], plain: [], detail: 1 });
+    for (let i = from; i < B.n; i++) assert.ok(point(B, i)[2] <= 8.5 + 1e-6, `something at ${point(B, i)[2]}`);
+  }
+});
+
+test('a chimney stands wholly over the roof', () => {
+  // a high gabled wing and, just west of where the chimney would stand, a much lower flat one
+  const rec = decode({
+    id: 'w8', k: 'house', y: 0, y0: 0, h: 8, r: [rect(0, 0, 10, 8)],
+    f: { v: V([0, 0, 200], [60, 0, 200], [60, 80, 200], [0, 80, 200], [60, 0, 600], [100, 0, 600], [100, 40, 800], [60, 40, 800], [100, 80, 600], [60, 80, 600]), f: [[0, 1, 2, 3], [4, 5, 6, 7], [7, 6, 8, 9]] },
+  });
+  const got = build(rec, dress({ door: null, chimney }));
+  const c = of(got, chimney.col);
+  if (!c.length) return;
+  const foot = Math.min(...c.map((p) => p[1]));
+  for (const p of c) {
+    const under = roofHeightAt(rec.roof, p[0] + Math.sign(5 - p[0]) * 1e-4, p[2] + Math.sign(4 - p[2]) * 1e-4);
+    assert.ok(under !== null && foot <= under + 0.05, `over ${under} at ${p[0]}, ${p[2]}`);
+  }
 });
