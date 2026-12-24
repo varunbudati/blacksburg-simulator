@@ -4,7 +4,7 @@
 // wanted; once it is more than nearRadius + 1 away it is released: its meshes are disposed, its heights leave the store
 // and it is drawn coarse again. At most two tiles download at once. Building is one job per layer (terrain, ground paint,
 // buildings, trees, landmarks), run within a
-// 4 ms budget a frame. The first load of a tile is tried 4 times (pauses of 1, 2 and 4 s, during which it holds no
+// 4 ms budget a frame; a layer that offers its build in pieces goes on over as many frames as it needs. The first load of a tile is tried 4 times (pauses of 1, 2 and 4 s, during which it holds no
 // download slot), then the tile is failed. An attempt that stalled (its error says `stalled`) is not repeated like that:
 // the tile is failed at once, so that nobody waits out four of them. A failed tile gets one single attempt every 10 s while it is wanted, and
 // stays failed until one succeeds. The player stands on the coarse ground while a tile is failed. A layer that throws
@@ -21,13 +21,15 @@ const PAUSES = [1000, 2000, 4000];
 const RETRY_MS = 10_000;
 
 export class TileStreamer {
-  // `layers` is [{ name, build(tileData) -> Object3D, dispose(object), refresh?(object), prepare?(tileData) }]. prepare is
+  // `layers` is [{ name, build(tileData) -> Object3D, dispose(object), refresh?(object), prepare?(tileData),
+  // pieces?(tileData) }]. pieces is a generator that yields between parts of the work and returns the object; it is used
+  // instead of build, and gets return() when the tile is released half way. prepare is
   // called as soon as a tile's records and walls exist, so collision can be changed before anyone walks there. refresh is called when a
   // neighbouring tile's heights were added or removed. `onTileFailed(key)` is optional.
   constructor({ store, scene, quality, layers, onTileReady = () => {}, onTileFailed = () => {} }) {
     this.store = store; this.scene = scene; this.quality = quality; this.layers = layers;
     this.onTileReady = onTileReady; this.onTileFailed = onTileFailed;
-    this.entries = new Map();   // key -> { key, tx, tz, state, data, group, objects, job, retryAt, abort, attempt, failedOnce, dead }
+    this.entries = new Map();   // key -> { key, tx, tz, state, data, group, objects, job, pieces, retryAt, abort, attempt, failedOnce, dead }
     this.loaded = new Set();    // keys that are wanted (the streamer's whole book, in any state)
     this.queue = [];            // keys waiting to download, nearest first
     this.building = [];         // entries with downloaded heights, waiting for their layer jobs
@@ -57,7 +59,7 @@ export class TileStreamer {
       const [kx, kz] = parseKey(key);
       this.loaded.add(key);
       this.entries.set(key, {
-        key, tx: kx, tz: kz, state: 'queued', data: null, group: null, objects: null, job: 0, retryAt: 0, abort: null,
+        key, tx: kx, tz: kz, state: 'queued', data: null, group: null, objects: null, job: 0, pieces: null, retryAt: 0, abort: null,
         attempt: 0, failedOnce: false, dead: false,
       });
       this.queue.push(key);
@@ -76,6 +78,7 @@ export class TileStreamer {
     if (!e) return;
     e.dead = true;
     if (e.abort) e.abort.abort();
+    e.pieces?.return();
     if (e.group) this._disposeObjects(e);
     if (e.state === 'downloading') this.downloading--;
     if (e.state === 'waiting') this.waiting--;
@@ -125,7 +128,7 @@ export class TileStreamer {
     }
     while (this.downloading < MAX_DOWNLOADS && this.queue.length) this._download(this.entries.get(this.queue.shift()));
     if (this.building.length) {
-      do { this._runJob(this.building[0]); } while (this.building.length && performance.now() - now < BUDGET_MS);
+      do { this._runJob(this.building[0], now + BUDGET_MS); } while (this.building.length && performance.now() - now < BUDGET_MS);
     }
   }
 
@@ -192,15 +195,26 @@ export class TileStreamer {
     this.onTileFailed(e.key);
   }
 
-  // One layer's build for the first tile in line. The last layer makes the tile ready. A layer that throws fails the
+  // One layer's build for the first tile in line, or as much of it as there is time for until `until` when the layer
+  // works in pieces (at least one piece, so it always gets on). The last layer makes the tile ready. A layer that throws fails the
   // tile: its partial objects are disposed and its heights leave the store, so the coarse ground shows.
-  _runJob(e) {
+  _runJob(e, until) {
     try {
-      const object = this.layers[e.job].build(e.data);
+      const layer = this.layers[e.job];
+      let object;
+      if (layer.pieces) {
+        e.pieces ??= layer.pieces(e.data);
+        let step = e.pieces.next();
+        while (!step.done && performance.now() < until) step = e.pieces.next();
+        if (!step.done) return; // the next frame goes on
+        e.pieces = null;
+        object = step.value;
+      } else object = layer.build(e.data);
       e.objects.push(object);
       e.group.add(object);
     } catch (err) {
       console.error(`tile ${e.key}: layer ${this.layers[e.job].name} failed`, err);
+      e.pieces = null; // the one that threw is spent
       this.building.shift();
       this._disposeObjects(e);
       this.store.removeTile(e.key);

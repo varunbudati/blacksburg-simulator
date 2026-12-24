@@ -4,6 +4,7 @@
 import { inset, hash } from '../world/buildings.js';
 import { roofHeightAt } from '../shared/roofs.js';
 import { pointInRings, pointInRing, ringCentroid } from '../shared/poly.js';
+import { boxOf, recordsBy } from './site.js';
 
 // Door leaf and the casing or surround round it, metres. A garage door is as wide as its wall allows.
 const DOORS = { house: { w: 0.95, h: 2.1, edge: 0.1 }, hall: { w: 2, h: 2.6, edge: 0.25 }, shop: { w: 1.2, h: 2.4, edge: 0.1 }, garage: { w: 2.8, h: 2.2, edge: 0.1 } };
@@ -21,26 +22,16 @@ const CHIMNEY_W = 0.7, CHIMNEY_D = 0.5;
 
 // -- what may not be built on ---------------------------------------------------------------
 
-const boxes = new WeakMap(); // record -> [minx, minz, maxx, maxz]
-function boxOf(r) {
-  let b = boxes.get(r);
-  if (!b) {
-    b = [Infinity, Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < r.rings[0].length; i += 2) {
-      const x = r.rings[0][i], z = r.rings[0][i + 1];
-      b = [Math.min(b[0], x), Math.min(b[1], z), Math.max(b[2], x), Math.max(b[3], z)];
-    }
-    boxes.set(r, b);
-  }
-  return b;
-}
-
 const side = (ax, az, bx, bz, px, pz) => (bx - ax) * (pz - az) - (bz - az) * (px - ax);
 const cross = (p, q, ax, az, bx, bz) => side(p[0], p[1], q[0], q[1], ax, az) * side(p[0], p[1], q[0], q[1], bx, bz) < 0
   && side(ax, az, bx, bz, p[0], p[1]) * side(ax, az, bx, bz, q[0], q[1]) < 0;
 
 // True when the four-cornered piece of ground meets the rings: a corner in them, one of theirs in it, or edges crossing.
 function meets(corners, rings) {
+  // nothing of the kind can be while their boxes are apart, as most are
+  const [x0, z0, x1, z1] = boxOf(rings[0]), [a, b, c, d] = corners;
+  if (Math.min(a[0], b[0], c[0], d[0]) > x1 || Math.max(a[0], b[0], c[0], d[0]) < x0
+    || Math.min(a[1], b[1], c[1], d[1]) > z1 || Math.max(a[1], b[1], c[1], d[1]) < z0) return false;
   if (corners.some(([x, z]) => pointInRings(rings, x, z))) return true;
   const own = corners.flat();
   for (const r of rings) {
@@ -54,12 +45,7 @@ function meets(corners, rings) {
 
 // What stands near this building: its own footprint, the others within reach of anything it grows, and the plain ground.
 function obstacles(rec, records, plain) {
-  const [x0, z0, x1, z1] = boxOf(rec), reach = 6;
-  const near = records.filter((r) => {
-    if (r.id === rec.id) return false;
-    const b = boxOf(r);
-    return b[0] < x1 + reach && b[2] > x0 - reach && b[1] < z1 + reach && b[3] > z0 - reach;
-  });
+  const near = recordsBy(records, rec.rings[0], rec.id, 6);
   const flat = plain ?? [];
   return {
     ground: (corners) => flat.every((ring) => !meets(corners, [ring])),
@@ -74,7 +60,7 @@ function obstacles(rec, records, plain) {
 function facing(p0, p1, p2, toward) {
   const u = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], v = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
   const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-  const k = (n[0] * toward[0] + n[1] * toward[1] + n[2] * toward[2] < 0 ? -1 : 1) / (Math.hypot(...n) || 1);
+  const k = (n[0] * toward[0] + n[1] * toward[1] + n[2] * toward[2] < 0 ? -1 : 1) / (Math.hypot(n[0], n[1], n[2]) || 1); // spreading n here was slow
   return [n[0] * k, n[1] * k, n[2] * k];
 }
 const face = (B, p0, p1, p2, p3, toward, { col, layer }) => B.quad3(p0, p1, p2, p3, facing(p0, p1, p2, toward), col, layer);
