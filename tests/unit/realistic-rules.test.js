@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dressFor, LAYER } from '../../src/realistic/rules.js';
+import { dressFor, contrast, LAYER, LEAF_CONTRAST } from '../../src/realistic/rules.js';
 import realistic from '../../src/styles/realistic.js';
 import classic from '../../src/styles/classic.js';
 import { buildTileBuildings } from '../../src/world/buildings.js';
@@ -114,6 +114,17 @@ test('the campus outline holds the halls and leaves the north-west corner out', 
 test('a house gets a door', () => {
   for (const d of many('house')) assert.equal(d.door.type, 'house');
   for (const { rec, dress: d } of dressed) if (d.cls === 'house') assert.equal(d.door?.type, 'house', rec.id);
+});
+
+test('a door leaf stands out from the casing round it', () => {
+  // the casing and surround are drawn in the trim colour
+  let doors = 0;
+  for (const { rec, dress: d } of dressed) {
+    if (!d.door) continue;
+    doors++;
+    assert.ok(contrast(d.door.col, d.trim) >= LEAF_CONTRAST, `${rec.id}: ${contrast(d.door.col, d.trim).toFixed(2)}`);
+  }
+  assert.ok(doors > 500, `${doors} doors`);
 });
 
 test('sheds have no windows', () => {

@@ -64,6 +64,14 @@ function pick(list, r) {
   return list.at(-1)[0];
 }
 
+// How much lighter the lighter of two linear colours is, as contrast is reckoned for text: 1 is none. A door leaf under
+// LEAF_CONTRAST against its casing reads as one flat slab, like a pillar.
+export const LEAF_CONTRAST = 2;
+export function contrast(a, b) {
+  const [lo, hi] = [a, b].map(([r, g, bl]) => 0.2126 * r + 0.7152 * g + 0.0722 * bl + 0.05).sort((x, y) => x - y);
+  return hi / lo;
+}
+
 // Floor height as Classic's look() works it out, so that both looks have their windows in the same rows.
 function floorHeight(kind, height, lv) {
   const small = LOW_FLOORS.has(kind);
@@ -113,7 +121,8 @@ export function dressFor(rec, { height, lv = 0, campus = false }) {
   if (cls === 'deck') winW = -1; // no windows: the shader draws open floors where the width is negative
 
   const doorType = cls === 'outbuilding' ? (WITH_CAR_DOOR.has(rec.kind) ? 'garage' : null) : rule.door;
-  const doorList = doorType === 'shop' ? C.door.shop : university ? C.door.campus : C.door.town;
+  const leaves = doorType === 'shop' ? C.door.shop : university ? C.door.campus : C.door.town;
+  const doorList = leaves.filter(([c]) => contrast(rgb(c), trim) >= LEAF_CONTRAST);
   const brick = wall === 'brick' || wall === 'darkBrick';
 
   return {
