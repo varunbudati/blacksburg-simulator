@@ -96,4 +96,4 @@ The map files in data/ are a database derived from OpenStreetMap and are
 also available under the ODbL.
 
 Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).
-Building material pictures from ambientCG (https://ambientcg.com) and Poly Haven (https://polyhaven.com), CC0 1.0.
+Building, ground and bark pictures from ambientCG (https://ambientcg.com) and Poly Haven (https://polyhaven.com), CC0 1.0.

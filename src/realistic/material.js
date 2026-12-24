@@ -5,10 +5,11 @@
 // It has one texture fetch, made after everything that decides what to fetch and never inside a branch: the Direct3D
 // compiler behind Chrome on Windows can take minutes over a shader that branches around its fetches.
 import * as THREE from 'three';
-import { U, LIGHT, FOG, palette } from '../world/look.js';
+import { palette } from '../world/look.js';
+import { rlMaterial } from './light.js';
 import { getBytes, IDLE_LIMIT_MS } from '../world/store.js';
 
-const SIZE = 512, COUNT = 10;
+const COUNT = 10;
 // Metres covered by one image, across and up, in the order of the layers. The shingles and the metal are stretched a
 // little from their sources' 2 m and 4 m, so that the courses in the picture are 0.145 m apart and the ribs 0.45 m.
 export const TILES = [
@@ -27,10 +28,12 @@ const ROWS = [
 // How much the brightness wanders over a surface, per layer: stones and bricks differ most, paint hardly at all.
 const WANDER = [0.18, 0.22, 0.2, 0.05, 0.05, 0.12, 0.05, 0.16, 0.18, 0.2];
 
-export async function loadMaterials(url, anisotropy, idleMs = IDLE_LIMIT_MS) {
-  const file = new Blob([await getBytes(url, 'walls.webp', idleMs)], { type: 'image/webp' });
+// A sheet is a column of `count` square pictures; their size is the sheet's width.
+export async function loadMaterials(url, anisotropy, count = COUNT, idleMs = IDLE_LIMIT_MS) {
+  const file = new Blob([await getBytes(url, url.slice(url.lastIndexOf('/') + 1), idleMs)], { type: 'image/webp' });
   const image = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  if (image.width !== SIZE || image.height !== SIZE * COUNT) throw new Error(`${url} is ${image.width} x ${image.height}`);
+  const size = image.width;
+  if (image.height !== size * count) throw new Error(`${url} is ${image.width} x ${image.height}`);
   const canvas = document.createElement('canvas');
   canvas.width = image.width;
   canvas.height = image.height;
@@ -38,7 +41,7 @@ export async function loadMaterials(url, anisotropy, idleMs = IDLE_LIMIT_MS) {
   context.drawImage(image, 0, 0);
   image.close();
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  const texture = new THREE.DataArrayTexture(new Uint8Array(pixels.buffer), SIZE, SIZE, COUNT);
+  const texture = new THREE.DataArrayTexture(new Uint8Array(pixels.buffer), size, size, count);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.magFilter = THREE.LinearFilter;
@@ -53,6 +56,8 @@ const vertexShader = /* glsl */`
 attribute vec4 aFac, aStyle;
 attribute vec3 aMat;
 attribute vec4 aDoor;
+attribute float aGround;       // the height of the ground under a wall's vertex
+varying float vAbove;          // how far over that ground the point is
 varying vec3 vWorld, vN, vCol;
 varying vec4 vFac, vStyle;
 flat varying vec3 vMat;
@@ -60,7 +65,7 @@ flat varying vec4 vDoor;
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vWorld = wp.xyz; vN = normalize(mat3(modelMatrix) * normal); vCol = color;
-  vFac = aFac; vStyle = aStyle; vMat = aMat; vDoor = aDoor;
+  vFac = aFac; vStyle = aStyle; vMat = aMat; vDoor = aDoor; vAbove = wp.y - aGround;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
@@ -68,13 +73,13 @@ void main() {
 // uGlass (the tint of the panes), besides the sky's.
 const fragmentShader = /* glsl */`
 precision highp sampler2DArray;
-${LIGHT}${FOG}
 uniform sampler2DArray uMap;
 uniform vec2 uTile[${COUNT}], uRow[${COUNT}];
 uniform float uWander[${COUNT}];
-uniform vec3 uTrim, uBase, uGlass, uSkyTop, uSkyMid;
+uniform vec3 uTrim, uBase, uGlass;
 varying vec3 vWorld, vN, vCol;
 varying vec4 vFac, vStyle;
+varying float vAbove;
 flat varying vec3 vMat;
 flat varying vec4 vDoor;
 
@@ -97,13 +102,15 @@ float noise(vec2 p) {
 
 // What a pane mirrors: the sky, and under a ragged horizon the dull tones of the trees and houses across the way.
 vec3 mirrored(vec3 r, vec3 at) {
-  vec3 sky = mix(horizonColor(r), uSkyMid, smoothstep(0.0, 0.25, r.y));
-  sky = mix(sky, uSkyTop, smoothstep(0.25, 0.8, r.y));
+  vec3 sky = rlSky(r);
   float along = atan(r.x, r.z) * 7.0 + (at.x + at.z) * 0.12;
   float edge = 0.02 + 0.2 * noise(vec2(along * 1.3, 3.0));
-  vec3 across = uBase * (0.12 + 0.62 * noise(vec2(along * 2.3, r.y * 16.0)));
+  vec3 across = uBase * (0.22 + 1.1 * noise(vec2(along * 2.3, r.y * 16.0)));
   return mix(across, sky, smoothstep(edge - 0.02, edge + 0.02, r.y));
 }
+
+// roughly the value on the screen of a linear light, haze and tone curve included
+vec3 shown(vec3 c) { return pow(rlFinish(c, vWorld), vec3(1.0 / 2.2)); }
 
 void main() {
   vec3 n = normalize(vN);
@@ -115,6 +122,7 @@ void main() {
   vec2 gx = vec2(dot(wx, T), dot(wx, Bi)), gy = vec2(dot(wy, T), dot(wy, Bi));
   float px = max(abs(gx.x) + abs(gy.x), abs(gx.y) + abs(gy.y)) + 1e-5;   // metres per pixel
   vec3 ray = normalize(vWorld - cameraPosition);
+  float sh = rlShadow(vWorld, n);                              // once, and before any branch
 
   int layer = int(vMat.x + 0.5), type = int(vMat.y + 0.5);
   float seed = vMat.z, kind = vFac.w;
@@ -126,10 +134,13 @@ void main() {
   vec3 tint = vCol, nn = n;
   vec2 st = s;
   float ao = 1.0;
+  float foot = 1.0;             // a wall sees less of the sky and ground where it meets the ground
   bool plain = true;            // the wall or roof itself, with its own grain, courses and seams
   float found = 0.0;
   if (upright) {
     if (vFac.z > 0.0) ao *= mix(0.7, 1.0, smoothstep(0.0, 0.5, top - v));            // under the eave or coping
+    // a wall sees less where it meets the ground, which on a slope is far below the floor
+    if (kind < 2.5) foot = mix(0.65, 1.0, smoothstep(-0.1, 0.8, vAbove));
     if (kind < 2.5 && layer <= 2) {
       // stone and brick run down to the ground; only a thin course projects under the floor, lit on top, shading below
       found = cov(0.075 - abs(v + 0.075), px);
@@ -137,7 +148,6 @@ void main() {
       if (found > 0.5) { layer = 5; plain = false; }
       ao *= 1.0 + 0.12 * line(v + 0.02, 0.02, px) - 0.3 * line(v + 0.18, 0.03, px);
     } else if (kind < 2.5) {
-      ao *= mix(0.85, 1.0, smoothstep(-0.1, 0.7, v));                                // where it meets the ground
       found = cov(0.5 - v, px);
       tint = mix(tint, mix(uBase, uTrim, 0.15), found);
       if (found > 0.5) { layer = 5; plain = false; }
@@ -155,6 +165,8 @@ void main() {
   // ---- windows: rows as far apart as the floors, bays along the wall
   float on = 0.0, open = 0.0, glass = 0.0, frame = 0.0, casing = 0.0, fraction = 0.0, around = 0.0;
   vec3 frameTint = uTrim, rimTint = uTrim, pane = vec3(0.0);
+  float share = 0.0;            // how much of a window its frame and bars take
+  vec3 farRoom = vec3(0.0);     // what is behind the glass, on average
   if (glazed) {
     float fh = vStyle.x, bay = vStyle.z, span = vStyle.w;
     float fl = floor(v / fh), base = fl * fh;
@@ -254,10 +266,11 @@ void main() {
       if (shop) room = ty2 <= t2 ? room * 2.5 : uTrim * (tx2 <= t2 ? 0.14 : 0.06 + 0.42 * hash(id + floor((q.x + rt.x * t2) / 1.3)));
       room *= 1.0 - 0.6 * clamp(t2 * rt.z / (shop ? 8.0 : 3.5), 0.0, 1.0);
 #endif
+      if (!shop) room *= 1.8;    // the exposure that suits the sunlit walls would leave rooms black; shops are lit already
       // a blind, down or part of the way; with DETAIL, curtains drawn to the sides of some of the rest
       if (type != 5 && !shop) {
         float cloth = 0.0;
-        vec3 clothTint = uTrim * (0.1 + 0.28 * hash(id + 41.0));
+        vec3 clothTint = uTrim * (0.15 + 0.4 * hash(id + 41.0));
         if (r1 < 0.2 || r1 < 0.65 && r2 < 0.6) {
           float drop = r1 < 0.2 ? 0.8 + 0.2 * r2 : 0.15 + 0.7 * r2;
           cloth = cov(q.y - half_.y * (1.0 - 2.0 * drop), px);
@@ -275,6 +288,16 @@ void main() {
       vec3 bent = normalize(n + T * (r2 - 0.5) * 0.035 + vec3(0.0, (r1 - 0.5) * 0.03, 0.0));   // no two panes quite level
       float fresnel = 0.08 + 0.9 * pow(clamp(1.0 - dot(-ray, bent), 0.0, 1.0), 4.0);
       pane = mix(room + uGlass * 0.012, mirrored(reflect(ray, bent), vWorld), fresnel);
+
+      // the same window as one colour, for walls too far off to show it: the averages of the choices above
+      vec2 clear = max(2.0 * half_ - 2.0 * sash, 0.0) / (2.0 * half_);
+      vec2 barred = min((panes - 1.0) * 2.0 * bar / (2.0 * half_), 1.0);
+      share = 1.0 - clear.x * clear.y * (1.0 - barred.x) * (1.0 - barred.y);
+#ifdef DETAIL
+      farRoom = shop ? uTrim * 0.13 : mix(uBase * 0.1, uTrim * (type == 2 ? 0.18 : 0.33), type == 5 ? 0.0 : 0.35);
+#else
+      farRoom = shop ? uBase * 0.25 : mix(uBase * 0.11, uTrim * (type == 2 ? 0.19 : 0.34), type == 5 ? 0.0 : 0.28);
+#endif
     }
     // what the windows of this floor come to, for walls too far off to show each one
     float area = bay * (type == 5 ? top : fh);
@@ -325,24 +348,31 @@ void main() {
   vec3 albedo = tint * texel * 2.0 * mul;
 
   // ---- light, then the window over it
-  vec3 lit = twoTone(albedo, nn, 1.0) * ao;
+  vec3 lit = rlLit(albedo, nn, foot, sh) * ao;
   vec3 col = lit;
+  float farness = 0.0;          // how far the wall has gone over to its far colour, and that colour
+  vec3 farShown = vec3(0.0);
   if (on > 0.5) {
     // where the surround ends inside a pixel the other material is not fetched: its plain colour smooths the edge
     // (on the side of the opening that neighbour is the reveal: brick, stone or trim)
     vec3 beside = open > 0.01 && vMat.x > 2.5 ? rimTint : wallTint;
-    if (casing > 0.5) lit = mix(lit, twoTone(beside, n, 1.0) * ao, 1.0 - casing);
-    else lit = mix(lit, twoTone(rimTint, n, 1.0) * ao, casing);
-    vec3 sashLit = twoTone(frameTint, n, 1.0) * 0.9;
+    if (casing > 0.5) lit = mix(lit, rlLit(beside, n, foot, sh) * ao, 1.0 - casing);
+    else lit = mix(lit, rlLit(rimTint, n, foot, sh) * ao, casing);
+    vec3 sashLit = rlLit(frameTint, n, foot, sh) * 0.9;
     vec3 near = mix(lit, mix(pane, sashLit, frame), glass);
     float detail = 1.0 - smoothstep(0.12, 0.5, px);
+    col = near;
     if (detail < 1.0) {
-      vec3 wall = casing > 0.5 || glass > 0.5 || !plain && found < 0.5 ? twoTone(wallTint, n, 1.0) : lit;
-      vec3 farPane = mix(mix(uBase * 0.06, uTrim * 0.22, 0.3), mix(uBase * 0.25, uSkyMid, smoothstep(-0.1, 0.25, ray.y)),       // a wall mirrors what is as high as the look at it
-        0.1 + 0.9 * pow(clamp(1.0 - dot(-ray, n), 0.0, 1.0), 4.0));
-      vec3 far = mix(mix(wall, twoTone(uTrim, n, 1.0), around), farPane, fraction);
-      col = mix(far, near, detail);
-    } else col = near;
+      vec3 wall = casing > 0.5 || glass > 0.5 || !plain && found < 0.5 ? rlLit(wallTint, n, foot, sh) : lit;
+      // a wall mirrors what is as high as the look at it
+      vec3 across = mix(uBase * 0.77, rlSky(vec3(ray.x, max(ray.y, 0.15), ray.z)), smoothstep(0.0, 0.25, ray.y));
+      vec3 farPane = mix(farRoom + uGlass * 0.012, across, 0.08 + 0.9 * pow(clamp(1.0 - dot(-ray, n), 0.0, 1.0), 4.0));
+      // Near, the eye averages the pixels as they are shown, and linear light averaged and then shown comes out paler
+      // than that: the far wall is blended from finished colours.
+      vec3 surround = mix(shown(wall), shown(rlLit(rimTint, n, foot, sh)), around);
+      farShown = mix(surround, mix(shown(farPane), shown(sashLit), share), fraction);
+      farness = 1.0 - detail;
+    }
   }
 
   // ---- a parking deck: open floors between the slabs and the columns, dark inside (the rules mark it by a negative width)
@@ -350,20 +380,20 @@ void main() {
     float fh = vStyle.x, base = floor(v / fh) * fh, y = v - base;
     float band = cov(y - 1.1, px) * cov(fh - 0.35 - y, px) * step(0.0, base) * step(base + fh - 0.35, top - 0.2);
     float column = line(mod(u, 7.5) - 3.75, 0.25, px);
-    col = mix(col, uBase * mix(0.2, 0.05, clamp((y - 1.1) / (fh - 1.45), 0.0, 1.0)), band * (1.0 - column));
+    col = mix(col, uBase * mix(0.36, 0.09, clamp((y - 1.1) / (fh - 1.45), 0.0, 1.0)), band * (1.0 - column));
   }
 
-  gl_FragColor = vec4(fog(col, vWorld), 1.0);
+  gl_FragColor = vec4(mix(rlFinish(col, vWorld), pow(farShown, vec3(2.2)), farness), 1.0);
   #include <colorspace_fragment>
+  gl_FragColor.rgb = rlDither(gl_FragColor.rgb);
 }`;
 
 // detail 0 (Smooth) leaves out the depth of the windows, the room behind them and the curtains.
 export function realisticMaterial(texture, detail) {
-  return new THREE.ShaderMaterial({
+  return rlMaterial({
     vertexColors: true,
     defines: detail ? { DETAIL: '' } : {},
     uniforms: {
-      ...U,
       uMap: { value: texture },
       uTile: { value: TILES.map(t => new THREE.Vector2(...t)) },
       uRow: { value: ROWS.map(r => new THREE.Vector2(...r)) },

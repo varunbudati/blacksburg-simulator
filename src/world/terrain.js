@@ -19,6 +19,10 @@ const DISC_RADIUS = 8000;
 
 let material = null;
 export const terrainMaterial = () => (material ||= solidMaterial());
+// A look with its own light sets these before the far land is built.
+export const setTerrainMaterial = m => { material = m; };
+let farColours = null;
+export const setFarColours = colours => { farColours = colours; };
 
 export const floorY = store => store.lowestY - DISC_DEPTH;
 
@@ -143,7 +147,8 @@ export function buildNearTerrain(tileData, store) {
 // Coarse: the 16 m grid only. far.js takes the geometry.
 export function buildFarTerrain(store, tx, tz) {
   const [ox, oz] = tileOrigin(tx, tz);
-  const kinds = COVER_KINDS.map(k => new THREE.Color(palette[k] ?? palette.grass));
+  const colours = farColours || palette;
+  const kinds = COVER_KINDS.map(k => new THREE.Color(colours[k] ?? colours.grass));
   const { cover, nx, x0, z0 } = store.far;
   const i0 = Math.round((ox - x0) / FAR_STEP), j0 = Math.round((oz - z0) / FAR_STEP);
   const colourAt = (i, j) => kinds[(cover && cover[(j0 + j) * nx + i0 + i]) || 0];
@@ -151,11 +156,11 @@ export function buildFarTerrain(store, tx, tz) {
 }
 
 // A large flat disc in the fog colour below the lowest ground. Skirts on the edge of the area reach down to it.
-export function buildFloorDisc(store) {
+export function buildFloorDisc(store, discMaterial = terrainMaterial()) {
   const geo = new THREE.CircleGeometry(DISC_RADIUS, 32);
   geo.rotateX(-Math.PI / 2);
   paint(geo, palette.horizon);
-  const mesh = new THREE.Mesh(geo, terrainMaterial());
+  const mesh = new THREE.Mesh(geo, discMaterial);
   mesh.position.set((store.worldBounds.minX + store.worldBounds.maxX) / 2, floorY(store), (store.worldBounds.minZ + store.worldBounds.maxZ) / 2);
   mesh.frustumCulled = false;
   return mesh;
@@ -163,6 +168,11 @@ export function buildFloorDisc(store) {
 
 // The terrain mesh of each tile being built, so the paint layer, which runs as its own job, can find it.
 const meshOf = new WeakMap();
+export function takeTerrainMesh(tileData) {
+  const mesh = meshOf.get(tileData);
+  meshOf.delete(tileData);
+  return mesh;
+}
 
 // The layer the streamer builds for every tile.
 export const terrainLayer = store => ({
@@ -182,8 +192,7 @@ export const groundPaintLayer = () => ({
   name: 'ground',
   build: tileData => {
     const holder = new THREE.Object3D();
-    const mesh = meshOf.get(tileData);
-    meshOf.delete(tileData);
+    const mesh = takeTerrainMesh(tileData);
     if (!mesh || !tileData.json) return holder; // no paint: the terrain stays plain grass
     let canvas = paintTileGround(tileData.json, palette, tileData.paintPx);
     const release = () => { if (canvas) { canvas.width = canvas.height = 0; canvas = null; } };

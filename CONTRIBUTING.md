@@ -66,16 +66,18 @@ Windows or `~/.cache` elsewhere; set `BLACKSBURG_SCAN` or pass `--scan` for anot
 those buildings, and `--report=report.json` says how close each roof is to the scan. To test the tool, run
 `python -m unittest` in `tools/roofs/`.
 
-## Building materials
+## Building materials, ground and leaves
 
-`public/materials/walls.webp` holds the pictures of the walls and roofs in the Realistic look. It is committed, so you only need this part to change a material. It needs Python 3.12 or newer:
+Three pictures in `public/materials/` dress the Realistic look: `walls.webp` (walls and roofs), `ground.webp` (grass, woodland floor, asphalt, concrete and brick paving) and `leaves.webp` (leaves, pine boughs and bark). They are committed, so you only need this part to change one of them. It needs Python 3.12 or newer:
 
 ```
 python -m pip install -r tools/materials/requirements.txt
 python tools/materials/make.py
+python tools/materials/ground.py
+python tools/materials/leaves.py
 ```
 
-The script reads one folder per source picture (`color.jpg`, and `ao.jpg` where there is one), named as in [CREDITS.md](CREDITS.md), from `blacksburg-simulator/materials` under `%LOCALAPPDATA%` on Windows or `~/.cache` elsewhere; pass `--src=DIR` for another. Download the 1K JPG set of each from its page. The Hokie Stone needs no download.
+The scripts read one folder per source picture (`color.jpg`, and `ao.jpg` where there is one), named as in [CREDITS.md](CREDITS.md), from `blacksburg-simulator/materials` under `%LOCALAPPDATA%` on Windows or `~/.cache` elsewhere; pass `--src=DIR` for another. Download the 1K JPG set of each from its page. The Hokie Stone, the fallen leaves and the leaves of the trees are drawn by the scripts and need no download.
 
 ## Pull requests
 

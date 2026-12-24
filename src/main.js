@@ -96,21 +96,17 @@ async function main() {
 
   const scene = new THREE.Scene();
   const camera = createCamera();
-  const sky = buildSky();
-  const avatar = buildAvatar(palette);
-  const rig = createRig();
   setProgress(0.3, 'Loading the map');
   const store = await loadWorld(import.meta.env.BASE_URL);
-  scene.add(sky.mesh, buildFloorDisc(store), avatar.object);
 
-  // The Realistic look is a chunk of its own with a sheet of materials, loaded before the first tile: Classic asks for
+  // The Realistic look is a chunk of its own with its own picture sheets, loaded before the first tile: Classic asks for
   // neither. When they cannot be had the game goes on in Classic, and the stored choice stays for the next visit.
   let realistic = null, materialsFailed = false;
   if (choice.style === 'realistic') {
     setProgress(0.4, 'Loading the materials');
     try {
       const { loadRealistic } = await within(import('./realistic/index.js'), CHUNK_LIMIT_MS, 'the Realistic script');
-      realistic = await loadRealistic({ base: import.meta.env.BASE_URL, store, config: worldConfig, profileName });
+      realistic = await loadRealistic({ base: import.meta.env.BASE_URL, store, config: worldConfig, profileName, renderer, scene });
     } catch (e) {
       console.warn(`the Realistic look is not available: ${e.message}`);
       materialsFailed = true;
@@ -118,6 +114,12 @@ async function main() {
       applyStyle(getStyle(choice.style));
     }
   }
+
+  const sky = realistic ? realistic.sky : buildSky();
+  const avatar = buildAvatar(palette, realistic?.avatarMaterial);
+  const rig = createRig();
+  scene.add(sky.mesh, buildFloorDisc(store, realistic?.floorMaterial), avatar.object);
+  if (realistic) scene.add(realistic.blob.object);
 
   const wb = store.worldBounds;
   const env = {
@@ -132,18 +134,22 @@ async function main() {
   const faceYaw = Math.atan2(BURRUSS.x, -BURRUSS.z); // viewYaw 0 looks north; this turns toward Burruss Hall
   const player = createPlayer({ env, x: 0, z: 0, faceYaw });
   let lastFailToast = -Infinity, atEdge = false, holding = false;
-  const trees = treesLayer(store.heightAt);
+  const trees = realistic ? realistic.trees : treesLayer(store.heightAt);
   const landmarks = landmarksLayer({
     heightAt: store.heightAt,
     onError: (module, e) => {
       console.error(`landmark ${module.id} failed`, e);
       if (import.meta.env.DEV) toast(`Landmark ${module.name} failed to build: ${e.message}`, 8000);
     },
+    fallback: realistic?.fallback,
   });
   const buildings = realistic ? realistic.layer(landmarkSkipIds()) : buildingsLayer(landmarkSkipIds(), store.heightAt);
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), groundPaintLayer(), buildings, trees, landmarks],
-    onTileReady: () => { player.refit(); player.recover(); }, // the ground, and the walls, under the player may have changed
+    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(), buildings, trees, landmarks],
+    onTileReady: tileData => {
+      realistic?.tileReady(tileData);
+      player.refit(); player.recover(); // the ground, and the walls, under the player may have changed
+    },
     onTileFailed: () => {
       if (performance.now() - lastFailToast < TOAST_QUIET_MS) return;
       lastFailToast = performance.now();
@@ -187,6 +193,7 @@ async function main() {
       player.place(x, z, yaw);
       player.recover();
       player.setView(yaw, 0);
+      await realistic?.settled();
     };
     travelling = go().finally(() => {
       travelling = null;
@@ -254,11 +261,16 @@ async function main() {
     if (rig.step(held)) flipped = true;
     if (flipped) switchView();
   };
-  const render = () => {
+  // `force`: with the shadows as they are at this moment, for pictures that are kept
+  const render = (force = false) => {
     avatar.object.visible = rig.mode === 'third'; // in first person the camera is inside the head
     avatar.update(player.state);
     updateCamera(camera, player.state, player.view, camDeps, rig.mode);
     sky.update(camera.position);
+    if (realistic) {
+      realistic.blob.object.visible = avatar.object.visible;
+      realistic.frame(player.state, camera, streamer.busy(), force);
+    }
     renderer.render(scene, camera);
   };
   const update = dt => {
@@ -304,8 +316,11 @@ async function main() {
   const ready = new Promise(r => { finish = r; });
   installDebug({
     renderer, ready, render,
-    tileStats: () => ({ ...streamer.stats(), trees: trees.count() }),
-    settled: () => streamer.settled(),
+    tileStats: () => {
+      const shadows = realistic?.shadowStats();
+      return { ...streamer.stats(), trees: trees.count(), shadowCalls: shadows?.calls ?? 0, shadowTriangles: shadows?.triangles ?? 0 };
+    },
+    settled: async () => { await streamer.settled(); await realistic?.settled(); },
     heightAt: store.heightAt,
     surfaceAt: (x, z) => groundAt(x, z, Infinity, store.heightAt, store.surfacesNear(x, z)),
     coverAt: store.coverAt,
@@ -345,7 +360,7 @@ async function main() {
       paused = true;
       try {
         for (let i = 0; i < n; i++) update(FIXED_DT);
-        render(); // once, after the last update
+        render(true); // once, after the last update
       } finally { paused = false; last = performance.now(); }
     },
   });
@@ -357,7 +372,8 @@ async function main() {
   });
   setProgress(0.6, 'Building the ground');
   await streamer.ensureNear(player.state.x, player.state.z); // the animation loop builds the tiles
-  render();
+  await realistic?.settled();
+  render(true);
   hideLoading();
   booted = true;
   updateHud();

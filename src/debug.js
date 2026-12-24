@@ -11,8 +11,9 @@
 //   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
 //   __sim.choice()              { style, quality, profile }: profile is the one in use, 'smooth' or 'detailed'
 //   __sim.step(n)               runs n updates at a fixed 1/60 s with the normal loop paused, then renders once
-//   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, trees, glError
-//   __sim.settled()             resolves when no tile is downloading, queued or building
+//   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, trees, glError, and shadowCalls
+//                               and shadowTriangles: what the last drawing of the shadows cost (0 in Classic)
+//   __sim.settled()             resolves when no tile is downloading, queued or building, and its ground is drawn
 //   __sim.teleport(x, z)        waits for the area, then puts the player on the ground there
 //   __sim.teleport(placeId)     goes to a place on the map screen, as choosing it there does
 //   __sim.heightAt(x, z)        ground height in metres
@@ -52,7 +53,7 @@ export function installDebug({ renderer, ready, state, setIntent, look, choice, 
       return { ms: +ms.toFixed(2), calls, triangles };
     },
     snap() {
-      render();
+      render(true);
       return renderer.domElement.toDataURL('image/png'); // same call as the render, so the buffer is still intact
     },
   };

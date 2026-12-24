@@ -98,6 +98,7 @@ function realisticRequests(page) {
 }
 
 test('the look is kept', async ({ page }) => {
+  test.slow(); // three loads of the Realistic look, each some 40 s on a software renderer
   await boot(page);
   expect((await choice(page)).style).toBe('classic');
   await choose(page, 'Realistic');
@@ -128,7 +129,7 @@ test('Classic asks for no materials', async ({ page }) => {
   expect([asked.scripts(), asked.sheets()]).toEqual([1, 0]);
   await boot(page, './?style=realistic'); // the counting does see them when they are asked for
   expect(asked.scripts()).toBeGreaterThan(2);
-  expect(asked.sheets()).toBe(1);
+  expect(asked.sheets()).toBe(3); // walls, ground and leaves
 });
 
 test('a failed sheet gives Classic', async ({ page }) => {
@@ -138,6 +139,41 @@ test('a failed sheet gives Classic', async ({ page }) => {
   expect((await choice(page)).style).toBe('classic');
   await page.evaluate(() => window.__sim.settled());
   expect((await page.evaluate(() => window.__sim.stats())).glError).toBe(0);
+});
+
+// the picture at the start, and how many of its pixels differ from another one by more than a shade
+const snap = page => page.evaluate(async () => { await window.__sim.settled(); return window.__sim.snap(); });
+const changed = (page, one, two) => page.evaluate(async urls => {
+  const [a, b] = await Promise.all(urls.map(async url => {
+    const image = await createImageBitmap(await (await fetch(url)).blob());
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+    context.drawImage(image, 0, 0);
+    return context.getImageData(0, 0, image.width, image.height).data;
+  }));
+  let n = a.length === b.length ? 0 : Infinity;
+  for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 6) n++;
+  return n;
+}, [one, two]);
+
+test('a blocked ground sheet gives the Classic picture', async ({ page }) => {
+  await boot(page, './?style=classic');
+  const classic = await snap(page);
+  await page.route('**/materials/ground.webp', route => route.fulfill({ status: 404 }));
+  await boot(page, './?style=realistic');
+  await expect(page.locator('#toast')).toHaveText('The materials could not be loaded, so this is the Classic look.');
+  expect((await choice(page)).style).toBe('classic');
+  expect(await changed(page, classic, await snap(page))).toBeLessThan(500);
+});
+
+test('the Realistic look casts shadows inside the frame budget', async ({ page }) => {
+  test.slow(); // a software renderer takes over a second for each frame of this look
+  await boot(page, './?style=realistic');
+  await snap(page);
+  const s = await page.evaluate(() => window.__sim.stats());
+  expect(s.glError).toBe(0);
+  expect(s.shadowCalls).toBeGreaterThan(0);
+  expect(s.calls + s.shadowCalls).toBeLessThanOrEqual(250);
+  expect(s.triangles + s.shadowTriangles).toBeLessThanOrEqual(1_200_000);
 });
 
 test('a browser without AbortSignal.timeout gets the Realistic look', async ({ page }) => {
@@ -167,3 +203,20 @@ test('a script that never arrives gives Classic', async ({ page }) => {
   expect((await choice(page)).style).toBe('classic');
   await expect(page.locator('#toast')).toHaveText('The materials could not be loaded, so this is the Classic look.');
 });
+
+// The Worker that draws the ground maps is a download of its own. Without it the page draws them, and the picture is the
+// same.
+for (const [name, fail] of [['is missing', route => route.fulfill({ status: 404 })], ['never arrives', () => {}]]) {
+  test(`the ground is drawn when its Worker ${name}`, async ({ page }) => {
+    test.slow();
+    await boot(page, './?style=realistic&quality=smooth');
+    const usual = await snap(page);
+    let asked = 0;
+    await page.route(/ground-worker[^/]*\.js$/, route => { asked++; return fail(route); });
+    await boot(page, './?style=realistic&quality=smooth');
+    await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+    expect(asked).toBe(1);
+    expect((await choice(page)).style).toBe('realistic');
+    expect(await changed(page, usual, await snap(page))).toBeLessThan(500);
+  });
+}

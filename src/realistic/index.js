@@ -1,14 +1,25 @@
-// index.js (Realistic): the buildings of a tile in the Realistic look. Walls, roofs and parapets are drawn by the Classic
-// code, each with its own materials, and the new shapes join them in the same mesh: one mesh and one material per tile,
-// as in Classic. main.js loads this only for that look.
+// index.js (Realistic): what main.js loads for the Realistic look, and only for that look: its light, ground, trees, sky
+// and distant land, and the buildings of a tile. Walls, roofs and parapets are drawn by the Classic code, each with its
+// own materials, and the new shapes join them in the same mesh: one mesh and one material per tile, as in Classic.
 import * as THREE from 'three';
 import { RealBatch } from './batch.js';
 import { dressFor } from './rules.js';
 import { surroundings, frontOf } from './site.js';
 import { addParts } from './parts.js';
 import { loadMaterials, realisticMaterial } from './material.js';
+import { setupLight, rlSolid, avatarMaterial } from './light.js';
+import { createShadow } from './shadow.js';
+import { groundLayer } from './ground.js';
+import { realTrees } from './trees.js';
+import { buildRealSky } from './sky.js';
+import { farMaterial, floorMaterial, buildHills } from './hills.js';
+import { buildBlob } from './blob.js';
+import style from '../styles/realistic.js';
+import { setSolid } from '../world/look.js';
+import { setTerrainMaterial, setFarColours } from '../world/terrain.js';
 import { addBuilding } from '../world/buildings.js';
 import { decodeBuildings, isSkipped } from '../shared/tiledata.js';
+import { getBytes } from '../world/store.js';
 import { pointInRings } from '../shared/poly.js';
 import { tileKey } from '../shared/tilegrid.js';
 
@@ -50,12 +61,27 @@ export function* realisticPieces(tileData, skipIds, ctx) {
       const front = frontOf(rec, near, heightAt);
       const door = addParts(B, rec, dress, front, { heightAt, records: near.records, plain: ctx.plain, detail: ctx.detail });
       if (door) B.setDoor(from, door);
+      B.setGround(from, heightAt);
       yield;
     }
-    return B.empty ? new THREE.Group() : B.mesh(ctx.material);
+    const object = B.empty ? new THREE.Group() : B.mesh(ctx.material);
+    object.userData.cast = true; // here, so that it does not matter whether the tile was built at once or in pieces
+    return object;
   } finally {
     B.release();
   }
+}
+
+// The leaf atlas, as it is: not flipped, so v = 0 is the top of the picture, and alpha not multiplied into the colour.
+async function loadLeaves(url, idleMs) {
+  const file = new Blob([await getBytes(url, 'leaves.webp', idleMs)], { type: 'image/webp' });
+  const image = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  if (image.width !== image.height) throw new Error(`${url} is ${image.width} x ${image.height}`);
+  const texture = new THREE.Texture(image);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.flipY = false;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 const PAUSES = [500, 1500];   // ms before a failed file is asked for again
@@ -73,11 +99,16 @@ async function again(get) {
   }
 }
 
-// Loads what the look needs before the first tile is built: the material sheet, and both files of every tile, so that a
-// door or porch knows the roads, the neighbours and the ground across a tile edge, and comes out the same whatever order
-// the tiles load in. The files are the ones the streamer asks for, so the browser downloads each once. Gives
-// { material, layer(skipIds) }; the layer takes the place of buildingsLayer. Throws when anything cannot be had.
-export async function loadRealistic({ base, store, config, profileName }) {
+// Loads what the look needs before the first tile is built: the three picture sheets, and both files of every tile, so
+// that a door or porch knows the roads, the neighbours and the ground across a tile edge, and comes out the same
+// whatever order the tiles load in. The files are the ones the streamer asks for, so the browser downloads each once.
+// Only when all of that has arrived is anything shared with Classic changed; it throws when something cannot be had, and
+// the game goes on as it was.
+//
+// Gives { material, layer(skipIds) (in place of buildingsLayer), fallback(tileData, skipIds), ground, trees (layers),
+// sky, blob, avatarMaterial, floorMaterial, tileReady(tileData), frame(state, camera, busy, force), settled(),
+// shadowStats() }.
+export async function loadRealistic({ base, store, config, profileName, renderer, scene }) {
   const detail = profileName === 'smooth' ? 0 : 1;
   const { tx0, tz0, tx1, tz1 } = store.manifest.tileRange;
   const wanted = [];
@@ -90,24 +121,70 @@ export async function loadRealistic({ base, store, config, profileName }) {
       heights.set(t.key, got.heights);
     }
   };
-  const [texture] = await Promise.all([
-    again(() => loadMaterials(`${base}materials/walls.webp`, detail ? 4 : 1, store.idleLimitMs)),
+  const sheetOf = (name, anisotropy, count) => again(() => loadMaterials(`${base}materials/${name}`, anisotropy, count, store.idleLimitMs));
+  const [texture, sheet, atlas] = await Promise.all([
+    sheetOf('walls.webp', detail ? 4 : 1, 10),
+    sheetOf('ground.webp', detail ? 8 : 4, 5),
+    again(() => loadLeaves(`${base}materials/leaves.webp`, store.idleLimitMs)),
     ...Array.from({ length: AT_ONCE }, next),
   ]);
+
+  // Everything that can fail is made first; what Classic shares is changed only after it.
+  setupLight(style); // before any material of this look is made
   const material = realisticMaterial(texture, detail);
-  const ground = store.groundFrom(heights);
-  const ctx = { heightAt: ground, around: surroundings(tiles), campus: config.campus, plain: config.plainGround, detail, material };
+  const ctx = {
+    heightAt: store.groundFrom(heights), around: surroundings(tiles), campus: config.campus, plain: config.plainGround, detail, material,
+  };
   const decoded = tileData => {
     if (!tileData.records?.length && tileData.json) tileData.records = decodeBuildings(tileData.json, tileData.tx, tileData.tz, store.heightAt);
     return tileData;
   };
+  const hills = buildHills(store, style), distant = farMaterial(style), floor = floorMaterial();
+  const sky = buildRealSky(detail), blob = buildBlob(store.heightAt);
+  const shadow = createShadow(renderer, scene, profileName);
+  const ground = groundLayer({ sheet, tiles, plain: config.plainGround });
+  const trees = realTrees({ scene, atlas, heightAt: store.heightAt, profileName });
+  setSolid(rlSolid);
+  setTerrainMaterial(distant);
+  setFarColours({ ...style.palette, ...style.farCover });
+  scene.add(hills);
+  let drawn = false; // whether the sun's picture has been drawn at all
+
+  // Whatever leaves the scene leaves the shadow picture out of date.
+  const casting = layer => ({ ...layer, dispose: object => { layer.dispose(object); shadow.dirty(); } });
+  const build = (tileData, skipIds) => buildRealisticTile(decoded(tileData), skipIds, ctx);
+
   return {
     material,
-    layer: (skipIds = new Set()) => ({
+    layer: (skipIds = new Set()) => casting({
       name: 'buildings',
-      build: tileData => buildRealisticTile(decoded(tileData), skipIds, ctx),
+      build: tileData => build(tileData, skipIds),
       pieces: tileData => realisticPieces(decoded(tileData), skipIds, ctx),
       dispose: object => { if (object.geometry) object.geometry.dispose(); }, // the material is shared: never disposed
     }),
+    fallback: build,
+    ground: casting(ground),
+    trees: casting(trees.layer),
+    sky,
+    blob,
+    avatarMaterial,
+    floorMaterial: floor,
+    // a tile has joined the scene
+    tileReady(tileData) {
+      trees.show(tileKey(tileData.tx, tileData.tz));
+      shadow.dirty();
+    },
+    // Before each picture. `state` is the player's, `busy` the streamer's; `force` draws the shadows now. The trees go
+    // first, and a frame that refilled them leaves the shadows to the next one.
+    frame(state, camera, busy, force = false) {
+      const refilled = trees.update(camera.position);
+      blob.update(state);
+      shadow.follow(state.x, state.y, state.z); // every frame, redraw or not
+      if (refilled && drawn && !force) return;
+      shadow.update(state.x, state.y, state.z, busy, performance.now(), { force: force || !drawn, before: trees.cast });
+      drawn = true;
+    },
+    settled: () => ground.idle(), // resolves when what arrives after a tile has arrived
+    shadowStats: shadow.stats,
   };
 }
