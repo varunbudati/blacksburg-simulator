@@ -139,3 +139,31 @@ test('a failed sheet gives Classic', async ({ page }) => {
   await page.evaluate(() => window.__sim.settled());
   expect((await page.evaluate(() => window.__sim.stats())).glError).toBe(0);
 });
+
+test('a browser without AbortSignal.timeout gets the Realistic look', async ({ page }) => {
+  await page.addInitScript(() => { delete AbortSignal.timeout; delete AbortSignal.any; });
+  await boot(page, './?style=realistic');
+  expect((await choice(page)).style).toBe('realistic');
+});
+
+test('one failed tile is asked for again', async ({ page }) => {
+  let failed = 0;
+  await page.route('**/data/t/3_4.json*', route => (failed++ ? route.continue() : route.fulfill({ status: 503 })));
+  await boot(page, './?style=realistic');
+  expect((await choice(page)).style).toBe('realistic');
+  expect(failed).toBeGreaterThan(1);
+});
+
+test('a script that never arrives gives Classic', async ({ page }) => {
+  await page.clock.install();
+  let asked;
+  const stalled = new Promise(resolve => { asked = resolve; });
+  // the Realistic chunk is the page's second script: never answered
+  await page.route(/\/assets\/[^/]*\.js$/, route => (/realistic/.test(route.request().url()) ? asked() : route.continue()));
+  await page.goto('./?style=realistic');
+  await stalled;
+  await page.clock.fastForward(30_000);
+  await ready(page);
+  expect((await choice(page)).style).toBe('classic');
+  await expect(page.locator('#toast')).toHaveText('The materials could not be loaded, so this is the Classic look.');
+});

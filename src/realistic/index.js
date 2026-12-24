@@ -10,7 +10,7 @@ import { loadMaterials, realisticMaterial } from './material.js';
 import { addBuilding } from '../world/buildings.js';
 import { decodeBuildings, isSkipped } from '../shared/tiledata.js';
 import { pointInRings } from '../shared/poly.js';
-import { tileKey, tileOrigin, TILE_SIZE } from '../shared/tilegrid.js';
+import { tileKey } from '../shared/tilegrid.js';
 
 // True when the average of the outline's corners lies in the campus polygon.
 function onCampus(ring, campus) {
@@ -31,11 +31,7 @@ export function buildRealisticTile(tileData, skipIds, ctx) {
 // The same, a building at a time, for the streamer: a tile takes too long for one frame. It yields after each building
 // and returns the mesh, or an empty Group. A caller that gives up half way calls return() on it.
 export function* realisticPieces(tileData, skipIds, ctx) {
-  const { tx, tz } = tileData, [ox, oz] = tileOrigin(tx, tz), near = ctx.around(tx, tz);
-  // Doors and porches ask for ground in this building's own tile only: a neighbour may not be loaded yet, and its coarse
-  // height would make the shapes depend on the order the tiles came in.
-  const own = v => Math.min(Math.max(v, 0), TILE_SIZE - 0.001);
-  const heightAt = (x, z) => ctx.heightAt(ox + own(x - ox), oz + own(z - oz));
+  const { tx, tz } = tileData, near = ctx.around(tx, tz), { heightAt } = ctx;
   const lvOf = new Map();
   for (const b of tileData.json?.b ?? []) if (b.lv) lvOf.set(b.id, b.lv);
   const B = new RealBatch();
@@ -62,29 +58,47 @@ export function* realisticPieces(tileData, skipIds, ctx) {
   }
 }
 
-// Loads what the look needs before the first tile is built: the material sheet, and every tile's JSON, so that a door or
-// porch knows the roads and neighbours across a tile edge. Gives { material, layer(skipIds) }; the layer takes the place
-// of buildingsLayer. Throws when anything cannot be had. `version` is what the streamer puts after ?v= for the same
-// files, so each is downloaded once.
-export async function loadRealistic({ base, heightAt, config, tileRange, profileName, version }) {
-  const detail = profileName === 'smooth' ? 0 : 1;
-  const query = version ? `?v=${encodeURIComponent(version)}` : '';
-  const loads = [];
-  for (let tz = tileRange.tz0; tz <= tileRange.tz1; tz++) {
-    for (let tx = tileRange.tx0; tx <= tileRange.tx1; tx++) {
-      const url = `${base}data/t/${tileKey(tx, tz)}.json${query}`;
-      // a request that stalls must end in the Classic look, not in a loading screen that stays
-      loads.push(fetch(url, { signal: AbortSignal.timeout(60_000) }).then(async res => {
-        if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-        return { tx, tz, json: await res.json() };
-      }));
+const PAUSES = [500, 1500];   // ms before a failed file is asked for again
+const AT_ONCE = 6;            // tiles asked for at a time: one waiting behind many others would seem to have stalled
+
+// What `get` gives, asked for again after a failure, as the streamer does with a tile. A stall has taken long enough.
+async function again(get) {
+  for (let i = 0; ; i++) {
+    try {
+      return await get();
+    } catch (e) {
+      if (e.stalled || i === PAUSES.length) throw e;
+      await new Promise(resolve => setTimeout(resolve, PAUSES[i]));
     }
   }
-  const [texture, tiles] = await Promise.all([loadMaterials(`${base}materials/walls.webp`, detail ? 4 : 1), Promise.all(loads)]);
+}
+
+// Loads what the look needs before the first tile is built: the material sheet, and both files of every tile, so that a
+// door or porch knows the roads, the neighbours and the ground across a tile edge, and comes out the same whatever order
+// the tiles load in. The files are the ones the streamer asks for, so the browser downloads each once. Gives
+// { material, layer(skipIds) }; the layer takes the place of buildingsLayer. Throws when anything cannot be had.
+export async function loadRealistic({ base, store, config, profileName }) {
+  const detail = profileName === 'smooth' ? 0 : 1;
+  const { tx0, tz0, tx1, tz1 } = store.manifest.tileRange;
+  const wanted = [];
+  for (let tz = tz0; tz <= tz1; tz++) for (let tx = tx0; tx <= tx1; tx++) wanted.push({ tx, tz, key: tileKey(tx, tz) });
+  const tiles = [], heights = new Map();
+  const next = async () => {
+    for (let t = wanted.pop(); t; t = wanted.pop()) {
+      const got = await again(() => store.fetchTile(t.key));
+      tiles.push({ tx: t.tx, tz: t.tz, json: got.json });
+      heights.set(t.key, got.heights);
+    }
+  };
+  const [texture] = await Promise.all([
+    again(() => loadMaterials(`${base}materials/walls.webp`, detail ? 4 : 1, store.idleLimitMs)),
+    ...Array.from({ length: AT_ONCE }, next),
+  ]);
   const material = realisticMaterial(texture, detail);
-  const ctx = { heightAt, around: surroundings(tiles), campus: config.campus, plain: config.plainGround, detail, material };
+  const ground = store.groundFrom(heights);
+  const ctx = { heightAt: ground, around: surroundings(tiles), campus: config.campus, plain: config.plainGround, detail, material };
   const decoded = tileData => {
-    if (!tileData.records?.length && tileData.json) tileData.records = decodeBuildings(tileData.json, tileData.tx, tileData.tz, heightAt);
+    if (!tileData.records?.length && tileData.json) tileData.records = decodeBuildings(tileData.json, tileData.tx, tileData.tz, store.heightAt);
     return tileData;
   };
   return {

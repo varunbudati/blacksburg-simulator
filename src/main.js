@@ -36,9 +36,19 @@ const EDGE_MARGIN = 8;                      // the player stops this far inside 
 const TOAST_QUIET_MS = 30_000;              // a failed-tile message at most this often
 const STORAGE_KEY = 'blacksburg-simulator';
 const SETTLE_SIZE_MS = 300;                 // after a rotation, some browsers report the new size late
+const CHUNK_LIMIT_MS = 25_000;              // how long the Realistic look's script may take to arrive
 
 function storedChoice() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; } catch { return {}; }
+}
+
+// What `promise` gives, or a failure after `ms`: a script request has no limit of its own, and one that is never answered
+// would leave the loading screen up for good.
+function within(promise, ms, what) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what}: no answer in ${ms / 1000} s`)), ms);
+    promise.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 // Keep a choice of look or quality and start again with it (antialias can only be set when the renderer is made, and the
@@ -99,11 +109,8 @@ async function main() {
   if (choice.style === 'realistic') {
     setProgress(0.4, 'Loading the materials');
     try {
-      const { loadRealistic } = await import('./realistic/index.js');
-      realistic = await loadRealistic({
-        base: import.meta.env.BASE_URL, heightAt: store.heightAt, config: worldConfig, tileRange: store.manifest.tileRange,
-        profileName, version: store.manifest.bakedAt,
-      });
+      const { loadRealistic } = await within(import('./realistic/index.js'), CHUNK_LIMIT_MS, 'the Realistic script');
+      realistic = await loadRealistic({ base: import.meta.env.BASE_URL, store, config: worldConfig, profileName });
     } catch (e) {
       console.warn(`the Realistic look is not available: ${e.message}`);
       materialsFailed = true;
