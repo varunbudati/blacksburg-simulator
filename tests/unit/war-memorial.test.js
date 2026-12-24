@@ -12,17 +12,20 @@ import { parseKey } from '../../src/shared/tilegrid.js';
 import { landmarksLayer, LANDMARKS } from '../../src/landmarks/index.js';
 import { toWorld, toLocal, COURT, TERRACE, FORECOURT } from '../../src/landmarks/war-memorial.js';
 import { rayTree, rimEdges, seeded } from './rays.js';
+import { landmarkDress } from '../../src/realistic/dress.js';
+import style from '../../src/styles/realistic.js';
 import { Mesh3 } from '../../src/landmarks/shared.js';
 import { relief } from '../../src/landmarks/war-memorial-relief.js';
 import { cameraPose, CAMERA } from '../../src/player/camera.js';
 import { cameraDeps } from '../../src/player/camera-deps.js';
 import { pointInRing } from '../../src/shared/poly.js';
+import { overlaps } from './overlaps.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));
 const toBuffer = b => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 const ID = 'w49151374';
 
-let store, layer, mesh, env, tree;
+let store, layer, mesh, env, tree, home;
 before(() => {
   const manifest = JSON.parse(readFileSync(`${data}manifest.json`, 'utf8'));
   store = makeStore(manifest, readPack(toBuffer(readFileSync(`${data}far.bin`))));
@@ -39,7 +42,8 @@ before(() => {
     layer.prepare(t);
     tiles.push(t);
   }
-  const group = layer.build(tiles.find(t => t.records.some(r => r.id === ID)));
+  home = tiles.find(t => t.records.some(r => r.id === ID));
+  const group = layer.build(home);
   group.updateMatrixWorld(true);
   group.traverse(o => { if (o.isMesh) mesh = o; });
   tree = rayTree(mesh.geometry);
@@ -491,8 +495,18 @@ function viewpoints() {
   return eyes;
 }
 
-test('watertight: from outside, no ray gets to the back of a surface', () => {
-  const geometry = mesh.geometry, cast = rayTree(geometry), eyes = viewpoints(), random = seeded(49151374);
+
+// The same from outside for what the Realistic look draws, at both of its levels.
+function dressedGeometry(detail) {
+  const dress = landmarkDress(style, detail, new THREE.MeshBasicMaterial());
+  const dressed = landmarksLayer({ heightAt: store.heightAt, dress, onError: (m, e) => { throw e; } });
+  let geometry = null;
+  dressed.build(home).traverse(o => { if (o.isMesh && o.name === 'landmark:war-memorial') geometry = o.geometry; });
+  return geometry;
+}
+
+function watertight(geometry) {
+  const cast = rayTree(geometry), eyes = viewpoints(), random = seeded(49151374);
   const underground = (eye, d, far) => {
     for (let t = 0.5; t < far + 0.5; t += 0.5) {
       const s = Math.min(t, far);
@@ -528,80 +542,23 @@ test('watertight: from outside, no ray gets to the back of a surface', () => {
   if (process.env.LEAKS) console.log(`${rays} rays, ${bad.length} leaks\n${places.join('\n')}`);
   assert.ok(rays > 100_000, `${rays} rays`);
   assert.deepEqual(places.slice(0, 8), [], `${bad.length} of ${rays} rays got through, at ${places.length} places`);
-});
-
-// Two faces of different colours in one plane, looking the same way, flicker.
-function overlaps() {
-  const P = mesh.geometry.attributes.position.array, C = mesh.geometry.attributes.color.array, ix = mesh.geometry.index.array;
-  const tris = [], cells = new Map();
-  for (let t = 0; t < ix.length; t += 3) {
-    const v = [0, 1, 2].map(k => [P[3 * ix[t + k]], P[3 * ix[t + k] + 1], P[3 * ix[t + k] + 2]]);
-    const u = v[1].map((x, k) => x - v[0][k]), w = v[2].map((x, k) => x - v[0][k]);
-    let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
-    const l = Math.hypot(...n);
-    if (l < 1e-6) continue;
-    n = n.map(x => x / l);
-    const min = [0, 1, 2].map(k => Math.min(v[0][k], v[1][k], v[2][k])), max = [0, 1, 2].map(k => Math.max(v[0][k], v[1][k], v[2][k]));
-    const tri = { v, n, min, max, colour: [C[3 * ix[t]], C[3 * ix[t] + 1], C[3 * ix[t] + 2]] };
-    const id = tris.push(tri) - 1;
-    for (let x = Math.floor(min[0]); x <= Math.floor(max[0]); x++) {
-      for (let z = Math.floor(min[2]); z <= Math.floor(max[2]); z++) {
-        if (!cells.has(`${x},${z}`)) cells.set(`${x},${z}`, []);
-        cells.get(`${x},${z}`).push(id);
-      }
-    }
-  }
-  // the area two triangles share, seen along the normal of the first: one cut to the inside of the other
-  const shared = (p, q) => {
-    const drop = p.n.map(Math.abs).indexOf(Math.max(...p.n.map(Math.abs)));
-    const flat = v => v.filter((_, k) => k !== drop);
-    const turn = ([a, b, c]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    const clip = q.v.map(flat);
-    if (turn(clip) < 0) clip.reverse();
-    let out = p.v.map(flat);
-    for (let e = 0; e < 3 && out.length; e++) {
-      const a = clip[e], b = clip[(e + 1) % 3];
-      const side = c => ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / Math.hypot(b[0] - a[0], b[1] - a[1]);
-      const next = [];
-      out.forEach((c, i) => {
-        const d = out[(i + 1) % out.length], sc = side(c), sd = side(d);
-        if (sc >= 0) next.push(c);
-        if ((sc >= 0) !== (sd >= 0)) next.push(c.map((x, k) => x + ((d[k] - x) * sc) / (sc - sd)));
-      });
-      out = next;
-    }
-    let area = 0;
-    for (let i = 1; i + 1 < out.length; i++) area += Math.abs(turn([out[0], out[i], out[i + 1]])) / 2;
-    return area / Math.abs(p.n[drop]);
-  };
-  const seen = new Set(), found = [];
-  for (const ids of cells.values()) {
-    for (let i = 0; i < ids.length; i++) {
-      for (let j = i + 1; j < ids.length; j++) {
-        const p = tris[ids[i]], q = tris[ids[j]];
-        if (p.n[0] * q.n[0] + p.n[1] * q.n[1] + p.n[2] * q.n[2] < 0.9999) continue;
-        if ([0, 1, 2].some(k => p.min[k] > q.max[k] + 0.002 || q.min[k] > p.max[k] + 0.002)) continue;
-        if (p.colour.every((x, k) => Math.abs(x - q.colour[k]) < 0.004)) continue;
-        if (q.v.some(v => Math.abs(p.n[0] * (v[0] - p.v[0][0]) + p.n[1] * (v[1] - p.v[0][1]) + p.n[2] * (v[2] - p.v[0][2])) > 0.003)) continue;
-        const key = ids[i] * 100000 + ids[j];
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const area = shared(p, q);
-        if (area > 0.002) {
-          const c = [0, 1, 2].map(k => (p.min[k] + p.max[k]) / 2), [a, b] = toLocal(c[0], c[2]);
-          found.push({ a, b, h: c[1], up: p.n[1], area });
-        }
-      }
-    }
-  }
-  return found;
 }
 
-test('no two faces of different colour lie in one plane over each other', () => {
-  const found = overlaps();
+test('watertight: from outside, no ray gets to the back of a surface', () => watertight(mesh.geometry));
+for (const [name, detail] of [['detailed', 1], ['smooth', 0]]) {
+  test(`watertight in the Realistic look, ${name}`, () => watertight(dressedGeometry(detail)));
+}
+
+function flat(geometry) {
+  const found = overlaps(geometry, toLocal);
   const list = found.sort((p, q) => q.area - p.area).map(f => `a ${f.a.toFixed(2)} b ${f.b.toFixed(2)} h ${f.h.toFixed(2)}, ${f.up > 0.9 ? 'up' : 'side'}: ${f.area.toFixed(3)} m2`);
   assert.deepEqual(list.slice(0, 8), [], `${found.length} pairs, ${found.reduce((s, f) => s + f.area, 0).toFixed(2)} m2`);
-});
+}
+
+test('no two faces of different colour lie in one plane over each other', () => flat(mesh.geometry));
+for (const [name, detail] of [['detailed', 1], ['smooth', 0]]) {
+  test(`no two faces lie in one plane over each other in the Realistic look, ${name}`, () => flat(dressedGeometry(detail)));
+}
 
 test('the side stairs are light: low kerbs beside the treads, and no more triangles than they need', () => {
   const high = [];
@@ -738,15 +695,15 @@ test('the carvings are closed from every side a visitor can see them from', () =
 });
 
 // The faces are in shade, where the tone of the stone is nearly all there is to tell a carving from its slab.
-test('from the arrival each carving has light and dark that stand off the slab beside it', () => {
+function carvingsStandOff(geometry, cast) {
   const spot = layer.spawn('war-memorial', { aspect: 16 / 9 });
   const y = groundAt(spot.x, spot.z, Infinity, store.heightAt, store.surfacesNear(spot.x, spot.z));
   const c = cameraAt(...toLocal(spot.x, spot.z), y, spot.yaw, 0);
-  const colour = mesh.geometry.attributes.color.array, index = mesh.geometry.index.array;
+  const colour = geometry.attributes.color.array, index = geometry.index.array;
   // the tone met on the way to a point, or null when something else stands in the way
   const toneAt = (x, h, z) => {
     const d = [x - c.x, h - c.y, z - c.z], far = Math.hypot(...d);
-    const hit = tree([c.x, c.y, c.z], d.map(v => v / far));
+    const hit = cast([c.x, c.y, c.z], d.map(v => v / far));
     if (Math.abs(hit.front - far) > 0.3) return null;
     const v = index[3 * hit.frontTri];
     return 0.2126 * colour[3 * v] + 0.7152 * colour[3 * v + 1] + 0.0722 * colour[3 * v + 2];
@@ -775,6 +732,12 @@ test('from the arrival each carving has light and dark that stand off the slab b
   }
   assert.ok(spreads.length >= 8, `${spreads.length} figures in sight`);
   assert.ok(Math.min(...spreads) > 0.4, `the flattest: ${spreads.map(v => v.toFixed(2))}`);
+}
+
+test('from the arrival each carving has light and dark that stand off the slab beside it', () => carvingsStandOff(mesh.geometry, tree));
+test('each carving keeps its light and dark against the slab in the Realistic look', () => {
+  const geometry = dressedGeometry(1);
+  carvingsStandOff(geometry, rayTree(geometry));
 });
 
 test('the ground comes through no paving, deck or step, and the feet are on what is drawn there', () => {

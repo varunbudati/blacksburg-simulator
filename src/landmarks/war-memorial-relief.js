@@ -22,6 +22,8 @@ export function relief(M, C, s, spec, pair, number) {
   const wide = pair ? 1.14 : 0.62, from = 0.24, mid = from + wide / 2;
   M.block(flat, from - 0.06, from + wide + 0.06, COURT + 0.95, COURT + FEET, 0, 0.28, C.figure);
   M.block(flat, from - 0.03, from + wide + 0.03, COURT + 0.9, COURT + 0.95, 0, 0.2, C.lime.clone().multiplyScalar(0.72)); // the shadow under it
+  // the Realistic look paints a band on the slab under the ledge, down from this height
+  M.dress?.memorial.contact?.(M, C, flat, from - 0.03, from + wide + 0.03, COURT + 0.9);
   const tone = k => C.figure.clone().multiplyScalar(k);
 
   if (pair) {

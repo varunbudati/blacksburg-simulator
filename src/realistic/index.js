@@ -7,6 +7,7 @@ import { dressFor } from './rules.js';
 import { surroundings, frontOf } from './site.js';
 import { addParts } from './parts.js';
 import { loadMaterials, realisticMaterial } from './material.js';
+import { landmarkDress } from './dress.js';
 import { setupLight, rlSolid, avatarMaterial } from './light.js';
 import { createShadow } from './shadow.js';
 import { groundLayer } from './ground.js';
@@ -105,7 +106,7 @@ async function again(get) {
 // Only when all of that has arrived is anything shared with Classic changed; it throws when something cannot be had, and
 // the game goes on as it was.
 //
-// Gives { material, layer(skipIds) (in place of buildingsLayer), fallback(tileData, skipIds), ground, trees (layers),
+// Gives { material, dress (for the hand-built landmarks), layer(skipIds) (in place of buildingsLayer), fallback(tileData, skipIds), ground, trees (layers),
 // sky, blob, avatarMaterial, floorMaterial, tileReady(tileData), frame(state, camera, busy, force), settled(),
 // shadowStats() }.
 export async function loadRealistic({ base, store, config, profileName, renderer, scene }) {
@@ -132,6 +133,7 @@ export async function loadRealistic({ base, store, config, profileName, renderer
   // Everything that can fail is made first; what Classic shares is changed only after it.
   setupLight(style); // before any material of this look is made
   const material = realisticMaterial(texture, detail);
+  const dress = landmarkDress(style, detail, realisticMaterial(texture, detail, { surface: true }));
   const ctx = {
     heightAt: store.groundFrom(heights), around: surroundings(tiles), campus: config.campus, plain: config.plainGround, detail, material,
   };
@@ -156,6 +158,7 @@ export async function loadRealistic({ base, store, config, profileName, renderer
 
   return {
     material,
+    dress,                // for the hand-built landmarks
     layer: (skipIds = new Set()) => casting({
       name: 'buildings',
       build: tileData => build(tileData, skipIds),

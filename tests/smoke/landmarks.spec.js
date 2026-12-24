@@ -244,3 +244,33 @@ test('the side stairs lead from the lower level to the court and back', async ({
     }
   }
 });
+
+// A frame of the Realistic look takes over a second on a software renderer at full size.
+for (const quality of ['smooth', 'detailed']) {
+  test(`Realistic keeps the budget beside both landmarks, shadow redraw included, ${quality}`, async ({ page }) => {
+    test.setTimeout(240_000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.setViewportSize({ width: 640, height: 360 });
+    await boot(page, `?style=realistic&quality=${quality}`);
+    expect((await page.evaluate(() => window.__sim.choice())).style).toBe('realistic');
+    const smooth = quality === 'smooth';
+    for (const [id, cap] of [['burruss-hall', smooth ? 20_000 : 40_000], ['war-memorial', smooth ? 12_000 : 16_000]]) {
+      const { info, stats } = await page.evaluate(async id => {
+        const sim = window.__sim;
+        await sim.teleport(id === 'burruss-hall' ? 'burruss' : id);
+        await sim.settled();
+        sim.step(2); // draws the shadows as they are here
+        return { info: sim.landmarks().find(l => l.id === id), stats: sim.stats() };
+      }, id);
+      expect(info).toMatchObject({ present: true, drawCalls: 1 });
+      expect(info.triangles, id).toBeLessThanOrEqual(cap);
+      expect(stats.shadowCalls).toBeGreaterThan(0);
+      expect(stats.calls + stats.shadowCalls).toBeLessThanOrEqual(250);
+      expect(stats.triangles + stats.shadowTriangles).toBeLessThanOrEqual(1_200_000);
+      expect(stats.glError).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+}

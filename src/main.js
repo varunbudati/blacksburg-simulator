@@ -142,6 +142,7 @@ async function main() {
       if (import.meta.env.DEV) toast(`Landmark ${module.name} failed to build: ${e.message}`, 8000);
     },
     fallback: realistic?.fallback,
+    dress: realistic?.dress,
   });
   const buildings = realistic ? realistic.layer(landmarkSkipIds()) : buildingsLayer(landmarkSkipIds(), store.heightAt);
   const streamer = new TileStreamer({

@@ -9,7 +9,7 @@
 // The court is a flat deck on a slope the ground cannot hold a wall in, so everything that stands at its edge runs down
 // below the ground, and every deck lies above the ground under it. What could not be seen is kept plain.
 
-import { lerp, low, hash, Mesh3, hokieStone, HOKIE_MIX, blockTone } from './shared.js';
+import { lerp, low, hash, Mesh3, hokieStone, HOKIE_MIX, blockTone, surface, surfaces as tagged, quadUv } from './shared.js';
 import { COURT, UP, at, way } from './war-memorial-frame.js';
 import { relief } from './war-memorial-relief.js';
 
@@ -45,7 +45,7 @@ const STAIR_PATH = [[-5, 10.4], [15.3, 12.9], [20, 12.25], [21, 12.25]];
 const STAIR_HALF = 1.2, KERB = 0.25, KERB_HIGH = 0.14; // the kerb's face stands this far over the stair
 const STAIR_FOOT = -4; // the walk that crosses at their feet passes before them
 const STAIR_LEVELS = [[STAIR_FOOT, FORECOURT], [-2.3, 4.75], [-1.4, 4.75], [0.4, 5.44], [2.6, 5.44], [6.2, 6.7], [8.4, 6.7], [11.9, 7.85], [15.3, 7.85], [20, COURT]];
-const DOOR = { half: 1.1, high: 3, surround: 2.05, spring: 3.2, apex: 3.5, deep: 0.35 };
+export const DOOR = { half: 1.1, high: 3, surround: 2.05, spring: 3.2, apex: 3.5, deep: 0.35 };
 
 const between = (table, a) => {
   if (a <= table[0][0]) return table[0][1];
@@ -406,7 +406,7 @@ const spawn = ({ aspect = 16 / 9 } = {}) => {
 // ---- The mesh --------------------------------------------------------------------------------------------------------
 
 const FRAME = { ox: OX, oz: OZ, cos: COS, sin: SIN, y0: 0 };
-const middle = plan => plan.reduce(([a, b], p) => [a + p[0] / plan.length, b + p[1] / plan.length], [0, 0]);
+export const middle = plan => plan.reduce(([a, b], p) => [a + p[0] / plan.length, b + p[1] / plan.length], [0, 0]);
 
 function colours(THREE, palette) {
   const c = v => new THREE.Color(v);
@@ -416,7 +416,7 @@ function colours(THREE, palette) {
   const rock = hokieStone(THREE, palette);                  // the campus's grey stone, rock-faced
   const slate = t => mix(palette.base, palette.roof, t).lerp(c(palette.skyMid), 0.1);
   const gold = mix(palette.accent2, palette.leaf[0], 0.45); // golden-brown wood
-  return {
+  const C = {
     lime, rock, dark: rock.map(v => v.clone().multiplyScalar(0.8)), // the low walls: the same stone, a shade darker
     coping: mix(palette.trim, palette.wall, 0.18), granite: mix(palette.trim, palette.base, 0.2), riser: mix(palette.trim, palette.base, 0.62),
     flags: [slate(0.22), slate(0.02).multiplyScalar(1.08), slate(0.45)],
@@ -426,12 +426,22 @@ function colours(THREE, palette) {
     figure: lime.clone().multiplyScalar(1.13),
     black: dim(palette.roof, 0.3), metal: dim(palette.roof, 0.55), rail: dim(palette.roof, 0.85), hedge: dim(palette.needle, 0.62), hedgeLight: dim(palette.needle, 0.8), soil: dim(palette.trunk, 0.6), plants: mix(palette.needle, palette.grass, 0.35),
   };
+  // what each is the colour of
+  return tagged(C, {
+    pylon: ['lime'], memorialCarved: ['figure'], memorialLimestone: ['coping'], granite: ['granite', 'riser'],
+    flag: ['flags'], aggregate: ['apron'], memorialConcrete: ['concrete'], memorialRiser: ['concreteDim', 'stairRiser'],
+    memorialRock: ['rock'], memorialDark: ['dark'], polished: ['cenotaph'], vein: ['vein'],
+    memorialWood: ['door', 'panel', 'doorShade'], memorialBronze: ['rail', 'metal'], void: ['black'],
+    plant: ['hedge', 'hedgeLight', 'plants'], soil: ['soil'],
+  });
 }
 const shaded = (colour, spread, n) => colour.clone().multiplyScalar(1 - spread / 2 + spread * n);
 
 // A flat face in courses of blocks. point(t, h) is the mesh point a share t across it at height h; `top(t)` closes the
-// last course where the face's top slopes.
-function courses(M, point, out, h0, h1, { width, course, length, tones, key, spread = 0.1, mix = HOKIE_MIX, top = null }) {
+// last course where the face's top slopes. In the Realistic look the material draws the blocks: the face is one quad in
+// the first tone, of the surface `mat` when that is given.
+export function courses(M, point, out, h0, h1, { width, course, length, tones, key, spread = 0.1, mix = HOKIE_MIX, top = null, mat }) {
+  if (M.dress) return M.as(mat, () => M.poly([point(0, h0), point(1, h0), point(1, top ? top(1) : h1), point(0, top ? top(0) : h1)], out, tones[0]));
   const n = Math.max(1, Math.round((h1 - h0) / course));
   for (let j = 0; j < n; j++) {
     const lo = lerp(h0, h1, j / n), hi = lerp(h0, h1, (j + 1) / n), last = j === n - 1 && top;
@@ -462,7 +472,7 @@ function solid(M, plan, h0, h1, { tones, course = 0.5, length = 1, spread, cap, 
 const block = (M, plan, h0, h1, colour) => solid(M, plan, h0, h1, { tones: [colour], course: h1 - h0, length: 99, spread: 0, cap: colour });
 // A convex plan pushed out by `by` all round, for a coping that overhangs: each corner moves to where its two edges,
 // each moved out, meet.
-const grown = (plan, by) => {
+export const grown = (plan, by) => {
   const [ca, cb] = middle(plan), n = plan.length;
   const outward = plan.map((p, i) => {
     const q = plan[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
@@ -475,12 +485,23 @@ const grown = (plan, by) => {
     return [a + (ua + va) * k, b + (ub + vb) * k];
   });
 };
+// The coping of a low wall: a cap over a plan from h0 to `top`, and its underside.
+function coping(M, C, plan, h0, top) {
+  if (M.dress?.memorial.coping) return M.dress.memorial.coping(M, C, plan, h0, top);
+  block(M, plan, h0, top, C.coping);
+  M.poly(plan.map(p => at(p, h0)), [0, -1, 0], C.coping);
+}
+// The front edge of a tread at height h, from p to q of the plan, where the drop is toward `down`. Classic draws nothing
+// there. The Realistic look gets the two ends in the order that puts the drop to the side (q.b - p.b, p.a - q.a).
+function nosing(M, C, p, q, h, down) {
+  if (!M.dress?.memorial.nosing) return;
+  const turn = (q[1] - p[1]) * down[0] - (q[0] - p[0]) * down[1] < 0;
+  M.dress.memorial.nosing(M, C, turn ? q : p, turn ? p : q, h);
+}
 // A low wall from under the ground up to `top`, the coping included.
 function wall(M, C, plan, h0, top, tones, over = 0.06) {
   solid(M, plan, h0, top - 0.14, { tones, course: 0.36, length: 0.7, spread: 0.14 });
-  const wide = grown(plan, over);
-  block(M, wide, top - 0.14, top, C.coping);
-  M.poly(wide.map(p => at(p, top - 0.14)), [0, -1, 0], C.coping);
+  coping(M, C, grown(plan, over), top - 0.14, top);
 }
 
 // One pylon: a tall plain slab, square to the axis where it looks at the Drillfield, its outer end leaning in a little
@@ -547,7 +568,7 @@ function paving(M, C, from, to, halfAt, endAt, h, cuts = []) {
       const far = b => Math.min(a1, endAt(b)), near = b => Math.min(a0, endAt(b));
       const pts = [[near(clip(b0, h0)), clip(b0, h0)], [near(clip(b1, h0)), clip(b1, h0)], [far(clip(b1, h1)), clip(b1, h1)], [far(clip(b0, h1)), clip(b0, h1)]];
       const k = Math.round((b0 + 30) / SIZE), t = hash(row, k, 5);
-      M.poly(pts.map(p => at(p, h)), UP, shaded(C.flags[t < 0.45 ? 0 : t < 0.75 ? 1 : 2], 0.08, hash(k, row, 9)));
+      M.poly(pts.map(p => at(p, h)), UP, shaded(C.flags[t < 0.45 ? 0 : t < 0.75 ? 1 : 2], 0.08, hash(k, row, 9)), undefined, quadUv(pts));
     }
     a0 = a1;
   }
@@ -566,6 +587,7 @@ function court(M, C, L) {
     const half0 = blockHalf(a0) + 0.012, half1 = blockHalf(a1) + 0.012;
     M.poly([at([a0, -half0], h), at([a0, half0], h), at([a1, half1], h), at([a1, -half1], h)], UP, shaded(C.granite, 0.08, k % 2));
     M.poly([at([a0, -half0], h0), at([a0, half0], h0), at([a0, half0], h), at([a0, -half0], h)], way(-1, 0), C.riser);
+    nosing(M, C, [a0, -half0], [a0, half0], h, [-1, 0]);
     // their ends stand over the coping of the parapet
     for (const s of [-1, 1]) M.poly([at([a0, s * half0], TERRACE - 0.1), at([a1, s * half1], TERRACE - 0.1), at([a1, s * half1], h), at([a0, s * half0], h)], way(-0.7 / 6, s), C.riser);
   }
@@ -577,8 +599,7 @@ function court(M, C, L) {
       const h0 = L.sample(plan, Math.min) - 0.3, top = COURT + 0.8;
       solid(M, plan, h0, top - 0.12, { tones: C.dark, course: 0.36, length: 0.7, spread: 0.14 });
       const cap = [[plan[0][0], plan[0][1] + s * -0.05], [plan[1][0], plan[1][1] + s * -0.05], [plan[2][0], plan[2][1] + s * 0.05], [plan[3][0], plan[3][1] + s * 0.05]];
-      block(M, cap, top - 0.12, top, C.coping);
-      M.poly(cap.map(p => at(p, top - 0.12)), [0, -1, 0], C.coping);
+      coping(M, C, cap, top - 0.12, top);
     }
   }
 }
@@ -593,7 +614,7 @@ function cenotaph(M, C) {
     [(t, v) => [lerp(a0, a1, t), -half, v], way(0, -1)], [(t, v) => [lerp(a0, a1, t), half, v], way(0, 1)],
     [(t, v) => [lerp(a0, a1, t), lerp(-half, half, (v - h0) / (h1 - h0)), h1], UP],
   ];
-  const vein = C.cenotaph.clone().lerp(C.vein, 0.25);
+  const vein = surface(C.cenotaph.clone().lerp(C.vein, 0.25), 'vein');
   faces.forEach(([p, out], k) => {
     const q = (t, v) => { const [a, b, h] = p(t, lerp(h0, h1, v)); return at([a, b], h); };
     const PIECES = 6;
@@ -613,7 +634,7 @@ function cenotaph(M, C) {
 
 // ---- The chapel ------------------------------------------------------------------------------------------------------
 
-const doorHead = (x, half, spring, apex) => spring + (apex - spring) * (1 - (x / half) ** 2);
+export const doorHead = (x, half, spring, apex) => spring + (apex - spring) * (1 - (x / half) ** 2);
 
 function chapel(M, C, L) {
   const F = FORECOURT, COPE = PARAPET - 0.18;
@@ -639,7 +660,8 @@ function chapel(M, C, L) {
     M.poly([at([-0.05, x0], rise(x0) - 0.02), at([-0.05, x1], rise(x1) - 0.02), at([0, x1], rise(x1) - 0.02), at([0, x0], rise(x0) - 0.02)], [0, -1, 0], C.coping);
     M.poly([at([-0.05, x0], rise(x0) + 0.22), at([-0.05, x1], rise(x1) + 0.22), at([0, x1], rise(x1) + 0.22), at([0, x0], rise(x0) + 0.22)], UP, C.coping);
     const inner = x => rise(y(x), DOOR.half + 0.15, DOOR.high + 0.02, DOOR.high + 0.22);
-    M.poly([at([-0.02, x0], rise(x0)), at([-0.02, x1], rise(x1)), at([DOOR.deep, y(x1)], inner(x1)), at([DOOR.deep, y(x0)], inner(x0))], [-0.5, -0.87, 0], C.granite);
+    // the Realistic look draws the reveal as smooth limestone, as the surround is
+    M.as('memorialLimestone', () => M.poly([at([-0.02, x0], rise(x0)), at([-0.02, x1], rise(x1)), at([DOOR.deep, y(x1)], inner(x1)), at([DOOR.deep, y(x0)], inner(x0))], [-0.5, -0.87, 0], C.granite));
     // the stone over the door leaves
     M.poly([at([DOOR.deep, y(x0)], F + DOOR.high), at([DOOR.deep, y(x1)], F + DOOR.high), at([DOOR.deep, y(x1)], inner(x1)), at([DOOR.deep, y(x0)], inner(x0))], way(-1, 0), C.coping);
   }
@@ -678,7 +700,8 @@ function chapel(M, C, L) {
     const p = (aa, h) => at([aa, -blockHalf(aa) - 0.03], h);
     M.poly([p(a - 0.06, F + 0.55), p(a + 0.36, F + 0.55), p(a + 0.36, F + 1.85), p(a - 0.06, F + 1.85)], way(-0.7 / 6, -1), C.coping);
     const q = (aa, h) => at([aa, -blockHalf(aa) - 0.05], h);
-    M.poly([q(a, F + 0.62), q(a + 0.3, F + 0.62), q(a + 0.3, F + 1.78), q(a, F + 1.78)], way(-0.7 / 6, -1), C.black);
+    const uv = quadUv([[a, F + 0.62], [a + 0.3, F + 0.62], [a + 0.3, F + 1.78], [a, F + 1.78]]);
+    M.as('memorialGlass', () => M.poly([q(a, F + 0.62), q(a + 0.3, F + 0.62), q(a + 0.3, F + 1.78), q(a, F + 1.78)], way(-0.7 / 6, -1), C.black, undefined, uv));
   }
 
   // the parapet round the lower terrace: its inner face over the flags, and a pale coping that overhangs a little
@@ -688,10 +711,7 @@ function chapel(M, C, L) {
   for (const s of [-1, 1]) inside([W, s * (blockHalf(W) - W)], [BLOCK_END, s * (blockHalf(BLOCK_END) - W)], way(0.7 / 6, -s));
   const cap = [[[-0.12, -blockHalf(0) - 0.12], [W + 0.06, -blockHalf(W) - 0.12], [W + 0.06, blockHalf(W) + 0.12], [-0.12, blockHalf(0) + 0.12]]];
   for (const s of [-1, 1]) cap.push([[W + 0.06, s * (blockHalf(W) - W - 0.06)], [BLOCK_END, s * (blockHalf(BLOCK_END) - W - 0.06)], [BLOCK_END, s * (blockHalf(BLOCK_END) + 0.12)], [W + 0.06, s * (blockHalf(W) + 0.12)]]);
-  for (const plan of cap) {
-    block(M, plan, COPE, PARAPET, C.coping);
-    M.poly(plan.map(p => at(p, COPE)), [0, -1, 0], C.coping);
-  }
+  for (const plan of cap) coping(M, C, plan, COPE, PARAPET);
 }
 
 // A clump of clipped planting over a plan, on earth whose height at a is soil(a): upright sides, chamfered shoulders and
@@ -714,10 +734,10 @@ function clump(M, plan, soil, high, colour) {
 // The paving before the door, the beds beside it, the two benches and the low wall toward the Drillfield.
 function forecourt(M, C, L) {
   const F = FORECOURT;
-  for (const { pts, level, tone } of L.paving) M.poly(pts.map((p, i) => at(p, level[i])), UP, tone === null ? C.concrete : shaded(C.concrete, 0.08, tone));
+  for (const { pts, level, tone } of L.paving) M.poly(pts.map((p, i) => at(p, level[i])), UP, tone === null ? C.concrete : shaded(C.concrete, 0.08, tone), undefined, quadUv(pts));
   // the landings at the feet of the stairs, their ramps down to the walk, the sides of both, and a low kerb outside
   for (const { s, out, pts, level } of L.ramps) {
-    M.poly(pts.map((p, i) => at(p, level[i])), UP, shaded(C.concrete, 0.06, 0.8));
+    M.poly(pts.map((p, i) => at(p, level[i])), UP, shaded(C.concrete, 0.06, 0.8), undefined, quadUv(pts));
     for (const b of [LANDING.in, out]) {
       const low_ = Math.min(L.G(LANDING.ramp, s * b), L.G(LANDING.from, s * b), L.G(LANDING.to, s * b)) - 0.3;
       const top = b === LANDING.in ? level[3] : level[2];
@@ -798,6 +818,10 @@ function steps(M, C, L) {
         const side = stone ? C.riser : C.apron;
         M.poly(pts.map((p, i) => at(p, level[i])), UP, colour);
         const centre = middle(pts);
+        // the edges of a level tread of stone that a foot comes to: its outer one, and the court's before the first
+        const down = [pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]];
+        if (stone && Math.abs(level[2] - level[3]) < 1e-6) nosing(M, C, pts[3], pts[2], level[2], down);
+        if (stone && k === 0 && level[0] < COURT - 1e-4) nosing(M, C, pts[0], pts[1], COURT, down);
         // the court behind the first step
         if (rows === L.frontSteps && k === 0) edge(pts[0], pts[1], COURT, COURT, [2 * pts[0][0] - pts[3][0], 2 * pts[0][1] - pts[3][1]], side);
         for (let i = 0; i < 4; i++) {
@@ -840,7 +864,9 @@ function stairs(M, C, L) {
         let h = lerp(p.h, q.h, (k + 0.5) / n);
         for (const a of [a0, a1]) for (const t of [-1, -0.5, 0, 0.5, 1]) h = Math.max(h, L.G(a, s * (stairB(a) + t * STAIR_HALF)) + 0.02);
         h = Math.min(COURT, h);
-        M.poly([at([a0, inner(a0)], h), at([a0, outer(a0, wide)], h), at([a1, outer(a1, wide)], h), at([a1, inner(a1)], h)], UP, shaded(C.concrete, 0.1, (k % 2) * 0.7 + 0.15));
+        const tread = [[a0, inner(a0)], [a0, outer(a0, wide)], [a1, outer(a1, wide)], [a1, inner(a1)]];
+        M.poly(tread.map(p => at(p, h)), UP, shaded(C.concrete, 0.1, (k % 2) * 0.7 + 0.15), undefined, quadUv(tread));
+        if (h > level + 0.01) nosing(M, C, tread[0], tread[1], h, [-1, 0]);
         const under = Math.min(level, h) - (i === 1 && k === 0 ? 0.3 : 0.05);
         M.poly([at([a0, inner(a0)], under), at([a0, outer(a0, wide)], under), at([a0, outer(a0, wide)], h), at([a0, inner(a0)], h)], way(-1, 0), C.stairRiser);
         if (level > h) M.poly([at([a0, inner(a0)], h - 0.05), at([a0, outer(a0, wide)], h - 0.05), at([a0, outer(a0, wide)], level), at([a0, inner(a0)], level)], way(1, 0), C.concreteDim);
@@ -850,6 +876,7 @@ function stairs(M, C, L) {
     // up to the court
     const last = points[points.length - 1];
     M.poly([at([last.a, inner(last.a)], level), at([last.a, outer(last.a)], level), at([last.a, outer(last.a)], COURT), at([last.a, inner(last.a)], COURT)], way(-1, 0), C.concreteDim);
+    if (COURT > level + 0.01) nosing(M, C, [last.a, inner(last.a)], [last.a, outer(last.a)], COURT, [-1, 0]);
   }
   // The kerbs beside the treads: low, plain faces that follow the slope, much of them in the ground, and a thin
   // handrail over each.
@@ -891,9 +918,9 @@ function stairs(M, C, L) {
 // The geometry is kept, as for the other hand-built models: a tile that is loaded again only uploads it again.
 let kept = null;
 
-function geometryFor(THREE, heightAt, palette) {
-  if (kept && kept.heightAt === heightAt && kept.palette === palette) return kept.geometry;
-  const M = new Mesh3(FRAME), C = colours(THREE, palette), L = layout(heightAt);
+function geometryFor(THREE, heightAt, palette, dress) {
+  if (kept && kept.heightAt === heightAt && kept.palette === palette && kept.dress === dress) return kept.geometry;
+  const M = new Mesh3(FRAME, dress), C = colours(THREE, palette), L = layout(heightAt);
   pylons(M, C, L);
   court(M, C, L);
   cenotaph(M, C);
@@ -901,12 +928,13 @@ function geometryFor(THREE, heightAt, palette) {
   forecourt(M, C, L);
   steps(M, C, L);
   stairs(M, C, L);
-  kept = { heightAt, palette, geometry: M.geometry(THREE) };
+  M.dress?.memorial.extras?.(M, C, L);
+  kept = { heightAt, palette, dress, geometry: M.geometry(THREE) };
   return kept.geometry;
 }
 
-function build({ THREE, heightAt, palette, material }) {
-  const mesh = new THREE.Mesh(geometryFor(THREE, heightAt, palette), material);
+function build({ THREE, heightAt, palette, material, dress }) {
+  const mesh = new THREE.Mesh(geometryFor(THREE, heightAt, palette, dress), dress?.material ?? material);
   mesh.matrixAutoUpdate = false; // built in world coordinates
   return mesh;
 }

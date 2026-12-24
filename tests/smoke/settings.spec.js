@@ -135,6 +135,10 @@ test('Classic asks for no materials', async ({ page }) => {
   await smallWindow(page);
   await boot(page);
   await page.evaluate(() => window.__sim.settled());
+  // nor beside the hand-built landmarks, which have materials in the other look
+  for (const place of ['burruss', 'war-memorial']) {
+    await page.evaluate(async place => { await window.__sim.teleport(place); await window.__sim.settled(); }, place);
+  }
   expect([asked.scripts(), asked.sheets()]).toEqual([1, 0]);
   await boot(page, './?style=realistic'); // the counting does see them when they are asked for
   expect(asked.scripts()).toBeGreaterThan(2);

@@ -27,11 +27,21 @@ export default {
   // differ. Far woods are seen as tree tops, not as the litter under them, and are darker than one leaf because a canopy
   // shades itself. Far water is lighter: near water mirrors the sky, which the far land cannot.
   farCover: { grass: ground.grass, pitch: ground.pitch, water: '#4f6a7c', paving: ground.paver, parking: ground.asphalt, wood: '#3f5329' },
+  // The hand-built landmarks: the colour of each surface of theirs (realistic/surfaces.js), and of their windows' bars.
+  // Those that are not here keep the colour Classic gives them.
+  landmarks: {
+    hokie: '#9a9791', hokieWarm: '#9e9890', hokieSmall: '#93918b', limestone: '#b4aa95', carved: '#ada38d', slate: '#5e6872',
+    flatRoof: '#8f8c84', glass: '#2b333b', doorGlass: '#2b333b', wood: '#4a2f24', bronze: '#3a3a34', void: '#1d2022', concrete: '#948d7c', plinth: '#7f7a70',
+    pylon: '#c6b69a', memorialCarved: '#d8cbb0', memorialLimestone: '#c4bfb2', granite: '#c2bdb3', flag: '#7d7f78', aggregate: '#8c7a63',
+    memorialConcrete: '#918c81', memorialRiser: '#918c81', memorialRock: '#8f908b', memorialDark: '#6f716e', polished: '#3c3e42',
+    vein: '#8a7570', memorialWood: '#b86f30', memorialBronze: '#2e3033', memorialGlass: '#2b333b',
+  },
+  muntins: '#bdb8aa',
   foliage: { leaf: ['#5d7e33', '#537430', '#698639'], warm: ['#b9821f', '#a8561c', '#85392a'], needle: '#32472f', bark: '#60574e' },
   // Lists are [colour, weight]: a building takes one of them by its id, the heavier ones more often.
   materials: {
     wall: {
-      stone: [['#9b948a', 1]],
+      stone: [['#9a9791', 1]],
       brick: [['#96685a', 1], ['#a05a48', 1], ['#7f4a40', 1], ['#b08a66', 1]],
       darkBrick: [['#7a382c', 1], ['#6e3a34', 1], ['#66463f', 1]],
       siding: [['#e6e4de', 3], ['#d9cfae', 2], ['#c9bfab', 2], ['#aab4b8', 2], ['#9aa58e', 1], ['#8e9dac', 1], ['#d6bd73', 1], ['#8a4a3c', 1]],
