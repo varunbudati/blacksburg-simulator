@@ -47,7 +47,7 @@ function digest(record) {
   return h.digest('hex');
 }
 
-test('Classic draws the same triangles as before Step 22', () => {
+test('Classic draws the same triangles as before the Realistic look', () => {
   const got = Object.fromEntries(Object.entries(MADE).map(([name, record]) => [name, digest(record)]));
   assert.deepEqual(got, EXPECTED);
 });
