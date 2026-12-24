@@ -9,8 +9,11 @@ from shapely.ops import split, unary_union
 CLIP = 1.2          # m: a return further off than this counts no more (trees, pipes, plant on the roof)
 PENALTY = {'flat': 1.0, 'shed': 1.12, 'gable': 1.1, 'hip': 1.18}    # a simpler roof wins unless a busier one is clearly better
 PART_COST = 10.0    # what a part must save, in summed squared metres, to be worth its walls
+REACH = 2, 98       # percentiles of a part's heights its planes may reach: one stray return is no edge of a roof
 OFF_ANGLE = 5.0     # degrees: a wall further from the main direction than this is at an angle to it
-UNSEEN = 0.2        # of a part's squares: fewer of them with a return and its own heights mean nothing
+UNSEEN = 0.2        # of a part's squares: fewer of them with a return, and returns that do not agree, mean nothing
+AGREE = 10, 0.7     # returns that agree: at least so many, and this share of them within 0.5 m of one roof
+OVERSHOOT = 1.0     # m: a slope that stands this far over the one facing it at the line between them has run past the ridge
 STRIP_WIDTH = 3.5   # m: a part along an outer wall, narrower than this...
 STRIP_RISE = 4.0    # m: ...and this much higher than all beside it, is what a neighbour's roof or a tree leaves
 
@@ -427,36 +430,91 @@ def beside(leaves, a):
     return [b for length, _, b in sorted(near, key=lambda q: (-q[0], q[1])) if length >= 1.0]
 
 
-def under(cells, a, b):
-    """a carried on as flat roof from its neighbour b, at b's eaves; a's own returns are left out."""
-    h = b.model['e']
+def mean_height(cells, b):
+    """The mean height of a part's roof where the scan saw it. A part beside it is carried on at this, not at the eaves."""
+    if not len(b.idx):
+        return b.model['e']
+    return float(np.mean(evaluate(b.model, cells.u[b.idx], cells.v[b.idx])))
+
+
+def flat_at(cells, a, h):
+    """a as a flat roof at h; its own returns are left out."""
     return Piece(cells, a.poly, np.arange(0), {'type': 'flat', 'e': h, 'r': h, 'bb': bbox(a.poly)})
 
 
 def fill_unseen(cells, leaves, cell):
-    """A part the scan hardly saw takes the height beside it: a few stray returns would put it anywhere."""
+    """A part the scan hardly saw takes the height beside it: a few stray returns would put it anywhere. Returns that
+    lie on one roof are no strays, however few of the part's squares they fill."""
     def seen(l):
-        return len(l.idx) >= UNSEEN * l.poly.area / (cell * cell)
+        if len(l.idx) >= UNSEEN * l.poly.area / (cell * cell):
+            return True
+        least, share = AGREE
+        if len(l.idx) < least:
+            return False
+        return (np.abs(cells.y[l.idx] - evaluate(l.model, cells.u[l.idx], cells.v[l.idx])) < 0.5).mean() >= share
 
     for i, a in enumerate(leaves):
         if not seen(a):
             near = [b for b in beside(leaves, a) if seen(b)]
             if near:
-                leaves[i] = under(cells, a, near[0])
+                leaves[i] = flat_at(cells, a, mean_height(cells, near[0]))
     return leaves
 
 
-def drop_strips(cells, outline, leaves):
-    """Takes down narrow high strips along the outer walls."""
-    def height(l):
+def drop_strips(outline, found):
+    """Takes down narrow high strips along the outer walls. found: [frame, cells, part] for every part of the building,
+    so that a cut between two wings is not taken for a wall and the other wing's roof counts as a neighbour."""
+    world = [frame.back(l.poly) for frame, _, l in found]
+
+    def height(cells, l):
         return float(np.median(cells.y[l.idx])) if len(l.idx) else l.model['e']
 
+    for i, (frame, cells, a) in enumerate(found):
+        if not (thickness(a.poly) < STRIP_WIDTH and world[i].exterior.distance(outline.boundary) < 0.05
+                and world[i].exterior.intersection(outline.boundary.buffer(0.05)).length >= 2.0):
+            continue
+        near = sorted((-shared(world[i], q), k) for k, q in enumerate(world)
+                      if k != i and world[i].distance(q) < 0.05)
+        near = [found[k] for length, k in near if -length >= 1.0]
+        if near and height(cells, a) > max(height(c, b) for _, c, b in near) + STRIP_RISE:
+            found[i] = [frame, cells, flat_at(cells, a, mean_height(near[0][1], near[0][2]))]
+    return found
+
+
+def meet_ridges(cells, leaves):
+    """Two steep slopes that climb toward each other meet where their planes cross. The line between their pieces may be
+    off that ridge, where the scan saw little: then one climbs far past the other and leaves a wall along the roof."""
+    def slope(l):
+        m = l.model
+        return (m['r'] - m['e']) / max(m['bb'][3 if m['axis'] == 'v' else 1] - m['bb'][2 if m['axis'] == 'v' else 0], 0.1)
+
     for i, a in enumerate(leaves):
-        near = beside(leaves, a)
-        if (near and thickness(a.poly) < STRIP_WIDTH and a.poly.exterior.distance(outline.boundary) < 0.05
-                and a.poly.exterior.intersection(outline.boundary.buffer(0.05)).length >= 2.0
-                and height(a) > max(height(b) for b in near) + STRIP_RISE):
-            leaves[i] = under(cells, a, near[0])
+        for j, b in enumerate(leaves):
+            m, n = a.model, b.model
+            if (m['type'], n['type']) != ('shed', 'shed') or m['axis'] != n['axis'] or (m['dir'], n['dir']) != (1, -1):
+                continue
+            k = 3 if m['axis'] == 'v' else 1     # where the box holds the far end across the ridge
+            line, p, q = m['bb'][k], slope(a), slope(b)
+            if abs(line - n['bb'][k - 1]) > 0.3 or min(p, q) < 0.5 or max(p, q) > 1.4 * min(p, q):
+                continue
+            step = m['r'] - n['r']
+            cross = line - step / (p + q)
+            if abs(step) < OVERSHOOT or not m['bb'][k - 1] + 1 < cross < n['bb'][k] - 1:
+                continue
+            # the strip between the line and the ridge, as far along as both run
+            along = 0 if m['axis'] == 'v' else 2
+            lo, hi = max(m['bb'][along], n['bb'][along]), min(m['bb'][along + 1], n['bb'][along + 1])
+            low, high = sorted((line, cross))
+            strip = box(lo, low, hi, high) if m['axis'] == 'v' else box(low, lo, high, hi)
+            give, take = (i, j) if step > 0 else (j, i)
+            moved = leaves[give].poly.intersection(strip)
+            rest, grown = leaves[give].poly.difference(strip), together([leaves[take].poly, moved]) if pieces(moved) else None
+            if grown is None or rest.geom_type != 'Polygon' or rest.interiors:
+                continue
+            over = cells.inside(moved, leaves[give].idx)
+            leaves[take] = Piece(cells, grown, np.union1d(leaves[take].idx, over), leaves[take].model)
+            leaves[give] = Piece(cells, rest, np.setdiff1d(leaves[give].idx, over), leaves[give].model)
+            return meet_ridges(cells, leaves)
     return leaves
 
 
@@ -464,7 +522,7 @@ def finish(cells, poly, leaves, cell):
     leaves = absorb_slivers(cells, join_like(cells, leaves))
     leaves = raise_blocks(cells, poly, leaves, cell)
     leaves = level(absorb_slivers(cells, leaves))
-    return fill_unseen(cells, drop_strips(cells, poly, leaves), cell)
+    return fill_unseen(cells, meet_ridges(cells, leaves), cell)
 
 
 def fit_piece(cells, poly, cell):
@@ -634,7 +692,7 @@ def plane_of(m, region):
 
 def part(frame, poly, model, seen):
     """A part as shape.build takes it. seen: the heights of its returns, which its planes keep near."""
-    lo, hi = (float(seen.min()), float(seen.max())) if len(seen) else (model['e'], model['r'])
+    lo, hi = (float(h) for h in np.percentile(seen, REACH)) if len(seen) else (model['e'], model['r'])
     lo, hi = lo - 0.5, hi + 0.5
     faces = [face for r in regions(poly, model) if r.area >= 0.1
              for face in held(frame.back(r), frame.plane(*plane_of(model, r)), lo, hi, 0.1)]
@@ -667,7 +725,7 @@ def held(poly, plane, lo, hi, over=0.05):
 # ---------- the whole building ----------
 def fit_parts(outline, x, z, y, cell):
     """The parts of the roof over an outline (a polygon in world metres), each wing turned to its own walls."""
-    out = []
+    found = []
     for wing in wings(outline):
         frame = Frame(direction(outer_sides(wing, outline) or list(sides(wing))))
         uv = frame.turn(wing)
@@ -679,8 +737,8 @@ def fit_parts(outline, x, z, y, cell):
             h = float(np.median(y))
             leaves = [Piece(cells, q, np.arange(0), {'type': 'flat', 'e': h, 'r': h, 'bb': bbox(q)})
                       for q in without_holes(uv)]
-        out += [part(frame, l.poly, l.model, cells.y[l.idx]) for l in leaves]
-    return out
+        found += [[frame, cells, l] for l in leaves]
+    return [part(frame, l.poly, l.model, cells.y[l.idx]) for frame, cells, l in drop_strips(outline, found)]
 
 
 def single_parts(outline, x, z, y):

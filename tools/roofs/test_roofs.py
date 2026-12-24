@@ -249,7 +249,7 @@ class Fitted(unittest.TestCase):
         high = (np.abs(pts['x'] - 10) < 0.5) & (np.abs(pts['z'] - 7) < 0.5)
         pts['y'][high] = pts['agl'][high] = 15.0
         outline = Polygon(corners)
-        (_, _, y), _, _ = make.roof_points(building(corners), outline, pts)
+        (_, _, y), _, _, _ = make.roof_points(building(corners), outline, pts)
         self.assertTrue(high.any())
         self.assertLess(y.max(), 7.0)
 
@@ -274,6 +274,32 @@ class Fitted(unittest.TestCase):
                'agl': np.full(6, 2.1), 'last': np.ones(6, bool)}
         entry, info = self.roof(building(corners), {k: np.r_[v, few[k]] for k, v in pts.items()})
         self.assertGreater(min(entry['v'][2::3]) / 100, 5.5)
+
+    def test_a_low_wing_on_lower_ground_keeps_its_height(self):
+        # on a slope the base of the building is well over the ground at its lower end
+        corners = rect(0, 0, 30, 12)
+        pts = scatter(corners, lambda x, z: np.where(x < 18, 7.0, 0.6))
+        pts['agl'] = pts['y'] - np.where(pts['x'] < 18, 0.0, -4.0)
+        b = dict(building(corners, kind='university', h=7), y0=-4.0)
+        entry, info = self.roof(b, pts)
+        self.assertAlmostEqual(min(entry['v'][2::3]) / 100, 0.6, delta=0.15)
+
+    def test_the_rim_of_a_raised_block_is_not_leaves(self):
+        # a pulse that meets the edge of a block goes on to the roof below, as one that meets a leaf does
+        corners = rect(0, 0, 30, 24)
+
+        def height(x, z):
+            return np.where((abs(x - 15) < 4.5) & (abs(z - 12) < 4.5), 14.5, 10.0)
+
+        pts = scatter(corners, height)
+        out = np.maximum(abs(pts['x'] - 15), abs(pts['z'] - 12))
+        rim = (out > 3.5) & (out < 4.5)
+        pts['last'] &= ~(rim & (np.random.default_rng(4).random(len(out)) < 0.4))
+        roof = pts['agl'] > 2
+        self.assertEqual(int(make.leaves_of_trees(pts, roof)[rim].sum()), 0)
+        entry, info = self.roof(building(corners, kind='university', h=15), pts)
+        raised = [f for _, f in faces_of(entry) if f[0][2] > 13]
+        self.assertAlmostEqual(sum(Polygon([(q[0], q[1]) for q in f]).area for f in raised), 81, delta=12)
 
     def test_a_narrow_high_strip_along_an_edge_is_not_a_roof(self):
         # the edge of the neighbour's roof, reaching over the outline
@@ -340,6 +366,18 @@ class Built(unittest.TestCase):
                    ([[(0, 0), (1.7, 1.7), (0.8, 0.9)]], (12, 0, 0), (12, 12)), types=['flat'] * 3)
 
 
+class Needles(unittest.TestCase):
+    def test_a_small_face_far_over_its_own_returns_takes_the_roof_beside_it(self):
+        rings = [ring(rect(0, 0, 10, 6))]
+        parts = [{'type': 'flat', 'faces': [(Polygon(c), (h, 0, 0))], 'range': (h, h)}
+                 for c, h in (([(0, 0), (8, 0), (8, 6), (0, 6)], 7.0), (rect(8, 0, 10, 2), 22.0), (rect(8, 2, 10, 6), 7.0))]
+        x, z = [a.ravel() for a in np.meshgrid(np.arange(0.25, 10, 0.5), np.arange(0.25, 6, 0.5))]
+        for seen_at, top in ((7.3, 700), (21.8, 2200)):     # the second is a chimney that is really there
+            y = np.where((x > 8) & (z < 2), seen_at, 7.0)
+            made = shape.build(rings, parts, 0.0, -2.0, seen={'x': x, 'z': z, 'y': y})
+            self.assertEqual(max(made['v'][2::3]), top)
+
+
 class Extrapolation(unittest.TestCase):
     def test_planes_stay_near_the_heights_seen(self):
         frame = fit.Frame(0.0)
@@ -350,6 +388,13 @@ class Extrapolation(unittest.TestCase):
                 self.assertTrue(4.5 - 0.01 <= a + b * x + c * z <= 6.5 + 0.01)
 
 
+    def test_one_stray_return_does_not_let_a_plane_dive(self):
+        model = {'type': 'shed', 'axis': 'u', 'dir': 1, 'e': 0.0, 'r': 9.0, 'bb': (0, 10, 0, 6)}
+        part = fit.part(fit.Frame(0.0), shapely.box(0, 0, 10, 6), model, np.r_[np.linspace(6, 9, 200), 1.0])
+        low = min(a + b * x + c * z for poly, (a, b, c) in part['faces'] for x, z in poly.exterior.coords)
+        self.assertGreater(low, 5.0)
+
+
 class Unseen(unittest.TestCase):
     def test_a_part_with_a_few_strays_takes_the_height_beside_it(self):
         x, z = [a.ravel() for a in np.meshgrid(np.arange(0.5, 15), np.arange(0.5, 10))]
@@ -358,6 +403,58 @@ class Unseen(unittest.TestCase):
         bare = fit.Piece(cells, shapely.box(15, 0, 24, 10), np.array([len(x), len(x) + 1]))
         out = fit.fill_unseen(cells, [seen, bare], 1.0)
         self.assertEqual((out[1].model['type'], out[1].model['e'], len(out[1].idx)), ('flat', 6.0, 0))
+
+    def test_a_slope_seen_in_few_places_is_kept_when_its_returns_agree(self):
+        x, z = [a.ravel() for a in np.meshgrid(np.arange(0.5, 20), np.arange(0.5, 6))]
+        rng = np.random.default_rng(6)
+        few = rng.choice(len(x), 18, replace=False)        # 15% of the other slope
+        u, v = np.r_[x, x[few]], np.r_[z, z[few] + 6]
+        y = np.where(v < 6, 8 + v / 2, 14 - v / 2)
+        cells = fit.Cells(u, v, y)
+        north = fit.Piece(cells, shapely.box(0, 0, 20, 6), np.arange(len(x)))
+        south = fit.Piece(cells, shapely.box(0, 6, 20, 12), np.arange(len(x), len(u)))
+        out = fit.fill_unseen(cells, [north, south], 1.0)
+        self.assertEqual(len(out[1].idx), 18)
+        # and a part that must be filled is carried on at the mean height of a pitched neighbour, not at its eaves
+        south = fit.Piece(cells, shapely.box(0, 6, 20, 12), np.arange(len(x), len(x) + 3))
+        out = fit.fill_unseen(cells, [north, south], 1.0)
+        self.assertAlmostEqual(out[1].model['e'], 9.5, delta=0.2)
+
+
+class Ridge(unittest.TestCase):
+    def test_a_slope_that_runs_past_the_ridge_stops_where_the_other_meets_it(self):
+        # 40 m of gable, 9 to 17 m high and 14 m deep, cut 1.5 m north of its ridge
+        x, z = [a.ravel() for a in np.meshgrid(np.arange(0.5, 40), np.arange(0.25, 14, 0.5))]
+        cells = fit.Cells(x, z, 17 - np.abs(z - 7) * 8 / 7)
+        leaves = []
+        for z0, z1, way, top in ((0, 5.5, 1, 9 + 5.5 * 8 / 7), (5.5, 14, -1, 9 + 8.5 * 8 / 7)):
+            model = {'type': 'shed', 'axis': 'v', 'dir': way, 'e': 9.0, 'r': top, 'bb': (0, 40, z0, z1)}
+            poly = shapely.box(0, z0, 40, z1)
+            leaves.append(fit.Piece(cells, poly, cells.inside(poly), model))
+        low, high = fit.meet_ridges(cells, leaves)
+        self.assertAlmostEqual(low.poly.bounds[3], 7.0, delta=0.05)
+        self.assertAlmostEqual(high.poly.bounds[1], 7.0, delta=0.05)
+        self.assertAlmostEqual(float(fit.evaluate(low.model, 20.0, 7.0)), 17.0, delta=0.05)
+
+
+class Strips(unittest.TestCase):
+    def fallen(self, *beyond):
+        """A roof at 5 m, a narrow part at 15 m along the end wall of its wing, and what stands beyond it."""
+        boxes = [(0, 0, 20, 10, 5.0), (20, 0, 23, 10, 15.0), *beyond]
+        outline = shapely.union_all([shapely.box(*b[:4]) for b in boxes])
+        frame = fit.Frame(0.0)
+        found = []
+        for x0, z0, x1, z1, h in boxes:
+            x, z = [a.ravel() for a in np.meshgrid(np.arange(x0 + 0.5, x1), np.arange(z0 + 0.5, z1))]
+            cells = fit.Cells(x, z, np.full(len(x), h))
+            found.append([frame, cells, fit.Piece(cells, shapely.box(x0, z0, x1, z1), np.arange(len(x)))])
+        return fit.drop_strips(outline, found)[1][2].model['e']
+
+    def test_a_strip_against_the_outside_comes_down(self):
+        self.assertEqual(self.fallen(), 5.0)
+
+    def test_the_other_wings_roof_at_that_height_holds_it_up(self):
+        self.assertEqual(self.fallen((23, 0, 40, 10, 15.0)), 15.0)
 
 
 class Download(unittest.TestCase):

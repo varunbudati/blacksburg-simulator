@@ -31,11 +31,14 @@ OPEN_GROUND = 0.4    # share of a big outline: more than this and the building t
 UNDER_DOOR = {'garage', 'garages', 'carport', 'shed', 'roof', 'parking', 'greenhouse'}   # these may be lower than a door
 CANOPY_RISE = 2.0    # m above the lower roof: a return this high may be the top of a tree
 CANOPY_SHARE = 0.2   # of the returns round it: more than this from pulses that went on and it is leaves, not a roof
+ONE_LEVEL = 0.3      # m: returns this close in height lie on one surface...
+LEVEL_SHARE = 0.8    # ...and when this share of those round a return do, it is a roof's edge, not a leaf
 
 
 def leaves_of_trees(pts, roof):
     """Which of the roof returns are a tree's. A roof sends one echo back per pulse; leaves let part of the pulse on,
-    so round a return in a tree much of what is at its height and above came from pulses that also went further."""
+    so round a return in a tree much of what is at its height and above came from pulses that also went further. The
+    rim of a raised block splits pulses too; there all of it lies at one level, which leaves do not."""
     y = pts['y']
     high = np.flatnonzero(roof & (y > np.percentile(y[roof], 25) + CANOPY_RISE)) if roof.any() else []
     out = np.zeros(len(y), bool)
@@ -43,12 +46,14 @@ def leaves_of_trees(pts, roof):
         at = np.c_[pts['x'], pts['z']]
         for i, near in zip(high, cKDTree(at).query_ball_point(at[high], 1.0)):
             above = np.array(near)[y[near] > y[i] - 1.0]
-            out[i] = (~pts['last'][above]).mean() > CANOPY_SHARE
+            level = len(above) >= 4 and (np.abs(y[above] - y[i]) <= ONE_LEVEL).mean() >= LEVEL_SHARE
+            out[i] = not level and (~pts['last'][above]).mean() > CANOPY_SHARE
     return out
 
 
 def roof_points(building, outline, pts):
-    """One height per square of roof (x, z, y), and how much of the roof the scan covers."""
+    """One height per square of roof (x, z, y), the size of the squares, how much of the roof the scan covers, and every
+    roof return with the height of the ground under it."""
     inner = outline.buffer(-0.3)
     if inner.is_empty or inner.area < 6:
         inner = outline
@@ -59,6 +64,7 @@ def roof_points(building, outline, pts):
     if building['k'] != 'greenhouse':    # glass lets the pulse through as leaves do
         roof &= ~leaves_of_trees(pts, roof)
     x, z, y = x[roof], z[roof], y[roof]
+    returns = {'x': x, 'z': z, 'y': y, 'ground': y - agl[roof]}
     x0, z0, x1, z1 = inner.bounds
 
     def cover(cell):
@@ -79,7 +85,7 @@ def roof_points(building, outline, pts):
         x, z, y = x[sel], z[sel], y[sel]
         keep = y < np.percentile(y, 99.3) + 1.0      # the few highest are branches
         x, z, y = x[keep], z[keep], y[keep]
-    return (x, z, y), cell, stats
+    return (x, z, y), cell, stats, returns
 
 
 def height_on(entry, x, z):
@@ -113,9 +119,19 @@ def measure(entry, cells):
             'within1': round(float((off < 1.0).mean()), 3)}
 
 
-def entry_of(building, parts, source):
+def grounded(parts, returns):
+    """Gives each part the height of the ground under it, where the scan has returns over it: on a slope a low wing
+    stands on lower ground than the building's base, and its door is measured from there."""
+    for part in parts:
+        under = shapely.contains_xy(shapely.union_all([poly for poly, _ in part['faces']]), returns['x'], returns['z'])
+        if under.any():
+            part['ground'] = float(np.median(returns['ground'][under]))
+    return parts
+
+
+def entry_of(building, parts, source, returns):
     door = 0 if building['k'] in UNDER_DOOR else shape.DOOR
-    made = shape.build(building['rings'], parts, building['y'], building['y0'], door)
+    made = shape.build(building['rings'], grounded(parts, returns), building['y'], building['y0'], door, returns)
     if made is None or shape.problems(building['rings'], made, building['y'], building['y0']):
         return None
     if max(made['v'][2::3]) < (building['y'] + 1.5) * 100:
@@ -127,14 +143,14 @@ def meets(m):
     return m.get('median', 9) <= 0.3 and m.get('within05', 0) >= 0.75
 
 
-def fitted(building, outline, cells, cell):
+def fitted(building, outline, cells, cell, returns):
     """The roof from the scan and how close it is, or None."""
     x, z, y = cells
-    best = entry_of(building, fit.fit_parts(outline, x, z, y, cell), 'scan')
+    best = entry_of(building, fit.fit_parts(outline, x, z, y, cell), 'scan', returns)
     measured = measure(best, cells) if best else {}
     area = building['area']
     if best is None or area < RULE_LIMIT:
-        one = entry_of(building, fit.single_parts(outline, x, z, y), 'scan')
+        one = entry_of(building, fit.single_parts(outline, x, z, y), 'scan', returns)
         if one:
             m = measure(one, cells)
             poor = area < SMALL and not meets(measured)
@@ -152,7 +168,7 @@ def roof_for(building, pts):
     outline = max(fit.pieces(scan.building_polygon(building)), key=lambda q: q.area)
     info = {'id': building['id'], 'name': building['name'], 'k': building['k'], 'area': building['area'],
             'mapHeight': building['h'], 'from': None, 'why': None}
-    cells, cell, stats = roof_points(building, outline, pts)
+    cells, cell, stats, returns = roof_points(building, outline, pts)
     info.update(stats)
     y = cells[2]
     missing = len(y) < 8 or (stats['cover'] < 0.35 and stats['ground'] > 0.5)
@@ -164,7 +180,7 @@ def roof_for(building, pts):
     elif replaced:
         info['why'] = f"{stats['ground']:.0%} of the outline was open ground in the scan"
     else:
-        entry, measured = fitted(building, outline, cells, cell)
+        entry, measured = fitted(building, outline, cells, cell, returns)
         if entry is None:
             info['why'] = 'no valid roof from the fit'
         elif measured.get('within1', 0) < 0.6:
@@ -178,7 +194,8 @@ def roof_for(building, pts):
             if building['y'] + 2.5 <= seen <= building['y'] + max(building['h'] + 3, 1.5 * building['h']):
                 ridge = seen
         lowest = building['y0'] + 1.5
-        entry = entry_of(building, fit.rule_parts(outline, max(ridge, lowest + 0.5), building['y'], lowest), 'rule')
+        entry = entry_of(building, fit.rule_parts(outline, max(ridge, lowest + 0.5), building['y'], lowest), 'rule',
+                         returns)
         measured = measure(entry, cells) if entry and not missing else {}
     if entry:
         info.update(measured or {}, **{'from': entry['from']}, parts=len(entry['p']),

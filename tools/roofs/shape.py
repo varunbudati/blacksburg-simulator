@@ -12,7 +12,9 @@ TINY_WIDTH = 5.0       # dm: and so do slivers
 STEP = 25              # cm: a lower step than this is noise, not a step
 OVERRUN = 0.1          # m a plane may pass what the scan saw before it is levelled off: one step of the grid on a slope
 LOWEST = 150           # cm above the lowest ground
-DOOR = 240             # cm above the building's base: a roof with walls under it is no lower than a door
+DOOR = 240             # cm above the ground there: a roof with walls under it is no lower than a door
+NEEDLE = 3000          # dm2: a face smaller than this...
+NEEDLE_DROP = 2.0      # m: ...that stands this far over the returns inside it is the tail of a neighbour's roof
 HIGHEST = 7000         # cm above the building's base
 
 
@@ -404,9 +406,9 @@ def drop_straight_points(faces, rings):
             return faces
 
 
-def heights(faces, y, y0, door):
+def heights(faces, low):
     """The height in cm of every corner of every face."""
-    low, high = lowest_roof(y, y0, door), round(y * 100) + HIGHEST
+    low, high = low
     out = [None] * len(faces)
     for k, f in enumerate(faces):
         if f.label[0] == 'flat':
@@ -440,39 +442,69 @@ def heights(faces, y, y0, door):
     return [[int(min(max(round(h), low), high)) for h in hs] for hs in out]
 
 
-def lowest_roof(y, y0, door):
-    """The lowest (cm) a corner may be made: clear of the ground, and `door` cm over the base."""
+def height_at(label, x, z):
+    """The height (m) of a face's label at points given in metres."""
+    if label[0] == 'flat':
+        return np.full(np.shape(x), label[1] / 100)
+    _, (a, b, c) = label
+    return a + b * x + c * z
+
+
+def lower_needles(faces, seen):
+    """A small face whose own returns lie far under it takes the roof of the neighbour that comes closest to them."""
+    x, z, y = seen['x'], seen['z'], seen['y']
+    for a in sorted((f for f in faces if f.area() < NEEDLE), key=Face.area):
+        poly = Polygon(a.pts)
+        inside = shapely.contains_xy(poly, x * 10, z * 10)
+        if inside.sum() < 4 or np.median(height_at(a.label, x[inside], z[inside]) - y[inside]) <= NEEDLE_DROP:
+            continue
+        level, c = float(np.median(y[inside])), poly.centroid
+        k = faces.index(a)
+        near = [faces[j].label for i, j in sorted(neighbours(faces)) if i == k]
+        best = min(near, key=lambda q: abs(height_at(q, c.x / 10, c.y / 10) - level), default=None)
+        if best and height_at(best, c.x / 10, c.y / 10) < height_at(a.label, c.x / 10, c.y / 10) - 1.0:
+            a.label = best
+
+
+def lowest_roof(y, y0, door, ground=None):
+    """The lowest (cm) a corner may be made: clear of the ground, and `door` cm over the base, or over the ground under
+    that part of the roof (m) where that is lower."""
     clear = round(y0 * 100) + LOWEST
-    return max(clear, round(y * 100) + door) if door else clear
+    base = y if ground is None else min(y, ground)
+    return max(clear, round(base * 100) + door) if door else clear
 
 
-def build(rings, parts, y, y0, door=DOOR):
+def build(rings, parts, y, y0, door=DOOR, seen=None):
     """The roof in its exact form, or None. parts: [{'type', 'faces': [(polygon, (a, b, c))], 'range': (lo, hi)}],
-    in metres, each plane being y = a + b x + c z."""
-    made = exact(rings, parts, y, y0, door)
+    in metres, each plane being y = a + b x + c z, and 'ground' where the scan shows the ground under the part.
+    seen: the roof returns (x, z, y in metres)."""
+    made = exact(rings, parts, y, y0, door, seen)
     if made and problems(rings, made, y, y0):
         # the grid can leave a sliver just outside a slanted wall, and without it the outer edge doubles back round it
-        made = exact(rings, parts, y, y0, door, 1.0)
+        made = exact(rings, parts, y, y0, door, seen, 1.0)
     return made
 
 
-def exact(rings, parts, y, y0, door, reach=0.0):
+def exact(rings, parts, y, y0, door, seen=None, reach=0.0):
     sources = [(poly, (n, plane)) for n, part in enumerate(parts) for poly, plane in part['faces']]
     faces = labelled_faces(rings, sources, reach)
     if not faces:
         return None
     # what each part may reach, inside what a roof may reach at all
-    low, high = lowest_roof(y, y0, door) / 100, (round(y * 100) + HIGHEST) / 100
-    spans = [tuple(min(max(h, low), high) for h in part['range']) for part in parts]
+    lows = [lowest_roof(y, y0, door, part.get('ground')) for part in parts]
+    high = (round(y * 100) + HIGHEST) / 100
+    spans = [tuple(min(max(h, low / 100), high) for h in part['range']) for low, part in zip(lows, parts)]
     faces = hold(rings, absorb_tiny(faces), spans, reach)
     if not faces:
         return None
     # levelling a plane off can leave the tip it cut as a needle of its own, standing metres over what is beside it
     faces = absorb_tiny(faces)
+    if seen is not None:
+        lower_needles(faces, seen)
     level_flats(faces)
     faces = join_alike(faces)
     faces = drop_straight_points(faces, rings)
-    tall = heights(faces, y, y0, door)
+    tall = heights(faces, (min(lows), round(y * 100) + HIGHEST))
 
     index, v, made = {}, [], []
     for f, hs in zip(faces, tall):
