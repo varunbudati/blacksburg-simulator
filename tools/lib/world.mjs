@@ -5,8 +5,8 @@ import { latticeHeight } from '../../src/shared/heightfield.js';
 import { ringArea, ringCentroid, pointInRings, simplifyDP } from '../../src/shared/poly.js';
 import { decodeRoof, lowestRoofOver } from '../../src/shared/roofs.js';
 import { tileOf } from '../../src/shared/tilegrid.js';
-import { DATA, G, ROOT, config, loadGrid, originElevation, toCm } from './terrain.mjs';
-import { loadOsm } from './overpass.mjs';
+import { DATA, G, ROOT, config, loadGrid, originElevation } from './terrain.mjs';
+import { loadOsm, loadRoadNodes } from './overpass.mjs';
 import { areaKind, buildingHeight, keepsPlain, onPlainGround, pathKind, skipBuilding, buildingKind } from './classify.mjs';
 import { bakedKeys } from './area.mjs';
 import { passageThrough } from './passages.mjs';
@@ -15,9 +15,11 @@ import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
 import { dmRing, hasRoof, outlineKey, outlineRings } from './outlines.mjs';
 import { assembleTrees } from './treelist.mjs';
+import { cutLine, gridGround, roadInput, roadReport, shapeRoads } from './roads/input.mjs';
 
 const OVERRIDES = `${ROOT}tools/overrides.json`;
 const ROOFS = `${ROOT}tools/roofs.json`; // made by tools/roofs/; the bake works without it
+const ROADS = `${ROOT}tools/roads.json`; // what the map does not say about its roads
 export const TOWN_HEIGHTS = `${ROOT}tools/town-heights.json`; // made by town.mjs; the bake works without it
 const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 const SIZE = config.tileSize;
@@ -80,15 +82,64 @@ function walk(f, step, closed) {
 
 // -- ground ---------------------------------------------------------------------------------
 
-function groundSampler(grid) {
-  const originElevM = originElevation(grid);
-  const step = config.nearStep;
-  const nx = (G.maxX - G.minX) / step + 1, nz = (G.maxZ - G.minZ) / step + 1;
-  const cm = new Int16Array(nx * nz);
-  for (let j = 0; j < nz; j++) {
-    for (let i = 0; i < nx; i++) cm[j * nx + i] = toCm(grid[j * G.stride * G.width + i * G.stride], originElevM);
+// The ground as the tiles draw it: the lattice over the baked rectangle, in centimetres above the origin.
+export function latticeGround(cm, rect = G, step = config.nearStep) {
+  const nx = (rect.maxX - rect.minX) / step + 1, nz = (rect.maxZ - rect.minZ) / step + 1;
+  return (x, z) => latticeHeight(cm, nx, step, x - rect.minX, z - rect.minZ, nz);
+}
+
+// The lowest ground along the rings, on a lattice of `step` metres. Between the lines of its triangles (x, z and x + z at
+// whole steps) the ground is flat, so the lowest is at a corner or where a ring crosses one of those lines.
+function lowestAlong(at, rings, step) {
+  let low = Infinity;
+  for (const f of rings) {
+    for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) {
+      const ax = f[j], az = f[j + 1], bx = f[i], bz = f[i + 1];
+      low = Math.min(low, at(bx, bz));
+      for (const [p, q] of [[ax, bx], [az, bz], [ax + az, bx + bz]]) {
+        if (p === q) continue;
+        for (let v = Math.ceil(Math.min(p, q) / step) * step; v <= Math.max(p, q); v += step) {
+          const t = (v - p) / (q - p);
+          low = Math.min(low, at(ax + (bx - ax) * t, az + (bz - az) * t));
+        }
+      }
+    }
   }
-  return { originElevM, at: (x, z) => latticeHeight(cm, nx, step, x - G.minX, z - G.minZ, nz) };
+  return low;
+}
+
+// Where a building stands on the ground `at`: y the median along its outline and top the highest, both of samples, and
+// y0 the lowest ground under any of its walls, the courtyards' among them.
+export function footing(at, outer, holes = [], step = config.nearStep) {
+  const samples = walk(outer, Math.min(4, perimeter(outer) / 8), true).map(([x, z]) => at(x, z));
+  const sorted = samples.slice().sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  // down to the centimetre below, so that a wall never starts over the ground
+  const y0 = Math.floor(lowestAlong(at, [outer, ...holes], step) * 100 + 1e-6) / 100;
+  return { y: round(median, 2), y0, top: sorted[sorted.length - 1] };
+}
+
+// The drawn lines of the map that are no road: roads are in the roads' own records. `paths` go in the tiles, without the
+// stretches of footway that became walks (`used`); `whole` are the same lines uncut, for the overview.
+export function mapPaths(ways, flat, used = new Map(), plain = config.plainGround) {
+  const paths = [], whole = [];
+  for (const w of ways) {
+    const tags = w.tags;
+    if (!tags || (tags.tunnel && tags.tunnel !== 'building_passage')) continue;
+    const kind = pathKind(tags);
+    if (!kind || kind.k === 'road') continue;
+    const line = flat(w);
+    const cut = tags.highway ? used.get(w.id) : undefined;
+    const add = (list, f) => {
+      const pts = dedupe(simplifyDP(dedupe(f), 0.6, false));
+      // lawns named in the config stay plain: a path that lies wholly on one is not drawn
+      if (pts.length >= 4 && !keepsPlain(pts, plain)) list.push({ id: `w${w.id}`, k: kind.k, w: round(kind.w, 1), pts });
+    };
+    add(whole, line);
+    for (const piece of cutLine(line, cut)) add(paths, piece);
+  }
+  return { paths, whole };
 }
 
 // -- roofs ----------------------------------------------------------------------------------
@@ -177,7 +228,7 @@ export function buildModel() {
   if (memo) return memo;
   const osm = loadOsm();
   const grid = loadGrid();
-  const ground = groundSampler(grid);
+  const originElevM = originElevation(grid);
   const { toWorld } = makeProjector(config);
   const overrides = existsSync(OVERRIDES) ? JSON.parse(readFileSync(OVERRIDES, 'utf8')) : {};
   const town = existsSync(TOWN_HEIGHTS) ? JSON.parse(readFileSync(TOWN_HEIGHTS, 'utf8')).b : {};
@@ -272,68 +323,6 @@ export function buildModel() {
   }
   records.sort((a, b) => idCompare(a.c, b.c));
 
-  // passages: building_passage ways
-  const passageWays = [];
-  for (const w of wayList) {
-    if (w.tags?.tunnel !== 'building_passage') continue;
-    const kind = pathKind(w.tags);
-    const pts = wayFlat(w);
-    if (kind && pts.length >= 4) passageWays.push({ pts, kind, box: bboxOf(pts) });
-  }
-
-  const buildings = [];
-  for (const r of records) {
-    const tags = r.c.tags;
-    const outer = r.rings[0];
-    const samples = walk(outer, Math.min(4, perimeter(outer) / 8), true).map(([x, z]) => ground.at(x, z));
-    const sorted = samples.slice().sort((a, b) => a - b);
-    const mid = sorted.length >> 1;
-    const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-    const y = round(median, 2), y0 = round(sorted[0], 2), top = sorted[sorted.length - 1];
-    const [townFt, isNew] = town[r.c.id] ?? [];
-    const campus = config.treeCap?.full; // the tiles that keep the heights they had before the town was added
-    const inTown = !!campus && !(r.tx >= campus.tx0 && r.tx <= campus.tx1 && r.tz >= campus.tz0 && r.tz <= campus.tz1);
-    const { h: base, source } = buildingHeight(tags, r.area, overrides[r.c.id], townFt, inTown);
-    const h = round(Math.max(base, top + 3 - y), 2);
-    const lv = parseFloat(tags['building:levels']);
-    const g = [];
-    for (const pw of passageWays) {
-      if (!overlap(pw.box, bboxes.get(r))) continue;
-      const hit = passageThrough(pw.pts, outer);
-      if (!hit) continue;
-      const clear = pw.kind.k === 'road' ? 4.5 : 3; // what the passage wants; `c` is what fits under the roof
-      g.push({ a: hit.a, b: hit.b, w: round(pw.kind.w + 2, 1), c: round(Math.min(clear, h - 0.5), 1), clear });
-    }
-    buildings.push({
-      id: r.c.id, name: tags.name || null, h, source, y, y0, lv: Number.isFinite(lv) ? lv : null,
-      k: buildingKind(tags, r.c.part ? tags['building:part'] : tags.building), rings: r.rings, area: r.area, tx: r.tx, tz: r.tz, g, ...(isNew ? { new: true } : {}),
-    });
-  }
-
-  // roofs, before anything reads a height
-  const roofWarnings = [];
-  if (existsSync(ROOFS)) {
-    const { stale, gone, low } = attachRoofs(buildings, JSON.parse(readFileSync(ROOFS, 'utf8')));
-    for (const id of stale) roofWarnings.push(`the roof of ${id} was made for another outline: flat at the map's height`);
-    for (const id of gone) roofWarnings.push(`there is a roof for ${id}, but no building on the map takes it`);
-    for (const id of low) roofWarnings.push(`the roof of ${id} leaves a passage under ${PASSAGE_LOW} m high: check the roof`);
-  }
-  markParts(buildings);
-  const bySource = {};
-  for (const b of buildings) bySource[b.source] = (bySource[b.source] || 0) + 1;
-
-  // paths -----------------------------------------------------------------------------------
-  const paths = [];
-  for (const w of wayList) {
-    const tags = w.tags;
-    if (!tags || (tags.tunnel && tags.tunnel !== 'building_passage')) continue;
-    const kind = pathKind(tags);
-    if (!kind) continue;
-    const pts = dedupe(simplifyDP(dedupe(wayFlat(w)), 0.6, false));
-    // lawns named in the config stay plain: a path that lies wholly on one is not drawn
-    if (pts.length >= 4 && !keepsPlain(pts, config.plainGround)) paths.push({ id: `w${w.id}`, k: kind.k, w: round(kind.w, 1), pts });
-  }
-
   // areas -----------------------------------------------------------------------------------
   const areas = [];
   // leaf_type of a wood: 1 conifer, 0 broadleaf, undefined when untagged or mixed (scatter then picks by position)
@@ -362,6 +351,74 @@ export function buildModel() {
     if (k) addArea(`r${r.id}`, k, relGroups(r), leafOf(r.tags));
   }
 
+  // roads ------------------------------------------------------------------------------------
+  // They shape the ground, so everything that stands on it comes after them.
+  const roads = shapeRoads(roadInput({
+    ways: wayList,
+    nodes: new Map([...nodes].map(([id, n]) => [id, { x: n.p[0], z: n.p[1] }])),
+    extra: loadRoadNodes(),
+    toWorld,
+    buildings: records.map((r) => ({ id: r.c.id, name: r.c.tags.name, rings: r.rings, parking: r.c.tags.building === 'parking' || r.c.tags.amenity === 'parking' })),
+    areas: areas.filter((a) => a.k === 'parking' || a.k === 'paving'),
+    open: areas.filter((a) => a.k === 'water' || a.k === 'pitch').map((a) => a.rings[0]),
+    grid: gridGround(grid, G, originElevM),
+    plain: config.plainGround,
+    overrides: JSON.parse(readFileSync(ROADS, 'utf8')),
+    keys: baked,
+  }));
+  const at = latticeGround(roads.lattice);
+  const ground = areas.filter((a) => !roads.joined.has(a.id)); // a parking strip that became part of its street is not drawn twice
+
+  // passages: building_passage ways, and the service ways that go through a building without saying so
+  const passageWays = roads.openings.map((o) => ({ pts: o.pts, kind: { k: 'road', w: o.w }, box: bboxOf(o.pts), only: o.only }));
+  for (const w of wayList) {
+    if (w.tags?.tunnel !== 'building_passage') continue;
+    const kind = pathKind(w.tags);
+    const pts = wayFlat(w);
+    // through a building a road is as wide as the roads' own record of it
+    if (kind && pts.length >= 4) passageWays.push({ pts, kind: { k: kind.k, w: roads.passageWidth(w) ?? kind.w }, box: bboxOf(pts) });
+  }
+
+  const buildings = [];
+  for (const r of records) {
+    const tags = r.c.tags;
+    const outer = r.rings[0];
+    const { y, y0, top } = footing(at, outer, r.rings.slice(1));
+    const [townFt, isNew] = town[r.c.id] ?? [];
+    const campus = config.treeCap?.full; // the tiles that keep the heights they had before the town was added
+    const inTown = !!campus && !(r.tx >= campus.tx0 && r.tx <= campus.tx1 && r.tz >= campus.tz0 && r.tz <= campus.tz1);
+    const { h: base, source } = buildingHeight(tags, r.area, overrides[r.c.id], townFt, inTown);
+    const h = round(Math.max(base, top + 3 - y), 2);
+    const lv = parseFloat(tags['building:levels']);
+    const g = [];
+    for (const pw of passageWays) {
+      if (pw.only?.has(r.c.id) === false || !overlap(pw.box, bboxes.get(r))) continue;
+      const hit = passageThrough(pw.pts, outer);
+      if (!hit) continue;
+      const clear = pw.kind.k === 'road' ? 4.5 : 3; // what the passage wants; `c` is what fits under the roof
+      g.push({ a: hit.a, b: hit.b, w: round(pw.kind.w + 2, 1), c: round(Math.min(clear, h - 0.5), 1), clear });
+    }
+    buildings.push({
+      id: r.c.id, name: tags.name || null, h, source, y, y0, lv: Number.isFinite(lv) ? lv : null,
+      k: buildingKind(tags, r.c.part ? tags['building:part'] : tags.building), rings: r.rings, area: r.area, tx: r.tx, tz: r.tz, g, ...(isNew ? { new: true } : {}),
+    });
+  }
+
+  // roofs, before anything reads a height
+  const roofWarnings = [];
+  if (existsSync(ROOFS)) {
+    const { stale, gone, low } = attachRoofs(buildings, JSON.parse(readFileSync(ROOFS, 'utf8')));
+    for (const id of stale) roofWarnings.push(`the roof of ${id} was made for another outline: flat at the map's height`);
+    for (const id of gone) roofWarnings.push(`there is a roof for ${id}, but no building on the map takes it`);
+    for (const id of low) roofWarnings.push(`the roof of ${id} leaves a passage under ${PASSAGE_LOW} m high: check the roof`);
+  }
+  markParts(buildings);
+  const bySource = {};
+  for (const b of buildings) bySource[b.source] = (bySource[b.source] || 0) + 1;
+
+  // paths -----------------------------------------------------------------------------------
+  const { paths, whole } = mapPaths(wayList, wayFlat, roads.used);
+
   // trees -----------------------------------------------------------------------------------
   const mapped = [];
   for (const [, n] of [...nodes.entries()].sort((a, b) => a[0] - b[0])) {
@@ -380,16 +437,25 @@ export function buildModel() {
     return tx >= full.tx0 && tx <= full.tx1 && tz >= full.tz0 && tz <= full.tz1 ? 1200 : cap;
   };
   const { trees, stats: treeStats } = assembleTrees({
-    mapped, tileRange: config.tileRange, keys: baked, size: SIZE, cap: config.treeCap ? capOf : 1200,
-    woods: areas.filter((a) => a.k === 'wood').map((a) => ({ rings: a.rings, leaf: a.leaf })),
+    mapped: roads.standTrees(mapped, records.map((r) => r.rings)), tileRange: config.tileRange, keys: baked, size: SIZE, cap: config.treeCap ? capOf : 1200,
+    woods: ground.filter((a) => a.k === 'wood').map((a) => ({ rings: a.rings, leaf: a.leaf })),
     buildings: records.map((r) => r.rings),
-    blockAreas: areas.filter((a) => ['water', 'pitch', 'paving', 'parking'].includes(a.k)).map((a) => a.rings),
-    paths,
+    blockAreas: ground.filter((a) => ['water', 'pitch', 'paving', 'parking'].includes(a.k)).map((a) => a.rings),
+    paths: [...paths, ...roads.lines],
+    taken: roads.onRoad,
   });
 
   const lost = [...warnings].map(([id, n]) => `relation ${id} lost ${n} way(s) that did not close into a ring`);
-  memo = { warnings: [...lost, ...roofWarnings], osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM: ground.originElevM, buildings, paths, areas, trees, treeStats, bySource };
+  memo = {
+    warnings: [...lost, ...roofWarnings], osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM, buildings, paths, areas: ground, trees, treeStats, bySource,
+    lattice: roads.lattice, roadTiles: roads.tiles, graph: roads.graph, roadReport: roads.report, mapPaths: whole, overviewRoads: roads.roads,
+  };
   return memo;
+}
+
+// Builds the roads with everything they need and says what came out; writes nothing.
+export function roadsStage() {
+  for (const line of roadReport(buildModel().roadReport)) console.log(`roads: ${line}`);
 }
 
 export function worldStage() {
@@ -400,6 +466,7 @@ export function worldStage() {
   const c = out.totals;
   console.log(`world: ${c.b} buildings, ${c.p} path pieces, ${c.a} area pieces, ${c.t} trees in ${out.tiles.size} tiles; overview.json ${out.overviewBytes} bytes`);
   for (const w of model.warnings) console.warn(`world: warning: ${w}`);
+  for (const line of roadReport(model.roadReport)) console.log(`world: roads: ${line}`);
   if (model.treeStats) console.log(`world: trees: ${model.treeStats.mapped} mapped kept, ${model.treeStats.droppedInBuildings} dropped inside buildings, ${model.treeStats.droppedOnPaths} dropped on paths, ${model.treeStats.scattered} scattered, most in one tile ${model.treeStats.busiest}`);
   console.log(`world: height sources ${JSON.stringify(model.bySource)}`);
 }

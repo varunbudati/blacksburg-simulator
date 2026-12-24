@@ -7,9 +7,11 @@ import { areaKind } from './classify.mjs';
 
 export const OSM_FILE = `${CACHE}osm.json`;
 export const LAND_FILE = `${CACHE}osm-land.json`;
+export const ROADS_FILE = `${CACHE}osm-roads.json`;
 export const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
 const BOX_FILE = `${CACHE}osm.box.json`; // the box the cached download was fetched with
 const LAND_BOX_FILE = `${CACHE}osm-land.box.json`;
+const ROADS_BOX_FILE = `${CACHE}osm-roads.box.json`;
 const POLICY = { attempts: 25, firstPauseMs: 5000, maxPauseMs: 60000, timeoutMs: 200000 };
 
 // South, west, north, east, in degrees: the baked area plus osmMargin, rounded outward to 4 decimals. All four
@@ -58,6 +60,17 @@ export function overpassQuery(cfg = config) {
 out body; >; out skel qt;`;
 }
 
+// What the map query leaves out: its `>; out skel` drops the tags of a way's nodes, and it asks for no restriction.
+export function roadsQuery(cfg = config) {
+  const [s, w, n, e] = overpassBox(cfg);
+  return `[out:json][timeout:180][bbox:${s},${w},${n},${e}];
+(
+  node["highway"~"^(traffic_signals|stop|give_way|crossing|turning_circle|mini_roundabout)$"];
+  relation["type"="restriction"];
+);
+out body;`;
+}
+
 export function landQuery(cfg = config) {
   const [s, w, n, e] = landBox(cfg);
   return `[out:json][timeout:180][bbox:${s},${w},${n},${e}];
@@ -94,6 +107,14 @@ export function checkLand(buffer) {
   return json;
 }
 
+export function checkRoads(buffer, cfg = config) {
+  const json = parseAnswer(buffer);
+  const crossings = (json.elements || []).filter((e) => e.type === 'node' && e.tags?.highway === 'crossing').length;
+  const least = cfg.expect.crossingNodes;
+  if (crossings < least) throw new Error(`the Overpass answer has only ${crossings} crossing nodes (expected at least ${least})`);
+  return json;
+}
+
 // One query kept in the cache, with a record of the box it was fetched with.
 async function download({ name, file, boxRecord, box, query, check, offline, refresh }) {
   const cached = existsSync(file);
@@ -121,9 +142,19 @@ async function download({ name, file, boxRecord, box, query, check, offline, ref
   }
 }
 
+// The two downloads that make the roads should be of one map: a node moved between them bends a road. -> a warning, or null
+export function checkDates(map, roads) {
+  const [a, b] = [map, roads].map((j) => j.osm3s?.timestamp_osm_base);
+  if (!(Math.abs(Date.parse(a) - Date.parse(b)) > 86400000)) return null;
+  return `WARNING: tools/cache/osm.json is of the map of ${a} and osm-roads.json of ${b}, more than a day apart; roads may be bent where the map changed between. Run \`npm run bake -- --stage=osm --refresh\` to download both again.`;
+}
+
 export async function osmStage({ offline = false, refresh = false } = {}) {
   mkdirSync(CACHE, { recursive: true });
   const json = await download({ name: 'osm.json', file: OSM_FILE, boxRecord: BOX_FILE, box: overpassBox(), query: overpassQuery(), check: checkOverpass, offline, refresh });
+  const roads = await download({ name: 'osm-roads.json', file: ROADS_FILE, boxRecord: ROADS_BOX_FILE, box: overpassBox(), query: roadsQuery(), check: checkRoads, offline, refresh });
+  const apart = checkDates(json, roads);
+  if (apart) console.warn(apart);
   if (config.farMargin > 0) {
     await download({ name: 'osm-land.json', file: LAND_FILE, boxRecord: LAND_BOX_FILE, box: landBox(), query: landQuery(), check: checkLand, offline, refresh });
   }
@@ -141,4 +172,11 @@ export function loadOsm() {
   if (!existsSync(OSM_FILE)) throw new Error('tools/cache/osm.json is missing: run the osm stage first');
   checkCachedBox(); // the world and far stages can run without the osm stage
   return JSON.parse(readFileSync(OSM_FILE, 'utf8'));
+}
+
+// The tagged nodes and turn restrictions the road network reads.
+export function loadRoadNodes() {
+  if (!existsSync(ROADS_FILE)) throw new Error('tools/cache/osm-roads.json is missing: run the osm stage first');
+  checkCachedBox(ROADS_BOX_FILE, config, overpassBox(), 'osm-roads.json');
+  return JSON.parse(readFileSync(ROADS_FILE, 'utf8'));
 }

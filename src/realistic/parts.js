@@ -24,6 +24,7 @@ const CORNER = 0.15;                 // m between a shop's door and the end of i
 const COPING_OUT = 0.12, COPING_H = 0.18, COPING_IN = 0.3, BAND = 0.3;
 const BLOCK_W = 0.14, BLOCK_H = 0.25, BLOCK_OUT = 0.24, MOST_BLOCKS = 24;
 const CHIMNEY_W = 0.7, CHIMNEY_D = 0.5;
+const STEPS_OVER = 1.5;              // m over a floor that a road or walk may lie and still be the ground at its door
 
 // -- what may not be built on ---------------------------------------------------------------
 
@@ -57,6 +58,13 @@ function obstacles(rec, records, plain) {
     free: (corners) => flat.every((ring) => !meets(corners, [ring])) && !meets(corners, rec.rings) && near.every((r) => !meets(corners, r.rings)),
     open: (x, z) => !flat.some((ring) => pointInRing(ring, x, z)) && !pointInRings(rec.rings, x, z) && !near.some((r) => pointInRings(r.rings, x, z)),
   };
+}
+
+// The ground in front of a door: downtown the terrain lies under the paving, so the road's surface wins where it is
+// higher. base is the building's: a deck well over it is a bridge, not the doorstep.
+export function overRoads(heightAt, surface, base) {
+  if (!surface) return heightAt;
+  return (x, z) => Math.max(heightAt(x, z), surface.heightAt(x, z, base + STEPS_OVER));
 }
 
 // -- shapes ---------------------------------------------------------------------------------

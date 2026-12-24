@@ -9,7 +9,8 @@
 // download slot), then the tile is failed. An attempt that stalled (its error says `stalled`) is not repeated like that:
 // the tile is failed at once, so that nobody waits out four of them. A failed tile gets one single attempt every 10 s while it is wanted, and
 // stays failed until one succeeds. The player stands on the coarse ground while a tile is failed. A layer that throws
-// fails its tile the same way.
+// fails its tile the same way, unless it can forsake the part of the tile's JSON it was made from (the roads): then the
+// tile is made again without that part.
 import * as THREE from 'three';
 import { tileOf, tileKey, parseKey, inRange, updateLoaded } from '../shared/tilegrid.js';
 import { FarLand } from './far.js';
@@ -23,7 +24,9 @@ const RETRY_MS = 10_000;
 
 export class TileStreamer {
   // `layers` is [{ name, build(tileData) -> Object3D, dispose(object), refresh?(object), prepare?(tileData),
-  // pieces?(tileData) }]. pieces is a generator that yields between parts of the work and returns the object; it is used
+  // pieces?(tileData), preparing?(tileData), forsake?(json) }]. forsake takes the layer's part out of the JSON and says
+  // whether there was one. preparing is a generator run over as many frames as it needs before the
+  // first layer is built, for what prepare would take too long over. pieces is a generator that yields between parts of the work and returns the object; it is used
   // instead of build, and gets return() when the tile is released half way. prepare is
   // called as soon as a tile's records and walls exist, so collision can be changed before anyone walks there. refresh is called when a
   // neighbouring tile's heights were added or removed. `onTileFailed(key)` is optional. So are two for a look that builds a
@@ -157,10 +160,7 @@ export class TileStreamer {
     e.abort = null;
     if (heights && this._prepare(e, heights, json)) {
       this._refreshAround(e.tx, e.tz);
-      e.state = 'building';
-      e.objects = [];
-      e.group = new THREE.Group();
-      e.job = 0;
+      this._begin(e);
       this.building.push(e);
     } else if (heights || stalled) {
       this._fail(e); // no quick retries: the same files would give the same error, and a stall has taken long enough
@@ -179,21 +179,41 @@ export class TileStreamer {
     this._notify();
   }
 
+  _begin(e) {
+    e.state = 'building';
+    e.objects = [];
+    e.group = new THREE.Group();
+    e.job = 0;
+    e.prepared = false;
+  }
+
   // Records and walls for a downloaded tile. An error here must not leave the tile loading for good.
   _prepare(e, heights, json) {
-    try {
-      e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
-      this.store.addTile(e.key, e.data);
-      e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
-      e.data.walls = buildTileWalls(e.data.records, json, e.tx, e.tz);
-      for (const layer of this.layers) layer.prepare?.(e.data);
-      return true;
-    } catch (err) {
-      console.error(`tile ${e.key}: could not be prepared`, err);
-      this.store.removeTile(e.key);
-      e.data = null;
-      return false;
+    let forsaken = null; // the layer whose part of the JSON was taken out, and the error that made it so
+    for (;;) {
+      try {
+        e.data = { key: e.key, tx: e.tx, tz: e.tz, heights, json, walls: [], records: [], ready: false };
+        this.store.addTile(e.key, e.data);
+        e.data.records = decodeBuildings(json, e.tx, e.tz, this.store.heightAt); // after addTile: passage ceilings read the ground
+        e.data.walls = buildTileWalls(e.data.records, json, e.tx, e.tz);
+        for (const layer of this.layers) layer.prepare?.(e.data);
+        if (forsaken) this._warnForsaken(e, ...forsaken); // only now is it known that it was that part
+        return true;
+      } catch (err) {
+        this.store.removeTile(e.key);
+        e.data = null;
+        const layer = !forsaken && this.layers.find(l => l.forsake?.(json));
+        if (!layer) {
+          console.error(`tile ${e.key}: could not be prepared`, err, ...(forsaken ? [`also without its ${forsaken[0].name}, which had failed with`, forsaken[1]] : []));
+          return false;
+        }
+        forsaken = [layer, err];
+      }
     }
+  }
+
+  _warnForsaken(e, layer, err) {
+    console.warn(`tile ${e.key}: bad ${layer.name} record, the tile is shown without its ${layer.name}`, err);
   }
 
   _fail(e) {
@@ -209,6 +229,17 @@ export class TileStreamer {
   // tile: its partial objects are disposed and its heights leave the store, so the coarse ground shows.
   _runJob(e, until) {
     try {
+      // first what every layer makes ready in pieces, which the layers' builds may read
+      if (!e.prepared) {
+        e.pieces ??= this._preparing(e);
+        let step = e.pieces.next();
+        while (!step.done && performance.now() < until) step = e.pieces.next();
+        if (!step.done) return;
+        e.pieces = null;
+        e.prepared = true;
+        e.job = 0;
+        if (performance.now() >= until) return;
+      }
       const layer = this.layers[e.job];
       let object;
       if (layer.pieces) {
@@ -222,13 +253,19 @@ export class TileStreamer {
       e.objects.push(object);
       e.group.add(object);
     } catch (err) {
-      console.error(`tile ${e.key}: layer ${this.layers[e.job].name} failed`, err);
+      const layer = this.layers[e.job], { heights, json } = e.data;
       e.pieces = null; // the one that threw is spent
-      this.building.shift();
       this._disposeObjects(e);
       this.store.removeTile(e.key);
-      this._refreshAround(e.tx, e.tz);
       e.data = null;
+      if (layer.forsake?.(json) && this._prepare(e, heights, json)) { // the same tile again, first in line
+        this._warnForsaken(e, layer, err);
+        this._begin(e);
+        return;
+      }
+      console.error(`tile ${e.key}: layer ${layer.name} failed`, err);
+      this.building.shift();
+      this._refreshAround(e.tx, e.tz);
       this._fail(e);
       this._notify();
       return;
@@ -241,6 +278,11 @@ export class TileStreamer {
     this._showFar(e.key, false);
     this.onTileReady(e.data);
     this._notify();
+  }
+
+  // e.job is the layer that is preparing, so that an error is laid to the right one.
+  *_preparing(e) {
+    for (e.job = 0; e.job < this.layers.length; e.job++) if (this.layers[e.job].preparing) yield* this.layers[e.job].preparing(e.data);
   }
 
   _failed(e) { return e.failedOnce && !e.data; }

@@ -5,7 +5,7 @@ import { recoverPoint } from '../shared/collide.js';
 const PITCH_MIN = -1.2, PITCH_MAX = 0.9;
 const TAU = 2 * Math.PI;
 
-// env is { heightAt, resolve, inside, wallsNear, footprintAt, worldBounds, surfaces? }; `inside(x, z)` is true where the player may not stand. `faceYaw` is the first view direction.
+// env is { heightAt, resolve, inside, wallsNear, footprintAt, worldBounds, surfaces? }; `inside(x, z, y)` is true where a player with feet at y may not stand. `faceYaw` is the first view direction.
 export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
   // The ground under a player whose feet are at `from`: the terrain, or a deck or ramp within a step of it.
   const ground = (px, pz, from) => (env.surfaces ? groundAt(px, pz, from, env.heightAt, env.surfaces(px, pz)) : env.heightAt(px, pz));
@@ -31,9 +31,10 @@ export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
     // If the player stands inside a building or water (a teleport, or walls that arrived around them), move them to the
     // nearest open point just outside a wall, clear of every wall: see recoverPoint.
     recover() {
-      if (!env.inside || !env.inside(state.x, state.z)) return;
+      const inside = env.inside && ((px, pz) => env.inside(px, pz, state.y));
+      if (!inside || !inside(state.x, state.z)) return;
       const [x, z] = recoverPoint(state.x, state.z, MOVE.RADIUS, {
-        inside: env.inside, wallSets: env.wallsNear(state.x, state.z), ring: env.footprintAt ? env.footprintAt(state.x, state.z) : null,
+        inside, wallSets: env.wallsNear(state.x, state.z, state.y), ring: env.footprintAt ? env.footprintAt(state.x, state.z) : null,
       });
       state = { ...state, x, z, y: ground(x, z, Infinity), vx: 0, vz: 0 };
     },

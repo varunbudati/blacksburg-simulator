@@ -23,9 +23,9 @@ export function buildBlob(heightAt) {
   return {
     object,
     update({ x, y, z }) {
-      const sloped = Math.abs(y - heightAt(x, z)) < 0.005; // paving lies centimetres above
+      const sloped = Math.abs(y - heightAt(x, z, y)) < 0.005; // paving lies centimetres above
       object.position.set(x, y + LIFT, z);
-      for (let i = 0; i < at.count; i++) at.setY(i, sloped ? heightAt(x + at.getX(i), z + at.getZ(i)) - y : 0);
+      for (let i = 0; i < at.count; i++) at.setY(i, sloped ? heightAt(x + at.getX(i), z + at.getZ(i), y) - y : 0);
       at.needsUpdate = true;
     },
   };

@@ -2,6 +2,7 @@
 // tile data as it is shipped, so that a door, porch or eave also knows what is across a tile edge. No DOM, no three.js.
 import { pointInRings, passageReach } from '../shared/poly.js';
 import { tileKey, tileOrigin, parseKey } from '../shared/tilegrid.js';
+import { roadPaths } from '../shared/road.js';
 
 const MIN_WALL = 2.2;    // m: a shorter wall gets no door
 const CLEAR = 1;         // m: a door keeps this far from a passage
@@ -27,7 +28,7 @@ export function surroundings(tiles) {
     const [ox, oz] = tileOrigin(tx, tz);
     const world = (f) => f.map((v, i) => (i % 2 ? oz : ox) + v / 10);
     own.set(key, got = {
-      roads: (json?.p ?? []).filter((p) => p.k === 'road').map((p) => ({ pts: world(p.pts), w: p.w })),
+      roads: [...(json?.p ?? []), ...roadPaths(json?.r)].filter((p) => p.k === 'road').map((p) => ({ pts: world(p.pts), w: p.w })),
       records: (json?.b ?? []).map((b) => ({ id: b.id, rings: b.r.map(world) })),
     });
     return got;

@@ -340,6 +340,22 @@ test('loadWorld reads the manifest, the coarse pack and a tile, with or without 
   }
 });
 
+test('a road record of an unknown version is left out of its tile, and said once', async () => {
+  const warned = [], warn = console.warn;
+  console.warn = (m) => warned.push(m);
+  const known = { v: 1, e: [] };
+  try {
+    for (const [r, kept] of [[{ v: 2, e: [] }, undefined], [{ e: [] }, undefined], [known, known]]) {
+      await withNetwork({ ...files(), 't/0_0.json': JSON.stringify({ a: [], p: [], r }) }, async () => {
+        const store = await loadWorld('/');
+        for (let i = 0; i < 2; i++) assert.deepEqual((await tile(store)).json.r, kept);
+      });
+    }
+  } finally { console.warn = warn; }
+  assert.equal(warned.length, 2, 'once for each page that met one');
+  assert.match(warned[0], /road record/);
+});
+
 // A page can be served from the browser's cache after the data has changed under it, or the other way round.
 test('loadWorld asks for a reload when far.bin is not the format this page reads', async () => {
   for (const meta of [{ v: 1 }, { v: 4 }, { nx: FAR_N - 1 }, { nz: undefined }]) {

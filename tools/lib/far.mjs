@@ -41,9 +41,10 @@ function landAreas(json) {
   return areas;
 }
 
-// The far heights: the 16 m grid `wide` over the far range, and the 2 m grid's own samples inside the baked rectangle.
+// The far heights: the 16 m grid `wide` over the far range, and inside the baked rectangle the tiles' own nodes: those
+// of `lattice` where the roads have shaped it, else the 2 m grid's samples.
 // Land outside the rectangle that is too high or low for the files is clamped and counted: nobody stands there.
-export function farHeights(grid, wide, originElevM, cfg = config) {
+export function farHeights(grid, wide, originElevM, cfg = config, lattice = null) {
   const g = gridFromConfig(cfg), far = farGridFromConfig(cfg);
   const nx = g.farNx, nz = g.farNz;
   const h = new Int16Array(nx * nz);
@@ -52,7 +53,9 @@ export function farHeights(grid, wide, originElevM, cfg = config) {
     for (let i = 0; i < nx; i++) {
       const x = far.minX + i * cfg.farStep, z = far.minZ + j * cfg.farStep;
       if (x >= g.minX && x <= g.maxX && z >= g.minZ && z <= g.maxZ) {
-        h[j * nx + i] = toCm(grid[((z - g.minZ) / cfg.bakeStep) * g.width + (x - g.minX) / cfg.bakeStep], originElevM);
+        h[j * nx + i] = lattice
+          ? lattice[((z - g.minZ) / cfg.nearStep) * ((g.maxX - g.minX) / cfg.nearStep + 1) + (x - g.minX) / cfg.nearStep]
+          : toCm(grid[((z - g.minZ) / cfg.bakeStep) * g.width + (x - g.minX) / cfg.bakeStep], originElevM);
         continue;
       }
       const v = Math.round((wide[j * nx + i] - originElevM) * 100);
@@ -93,7 +96,7 @@ export function farStage() {
   const grid = loadGrid();
   const originElevM = originElevation(grid);
   const wide = config.farMargin > 0 ? loadGrid(FAR_GRID_FILE, farGridFromConfig(config)) : null;
-  const { h, nx, nz, x0, z0, clamped } = farHeights(grid, wide, originElevM);
+  const { h, nx, nz, x0, z0, clamped } = farHeights(grid, wide, originElevM, config, model.lattice);
   if (clamped) console.warn(`far: ${clamped} heights outside the baked rectangle were clamped to the limit of the file`);
   const { tx0, tz0, tx1, tz1 } = config.tileRange;
   const far = farRange(config);
@@ -144,6 +147,8 @@ export function farStage() {
     farRange: far,
     tiles: tilesOut,
     osmBase: model.osmBase,
+    // what the data check cannot count from the files
+    roads: { fallbacks: model.roadReport.fallbacks.length },
     bakedAt: new Date().toISOString(),
     credits: ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).', 'Building heights: Town of Blacksburg (CC0)'],
   };

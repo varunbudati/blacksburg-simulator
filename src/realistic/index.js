@@ -5,7 +5,9 @@ import * as THREE from 'three';
 import { RealBatch } from './batch.js';
 import { dressFor } from './rules.js';
 import { surroundings, frontOf } from './site.js';
-import { addParts } from './parts.js';
+import { groundAt } from '../shared/move.js';
+import { addParts, overRoads } from './parts.js';
+import { realRoadMaterial } from './road.js';
 import { loadMaterials, realisticMaterial } from './material.js';
 import { landmarkDress } from './dress.js';
 import { setupLight, rlSolid, avatarMaterial } from './light.js';
@@ -60,8 +62,9 @@ export function* realisticPieces(tileData, skipIds, ctx) {
         B.begin(dress);
         return dress;
       });
-      const front = frontOf(rec, near, heightAt);
-      const door = addParts(B, rec, dress, front, { heightAt, records: near.records, plain: ctx.plain, detail: ctx.detail });
+      const onRoads = overRoads(heightAt, tileData.roadSurface, rec.base);
+      const front = frontOf(rec, near, onRoads);
+      const door = addParts(B, rec, dress, front, { heightAt: onRoads, records: near.records, plain: ctx.plain, detail: ctx.detail });
       if (door) B.setDoor(from, door);
       B.setGround(from, heightAt);
       yield;
@@ -112,7 +115,7 @@ export function tileContext(store, book, config, detail, material) {
 // files arrive with the tiles, through needs(). Only when all of that has arrived is anything shared with Classic
 // changed; it throws when something cannot be had, and the game goes on as it was.
 //
-// Gives { material, dress (for the hand-built landmarks), layer(skipIds) (in place of buildingsLayer),
+// Gives { material, roadMaterial, shadowDirty, dress (for the hand-built landmarks), layer(skipIds) (in place of buildingsLayer),
 // fallback(tileData, skipIds), ground, trees (layers), sky, blob, avatarMaterial, floorMaterial, needs(tx, tz, signal) and onCentre(tx, tz) (the streamer's),
 // tileReady(tileData), frame(state, camera, busy, force), settled(), shadowStats() }.
 export async function loadRealistic({ base, store, config, profileName, renderer, scene, nearRadius, start }) {
@@ -136,9 +139,12 @@ export async function loadRealistic({ base, store, config, profileName, renderer
     return tileData;
   };
   const hills = buildHills(store, style), distant = farMaterial(style, false, sheet), floor = floorMaterial();
-  const sky = buildRealSky(detail), blob = buildBlob(store.heightAt);
+  const sky = buildRealSky(detail);
+  // the shade under the figure lies on what is walked on there, a road or walk as much as the ground
+  const blob = buildBlob((x, z, y) => groundAt(x, z, y, store.heightAt, store.surfacesNear(x, z)));
   const shadow = createShadow(renderer, scene, profileName);
   const ground = groundLayer({ sheet, near: book.near, plain: config.plainGround, upload: texture => renderer.initTexture(texture) });
+  const roadMaterial = realRoadMaterial(sheet, style, detail);
   const trees = realTrees({ scene, atlas, heightAt: store.heightAt, profileName });
   setSolid(rlSolid);
   setTerrainMaterial(distant);
@@ -152,6 +158,8 @@ export async function loadRealistic({ base, store, config, profileName, renderer
 
   return {
     material,
+    roadMaterial,         // of every road mesh
+    shadowDirty: () => shadow.dirty(), // for the roads' layer: a bridge that leaves takes its shadow with it
     dress,                // for the hand-built landmarks
     layer: (skipIds = new Set()) => casting({
       name: 'buildings',

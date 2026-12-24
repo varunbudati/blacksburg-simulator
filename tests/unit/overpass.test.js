@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeProjector } from '../../src/shared/geo.js';
 import { farRange } from '../../tools/lib/area.mjs';
-import { boxCovers, checkCachedBox, checkLand, checkOverpass, landBox, landQuery, loadLand, overpassBox } from '../../tools/lib/overpass.mjs';
+import { boxCovers, checkCachedBox, checkDates, checkLand, checkOverpass, checkRoads, landBox, landQuery, loadLand, overpassBox, roadsQuery } from '../../tools/lib/overpass.mjs';
 
 const config = JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url), 'utf8'));
 const TOWN = {
@@ -116,4 +116,31 @@ test('the far stage is refused without a land download that covers the far range
   assert.throws(() => loadLand(TOWN, file, box), refused); // the baked box is too small
   writeFileSync(box, JSON.stringify(landBox(TOWN)));
   assert.equal(loadLand(TOWN, file, box).elements.length, 1);
+});
+
+test('the road query asks for the tagged nodes and turn restrictions of the same box', () => {
+  const q = roadsQuery(TOWN);
+  assert.ok(q.includes(`[bbox:${overpassBox(TOWN).join(',')}]`));
+  for (const part of ['node["highway"~"^(traffic_signals|stop|give_way|crossing|turning_circle|mini_roundabout)$"];', 'relation["type"="restriction"];', 'out body;']) {
+    assert.ok(q.includes(part), part);
+  }
+  assert.ok(!q.includes('out skel'));
+});
+
+test('a road answer must be whole and hold the crossings the config asks for', () => {
+  const crossing = { type: 'node', id: 1, lat: 0, lon: 0, tags: { highway: 'crossing' } };
+  const stop = { type: 'node', id: 2, lat: 0, lon: 0, tags: { highway: 'stop' } };
+  const two = { expect: { crossingNodes: 2 } };
+  assert.doesNotThrow(() => checkRoads(answer({ elements: [crossing, { ...crossing, id: 3 }] }), two));
+  assert.throws(() => checkRoads(answer({ elements: [crossing, stop] }), two), /only 1 crossing nodes \(expected at least 2\)/);
+  assert.throws(() => checkRoads(answer({ elements: [crossing, crossing], remark: 'runtime error' }), two), /remark/);
+  assert.equal(config.expect.crossingNodes, 1000);
+});
+
+test('two map downloads more than a day apart are warned of', () => {
+  const of = (date) => ({ osm3s: { timestamp_osm_base: date } });
+  assert.equal(checkDates(of('2026-12-20T10:00:00Z'), of('2026-12-21T09:00:00Z')), null);
+  assert.match(checkDates(of('2026-12-01T10:00:00Z'), of('2026-12-21T10:00:00Z')), /2026-12-01.*2026-12-21.*--refresh/);
+  assert.match(checkDates(of('2026-12-21T10:00:00Z'), of('2026-12-01T10:00:00Z')), /--refresh/);
+  assert.equal(checkDates(of('2026-12-21T10:00:00Z'), {}), null); // nothing to compare
 });

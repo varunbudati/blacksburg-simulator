@@ -19,12 +19,14 @@ import { TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
 import { buildingsLayer, buildingMaterial } from './world/buildings.js';
 import { treesLayer } from './world/trees.js';
+import { roadsLayer } from './world/roads.js';
+import { roadMaterial } from './world/road-material.js';
 import { makeProjector } from './shared/geo.js';
 import { installDebug } from './debug.js';
 import { indexOverview, paintOverview, townScale } from './ui/mapdata.js';
 import { createMinimap } from './ui/minimap.js';
 import { createMapScreen } from './ui/mapscreen.js';
-import { PLACES, arrivalBlocked, arrivalPoint, listedPlaces } from './ui/places.js';
+import { PLACES, arrivalBlocked, arrivalPoint, listedPlaces, standingSpot } from './ui/places.js';
 import worldConfig from '../world.config.json';
 import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireChoice, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
 
@@ -128,7 +130,7 @@ async function main() {
   const wb = store.worldBounds;
   const env = {
     heightAt: store.heightAt,
-    resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
+    resolve: (x, z, r, y) => resolveCircle(x, z, r, store.wallsNear(x, z, y)), // y: a deck's parapet holds only its own height
     inside: store.inside,
     wallsNear: store.wallsNear,
     surfaces: store.surfacesNear,
@@ -149,8 +151,10 @@ async function main() {
     dress: realistic?.dress,
   });
   const buildings = realistic ? realistic.layer(landmarkSkipIds()) : buildingsLayer(landmarkSkipIds(), store.heightAt);
+  // after the landmarks: both add to what can be walked on
+  const roads = roadsLayer({ heightAt: store.heightAt, material: realistic?.roadMaterial ?? roadMaterial(palette), dirty: realistic?.shadowDirty });
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(texture => renderer.initTexture(texture)), buildings, trees, landmarks],
+    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(texture => renderer.initTexture(texture)), buildings, trees, landmarks, roads],
     needs: realistic?.needs, onCentre: realistic?.onCentre,
     onTileReady: tileData => {
       realistic?.tileReady(tileData);
@@ -199,7 +203,8 @@ async function main() {
       const [px, pz] = projector.toWorld(place.lat, place.lon);
       await streamer.ensureNear(px, pz);
       // A landmark says where it is best seen from; every other place is worked out from the map.
-      const { x, z, yaw } = (place.landmark && landmarks.spawn(place.landmark, { aspect: camera.aspect })) || arrivalPoint(place, projector, isBlocked);
+      const spot = (place.landmark && landmarks.spawn(place.landmark, { aspect: camera.aspect })) || arrivalPoint(place, projector, isBlocked);
+      const { x, z, yaw } = standingSpot(store, spot); // out of car lanes, from under decks, off kerbs
       // Without the tiles there are no walls to stand clear of, so the player stays put.
       if (streamer.tileState(px, pz) === 'failed' || streamer.tileState(x, z) === 'failed') {
         toast(`Couldn't load ${place.name}. Try again in a moment.`, 6000);
@@ -395,6 +400,9 @@ async function main() {
   setFogBase(store.heightAt(player.state.x, player.state.z));
   setProgress(0.6, 'Building the ground');
   await streamer.ensureNear(player.state.x, player.state.z); // the animation loop builds the tiles
+  // The start, now that its roads are here: on top of them, and not in a car lane or against a kerb.
+  const first = standingSpot(store, { x: player.state.x, z: player.state.z, yaw: faceYaw });
+  player.place(first.x, first.z);
   await realistic?.settled();
   render(true);
   hideLoading();

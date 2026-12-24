@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "ways": {
+    "w547319271": { "lift": 1.4, "source": "USGS 3DEP ground and the deck taken 1 m thick leave about 3.4 m over US 460" },
+    "w547319274": { "lift": 1.4, "source": "USGS 3DEP ground and the deck taken 1 m thick leave about 3.1 m over US 460" },
+    "w58650404": { "lift": 1.7, "source": "USGS 3DEP ground and the deck taken 1 m thick leave about 2.8 m over US 460" },
+    "w51274741": { "dipBelow": 0.5, "source": "USGS 3DEP ground and the deck taken 1 m thick leave about 4.1 m over the road below" },
+    "w173225667": { "lift": 2.6, "source": "USGS 3DEP ground and the deck taken 1 m thick leave about 1.9 m over the road below" },
+    "w1525349780": { "lift": 2.4, "source": "USGS 3DEP ground and the deck taken 1 m thick leave about 2.1 m over US 460" },
+    "w58650409": { "source": "Over US 460: the map has a bridge on layer 2 and USGS 3DEP ground lies about 5 m under its ends, so it needs no override" },
+    "w58650417": { "atGrade": true, "source": "Level: mapped as a layer 1 bridge over the layer 0 motorway link, but USGS 3DEP ground runs through at the height of both ends with no opening for the link; Main Street passes well above on layer 2" },
+    "w58198730": { "atGrade": true, "source": "USGS 3DEP ground shows Duck Pond Drive on a fill, with no opening for the cycleway" },
+    "w1416684076": { "atGrade": true, "source": "USGS 3DEP ground shows no opening for the track under this service road" }
+  }
+}
