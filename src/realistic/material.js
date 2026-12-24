@@ -14,10 +14,13 @@ export const TILES = [
   [2.438, 2.438], [1.8, 0.9], [0.9, 0.9], [2.03, 1.02], [2.0, 1.0],
   [2.2, 1.1], [4.5, 4.5], [2.32, 2.32], [3.0, 3.0], [1.5, 1.5],
 ];
+// The stone picture is cut into this many pieces across and down, which no stone crosses (PIECES in hokie.py). The wall
+// is laid course by course of pieces, each one any of them, turned round or not: nothing comes back at a regular distance.
+export const STONE_PIECES = [3, 4];
 // So that a long wall does not show the same picture over and over, each row of this height (m) is slid sideways by its
 // own amount; 0 for none. The second number moves the cut between two rows into a joint or a shadow line of the picture.
 const ROWS = [
-  [2.438, 0], [0.9, 0], [0.9, 0], [1.02 / 8, 0], [0, 0],
+  [0, 0], [0.9, 0], [0.9, 0], [1.02 / 8, 0], [0, 0],
   [0, 0], [0, 0], [2.32 / 16, 0.07], [0, 0], [0, 0],
 ];
 // How much the brightness wanders over a surface, per layer: stones and bricks differ most, paint hardly at all.
@@ -283,10 +286,19 @@ void main() {
   vec2 rows = uRow[layer];
   vec2 at = st + vec2(seed * 13.7, 0.0);
   if (rows.x > 0.0) at.x += hash(vec2(floor(-at.y / rows.x + rows.y), seed * 89.0)) * tile.x;
-  // stones are of any width, so stretching and squeezing them as we go hides that the picture repeats along a row
-  if (layer == 0) at.x += 0.8 * noise(vec2(st.x * 0.3, floor(-at.y / rows.x) * 7.0 + seed * 53.0));
   vec2 flip = vec2(1.0, -1.0) / tile;                             // the sheet's rows run downwards
-  vec3 texel = textureGrad(uMap, vec3(at * flip, float(layer)), gx * flip, gy * flip).rgb;
+  vec2 uv = at * flip, turn = flip;
+  if (layer == 0) {   // which piece of the stone picture lies here
+    vec2 count = vec2(${STONE_PIECES[0]}.0, ${STONE_PIECES[1]}.0), size = tile / count;
+    float down = -at.y / size.y, course = floor(down);
+    float along = (at.x + hash(vec2(course, seed * 89.0)) * tile.x) / size.x;   // each course starts somewhere else
+    vec2 id = vec2(floor(along) + seed * 311.0, course);
+    vec2 piece = floor(vec2(hash(id), hash(id + 19.7)) * count);
+    float x = fract(along);
+    if (hash(id + 43.1) < 0.5) { x = 1.0 - x; turn.x = -turn.x; }
+    uv = (piece + vec2(x, fract(down))) / count;
+  }
+  vec3 texel = textureGrad(uMap, vec3(uv, float(layer)), gx * turn, gy * turn).rgb;
   float mul = 1.0;
   if (plain) {
     float wander = uWander[layer];

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { TILES } from '../../src/realistic/material.js';
+import { TILES, STONE_PIECES } from '../../src/realistic/material.js';
 
 const root = new URL('../../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
@@ -28,4 +28,9 @@ test('every layer has a tile size and a credit', () => {
     const text = read(path);
     for (const word of ['ambientCG', 'Poly Haven', 'CC0 1.0']) assert.ok(text.includes(word), `${word} in ${path}`);
   }
+});
+
+test('the shader and the stone picture agree on the pieces the stone is cut into', () => {
+  const [, across, down] = read('tools/materials/hokie.py').match(/^PIECES = \((\d+), (\d+)\)/m);
+  assert.deepEqual([+across, +down], STONE_PIECES);
 });

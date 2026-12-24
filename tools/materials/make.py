@@ -23,7 +23,7 @@ OUT = Path(__file__).resolve().parent.parent.parent / 'public' / 'materials' / '
 # Evening out removes patches of light and dark wider than a few stones, which a long wall or roof would show again and
 # again.
 LAYERS = [
-    (None, False, 0.62, False),                   # calmer: stark dark stones look speckled and show the repeat
+    (None, False, 0.7, False),                    # calmer: stark dark stones look speckled
     ('Bricks085', False, 0.85, False),
     ('red_brick_03', False, 0.9, False),
     ('WoodSiding009', True, 0.5, False),          # painted boards: the yellow grain of the bare wood must not show
