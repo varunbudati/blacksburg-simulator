@@ -107,12 +107,49 @@ function clearOfRoads(front, roads) {
   return room;
 }
 
+const boxes = new WeakMap(); // outline -> [minx, minz, maxx, maxz]
+function boxOf(ring) {
+  let box = boxes.get(ring);
+  if (!box) {
+    box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < ring.length; i += 2) {
+      box[0] = Math.min(box[0], ring[i]); box[1] = Math.min(box[1], ring[i + 1]);
+      box[2] = Math.max(box[2], ring[i]); box[3] = Math.max(box[3], ring[i + 1]);
+    }
+    boxes.set(ring, box);
+  }
+  return box;
+}
+
+// The road segments that pass within reach of a building, each as a road of two points. Looking at every road of nine
+// tiles from every wall is most of the time a tile takes to build.
+function roadsBy(ring, roads) {
+  const [x0, z0, x1, z1] = boxOf(ring);
+  const near = [];
+  for (const { pts, w } of roads) {
+    const reach = STREET + w / 2 + EDGE;
+    for (let i = 0; i + 3 < pts.length; i += 2) {
+      const ax = pts[i], az = pts[i + 1], bx = pts[i + 2], bz = pts[i + 3];
+      if (Math.min(ax, bx) > x1 + reach || Math.max(ax, bx) < x0 - reach || Math.min(az, bz) > z1 + reach || Math.max(az, bz) < z0 - reach) continue;
+      near.push({ pts: [ax, az, bx, bz], w });
+    }
+  }
+  return near;
+}
+
 // The wall of a building that gets the door: Front = { x, z, nx, nz, len, a, b, ground, room } (door point, outward
 // normal, wall ends, ground 0.3 m out, free space before the road), or null. near is around(tx, tz). `others` of the
 // front lists the other walls that could take a door, best first, for when the door does not fit under this one.
 export function frontOf(rec, near, heightAt) {
   const ring = rec.rings[0], n = ring.length, walls = [];
-  const others = near.records.filter((r) => r.id !== rec.id);
+  // only a footprint whose box comes near this one's can hold a point just outside its walls
+  const [x0, z0, x1, z1] = boxOf(ring);
+  const others = near.records.filter((r) => {
+    if (r.id === rec.id) return false;
+    const b = boxOf(r.rings[0]);
+    return b[0] < x1 + PROBE && b[2] > x0 - PROBE && b[1] < z1 + PROBE && b[3] > z0 - PROBE;
+  });
+  const roads = roadsBy(ring, near.roads);
   for (let i = 0; i < n; i += 2) {
     const a = [ring[i], ring[i + 1]], b = [ring[(i + 2) % n], ring[(i + 3) % n]];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -123,14 +160,14 @@ export function frontOf(rec, near, heightAt) {
     walls.push({ x, z, nx, nz, len, a, b });
   }
   if (!walls.length) return null;
-  const faced = walls.map((wall) => ({ wall, road: street(wall, near.roads) }));
+  const faced = walls.map((wall) => ({ wall, road: street(wall, roads) }));
   faced.sort((p, q) => (p.road?.dist ?? Infinity) - (q.road?.dist ?? Infinity) || q.wall.len - p.wall.len);
   const [front, ...rest] = faced.map(({ wall, road }) => {
     const toRoad = road ? road.dist - road.w / 2 - EDGE : NO_ROAD;
     return {
       ...wall,
       ground: heightAt(wall.x + wall.nx * 0.3, wall.z + wall.nz * 0.3),
-      room: Math.max(0, Math.min(toRoad, clearOfRoads(wall, near.roads))),
+      room: Math.max(0, Math.min(toRoad, clearOfRoads(wall, roads))),
     };
   });
   return { ...front, others: rest };
