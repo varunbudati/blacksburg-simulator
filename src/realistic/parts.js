@@ -14,6 +14,8 @@ const RISE = 0.17, TREAD = 0.3, MOST_STEPS = 8, FEW_STEPS = 3, SUNK = 0.25, LEVE
 const STEPS_W = 1.4, HALL_STEPS_W = 3;
 const PORCH_D = 1.8, PORCH_LEAST = 1.2, PORCH_ROOM = 1.6, PORCH_WALL = 4, PORCH_WIDE = 9, PORCH_PART = 4.5;
 const PORCH_UP = 0.45, ROOF_WALL = 2.75, ROOF_FRONT = 2.5, OVERHANG = 0.2, SLAB = 0.14;
+const LOW_ROOF = 2.6;                // m: a porch roof may come down this far at the wall to clear an eave or a window
+const SLIGHT = 0.1;                  // m: a porch may cover this much of a window's frame
 const POST = 0.14, POST_GAP = 3, BEAM = 0.16, BALUSTER_GAP = 0.3;
 const HOOD_D = 0.8;
 const TOO_HIGH = 1;                  // m: a shop or hall door further over the ground than this stands on the ground
@@ -135,12 +137,12 @@ function stepRoom(S, free, width, o0, room, detail) {
   return Math.max(0, most);
 }
 
-// The heights over the floor of the building that a row of house windows takes up, with frame and sill, for every row
+// The heights over the floor of the building that a row of house windows takes up, with its frame, for every row
 // the wall is high enough to have. The shader draws the same rows (material.js).
 function houseRows(dress, top) {
   const fh = dress.style[0], sill = 0.28 * fh, tall = 0.52 * fh, rows = [];
   for (let base = 0; top - 0.6 - base - sill >= 0.6 * tall; base += fh) {
-    rows.push([base + sill - 0.16, base + Math.min(sill + tall, top - 0.6 - base) + 0.07]);
+    rows.push([base + sill - 0.07, base + Math.min(sill + tall, top - 0.6 - base) + 0.07]);
   }
   return rows;
 }
@@ -160,23 +162,28 @@ function drawSteps(S, free, dress, top, width, o0, room, detail) {
   }
 }
 
-// Where the porch of a house could stand: { half, depth, D }, or null when it fits neither the wall nor the ground, or
-// its roof or floor would cross a row of windows.
+// Where the porch of a house could stand: { half, depth, D, roof }, with D its floor and roof the height of its roof over
+// that at the wall, or null when it fits neither the wall nor the ground, or would cover a row of windows.
 function porchFor(rec, dress, f, S, free) {
   if (f.len < PORCH_WALL || f.room < PORCH_ROOM) return null;
-  const D = Math.max(rec.base, f.ground + PORCH_UP);
-  let depth = Math.min(PORCH_D, f.room);
-  // the steps stand in front of the porch and may not pass the road either
-  const need = Math.min(MOST_STEPS, Math.max(1, risersFor(D - S.ground(0, depth + TREAD))));
-  if (f.room - depth < need * TREAD) depth = Math.max(PORCH_LEAST, f.room - need * TREAD);
   for (const width of f.len <= PORCH_WIDE ? [f.len] : [PORCH_PART]) {
     const half = width / 2;
-    if (D + ROOF_WALL > wallTop(rec, f, -half, half, dress.eave) + 0.001) continue;
-    if (dress.windowType === 1) {
-      const up = D - rec.base, crosses = ([low, high]) => low < up || (low < up + ROOF_WALL && high > up + ROOF_FRONT - SLAB);
-      if (houseRows(dress, wallTop(rec, f, -half, half) - rec.base).some(crosses)) continue;
-    }
-    if (free(S.plan(-half - OVERHANG, half + OVERHANG, 0.02, Math.min(f.room, depth + OVERHANG)))) return { half, depth, D };
+    const rows = dress.windowType === 1 ? houseRows(dress, wallTop(rec, f, -half, half) - rec.base) : [];
+    // the floor comes down, no lower than a step over the ground, to stay under the ground-floor windows
+    const sill = rows.length ? rec.base + rows[0][0] : Infinity;
+    const D = Math.max(rec.base, f.ground + RISE, Math.min(f.ground + PORCH_UP, sill));
+    if (D > sill + SLIGHT) continue;
+    const up = D - rec.base;
+    let roof = Math.min(ROOF_WALL, wallTop(rec, f, -half, half, dress.eave) - D);
+    for (const [low] of rows.slice(1)) if (low + SLIGHT > up + LOW_ROOF) roof = Math.min(roof, low + SLIGHT - up);
+    if (roof < LOW_ROOF - 0.001) continue;
+    // a row that the roof cannot go under has to end below the roof
+    if (rows.slice(1).some(([low, high]) => low + SLIGHT <= up + LOW_ROOF && high - SLIGHT > up + roof - (ROOF_WALL - ROOF_FRONT) - SLAB)) continue;
+    let depth = Math.min(PORCH_D, f.room);
+    // the steps stand in front of the porch and may not pass the road either
+    const need = Math.min(MOST_STEPS, Math.max(1, risersFor(D - S.ground(0, depth + TREAD))));
+    if (f.room - depth < need * TREAD) depth = Math.max(PORCH_LEAST, f.room - need * TREAD);
+    if (free(S.plan(-half - OVERHANG, half + OVERHANG, 0.02, Math.min(f.room, depth + OVERHANG)))) return { half, depth, D, roof };
   }
   return null;
 }
@@ -214,9 +221,9 @@ function drawRail(S, dress, D, a, b, o, alongFront) {
   }
 }
 
-function drawPorch(S, free, dress, f, { half, depth, D }, detail) {
+function drawPorch(S, free, dress, f, { half, depth, D, roof: rise }, detail) {
   const w = half + OVERHANG, front = Math.min(f.room, depth + OVERHANG);
-  const roof = { col: dress.roof, layer: dress.roofLayer }, under = (o) => D + ROOF_WALL - ((ROOF_WALL - ROOF_FRONT) * o) / front - SLAB;
+  const roof = { col: dress.roof, layer: dress.roofLayer }, under = (o) => D + rise - ((ROOF_WALL - ROOF_FRONT) * o) / front - SLAB;
   S.box(-half, half, S.low(-half, half, 0, depth) - SUNK, D, 0, depth, dress.step, 'back bottom');
   // the roof: its top, its underside, the board along the front and the two ends
   const top = (s, o) => S.at(s, under(o) + SLAB, o), low = (s, o) => S.at(s, under(o), o);

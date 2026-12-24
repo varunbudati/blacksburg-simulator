@@ -391,7 +391,7 @@ test('no porch whose roof or floor would cross a row of windows', () => {
   const up = build(box(8), porch, { heightAt: () => 1.2 });
   assert.equal(of(up, DRESS.post.col).filter((p) => p[2] > 9).length, 0, 'the roof');
   // a high porch floor would cut the windows beside the door
-  const high = build(raised(0, { h: 8 }), porch, { heightAt: () => 0.5 });
+  const high = build(raised(0, { h: 8 }), porch, { heightAt: () => 0.8 });
   assert.equal(of(high, DRESS.post.col).filter((p) => p[2] > 9).length, 0, 'the floor');
   assert.ok(of(build(box(8), porch), DRESS.post.col).some((p) => p[2] > 9), 'on level ground it stands');
 });
@@ -434,4 +434,17 @@ test('a chimney stands wholly over the roof', () => {
     const under = roofHeightAt(rec.roof, p[0] + Math.sign(5 - p[0]) * 1e-4, p[2] + Math.sign(4 - p[2]) * 1e-4);
     assert.ok(under !== null && foot <= under + 0.05, `over ${under} at ${p[0]}, ${p[2]}`);
   }
+});
+
+test('a porch comes down a little to stay under an eave or a window', () => {
+  // two low floors: the sill of the upper windows is just under where the porch roof would be
+  const two = box(5.2);
+  const got = build(two, dress({ porch: true, style: [2.45, 1, 2.7, 0] }), { heightAt: () => 0 });
+  const top = span(of(got, DRESS.roof), 1)[1];
+  assert.ok(of(got, DRESS.post.col).some((p) => p[2] > 9), 'a porch');
+  assert.ok(top <= 2.45 + 0.28 * 2.45 - 0.07 + 0.1 + 1e-6 && top < 0.45 + 2.75, `roof at ${top}`);
+  // on ground that rises a little the floor stays under the windows beside the door
+  const up = build(box(8), dress({ porch: true }), { heightAt: () => 0.45 });
+  assert.ok(span(of(up, DRESS.door.col), 1)[0] <= 0.28 * 2.9 - 0.07 + 1e-6, 'the floor');
+  assert.ok(of(up, DRESS.post.col).some((p) => p[2] > 9), 'a porch there too');
 });
