@@ -8,7 +8,7 @@ This document describes how it should look, what it covers, how fast it should r
 
 Two independent choices decide which version a person runs. Both are read once at start.
 
-- **Style** is the art direction. It is a single module in `src/styles/` holding a palette, the light, the fog and a few facade switches. No other code in `src/` contains a colour; it asks the active style for a colour by role (`wall`, `roof`, `grass`, `accent` and so on). A new style is therefore a new file, added to the list in `src/styles/index.js`, with no change to the world or the character. The page's own buttons and panels are styled in `index.html`.
+- **Style** is the art direction: `classic` (the first choice) or `realistic`, picked on the start screen, which reloads the page. It is a single module in `src/styles/` holding a palette, the light, the fog and a few facade switches. No other code in `src/` contains a colour; it asks the active style for a colour by role (`wall`, `roof`, `grass`, `accent` and so on). A new style is therefore a new file, added to the list in `src/styles/index.js`, with no change to the world or the character. The page's own buttons and panels are styled in `index.html`.
 - **Quality** is `auto`, `smooth` or `detailed`. `auto` picks a profile from the device: `smooth` favours frame rate, `detailed` favours richness. It can be picked on the start screen, which reloads the page.
 
 Both can be set in the address with `?style=classic&quality=smooth`. A valid address value wins, then the last stored choice, then the first style and `auto`.
@@ -81,6 +81,17 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 Facade switches: windows, floor lines and a base course are all on.
 
 Shade keeps the hue of the surface it falls on, and is never brighter than about 60% of the lit side. Distance haze takes the colour of the sky at the horizon, so ground and buildings melt into it without a seam.
+
+## The Realistic style
+
+A second style, still the first of its steps: the generated buildings look like real ones, and everything else is as in Classic. The ground, the sky, the trees, the distant boxes and the hand-built landmarks use Classic's own palette, light and fog. Classic stays the first choice.
+
+- **Materials.** Walls and roofs are Hokie Stone, brick, siding, plaster, concrete, sheet metal, shingle, slate or gravel, each tinted with a colour from the style. The pictures are in one sheet, `public/materials/walls.webp`, made by `tools/materials/make.py`. The stone is our own generated pattern, and the other sources are CC0 (see `CREDITS.md`).
+- **Windows** are drawn by the shader, in the rows Classic uses: house, hall, modern, shop and tall windows, with frames, a depth that shifts as you move, rooms, blinds or curtains behind the glass and the sky mirrored on it. A parking deck has open floors.
+- **Shapes** are added by rule: a door on the wall that faces the street where the ground allows (with steps up to it where the floor is higher; a shop or hall whose floor is more than a metre up has its door on another street wall that is level with it, or at ground level), porches or hoods on houses, eaves on pitched roofs, copings and bracket cornices along parapets, and chimneys. A window the door would cut is left out, and a porch is built only where it stays clear of the windows and the eaves. The shapes are not solid, and nothing new is built on ground kept plain.
+- **Choice by rule.** What a building is made of follows from its kind, size, roof and whether it is on campus, and from a hash of its id, so it is the same on every visit. None of it is surveyed: a real building may well be of another material or colour.
+
+The new shapes go into the same mesh as the walls, so a tile is still one draw call for its buildings. This look reads every tile's data before the first one is built, so that a door knows the roads, neighbours and ground across a tile edge. If that or the materials cannot be loaded, the Classic look is shown with a note. Smooth quality leaves out the depth of the windows, the rooms, curtains, porch rails, eave undersides and cornice blocks.
 
 ## The area covered
 

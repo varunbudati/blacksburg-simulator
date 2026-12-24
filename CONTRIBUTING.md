@@ -66,6 +66,17 @@ Windows or `~/.cache` elsewhere; set `BLACKSBURG_SCAN` or pass `--scan` for anot
 those buildings, and `--report=report.json` says how close each roof is to the scan. To test the tool, run
 `python -m unittest` in `tools/roofs/`.
 
+## Building materials
+
+`public/materials/walls.webp` holds the pictures of the walls and roofs in the Realistic look. It is committed, so you only need this part to change a material. It needs Python 3.12 or newer:
+
+```
+python -m pip install -r tools/materials/requirements.txt
+python tools/materials/make.py
+```
+
+The script reads one folder per source picture (`color.jpg`, and `ao.jpg` where there is one), named as in [CREDITS.md](CREDITS.md), from `blacksburg-simulator/materials` under `%LOCALAPPDATA%` on Windows or `~/.cache` elsewhere; pass `--src=DIR` for another. Download the 1K JPG set of each from its page. The Hokie Stone needs no download.
+
 ## Pull requests
 
 1. Fork the repo and create a branch from `main` (for example `add-burruss-hall`).

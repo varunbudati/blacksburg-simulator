@@ -412,3 +412,13 @@ test('a tile let go while loading stops at once', { timeout: 10_000 }, async () 
     await atOnce(tile(store, release.signal), 'asked for after that');
   });
 });
+
+test('groundFrom reads the heights it is given, whether or not the streamer holds those tiles', () => {
+  const store = makeStore(manifest, farPack());
+  const ground = store.groundFrom(new Map([['0_0', nearHeights(0, 0, 200)]]));
+  const near = makeStore(manifest, farPack());
+  near.addTile('0_0', tileData(0, 0, 200));
+  for (const [x, z] of [[128, 128], [3, 250], [255, 1]]) assert.equal(ground(x, z), near.heightAt(x, z));
+  assert.equal(ground(-100, -100), store.farHeightAt(-100, -100), 'a tile it was not given');
+  assert.equal(store.heightAt(128, 128), store.farHeightAt(128, 128), 'and the store is as it was');
+});

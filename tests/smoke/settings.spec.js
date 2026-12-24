@@ -89,3 +89,81 @@ test("the profile's antialias and ground paint size reach the game", async ({ pa
     expect(got, quality).toEqual({ antialias, sides: [side] });
   }
 });
+
+// the requests for what only the Realistic look uses: its own script chunk beside the page's one, and the sheet
+function realisticRequests(page) {
+  const urls = [];
+  page.on('request', r => { if (/\/assets\/[^/]*\.js$|\/materials\//.test(r.url())) urls.push(r.url()); });
+  return { scripts: () => urls.filter(u => u.endsWith('.js')).length, sheets: () => urls.filter(u => u.includes('/materials/')).length };
+}
+
+test('the look is kept', async ({ page }) => {
+  await boot(page);
+  expect((await choice(page)).style).toBe('classic');
+  await choose(page, 'Realistic');
+  await expect(page.locator('#start')).toBeVisible();
+  await boot(page);
+  expect((await choice(page)).style).toBe('realistic');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('blacksburg-simulator')))).toEqual({ style: 'realistic' });
+  await expect(page.getByRole('button', { name: 'Realistic' })).toHaveAttribute('aria-pressed', 'true');
+  // the debug ray meets its buildings too: the ridge of a church that stands where it does in Classic
+  const ridge = await page.evaluate(async () => {
+    await window.__sim.teleport(564.6, 370);
+    await window.__sim.settled();
+    return window.__sim.topAt(564.55, 387.35);
+  });
+  expect(ridge).not.toBeNull();
+  expect((await page.evaluate(() => window.__sim.stats())).glError).toBe(0);
+
+  await boot(page, './?style=realistic');
+  await choose(page, 'Classic');
+  expect((await choice(page)).style).toBe('classic');
+  expect(new URL(page.url()).search).toBe('');
+});
+
+test('Classic asks for no materials', async ({ page }) => {
+  const asked = realisticRequests(page);
+  await boot(page);
+  await page.evaluate(() => window.__sim.settled());
+  expect([asked.scripts(), asked.sheets()]).toEqual([1, 0]);
+  await boot(page, './?style=realistic'); // the counting does see them when they are asked for
+  expect(asked.scripts()).toBeGreaterThan(2);
+  expect(asked.sheets()).toBe(1);
+});
+
+test('a failed sheet gives Classic', async ({ page }) => {
+  await page.route('**/materials/walls.webp', route => route.fulfill({ status: 404 }));
+  await boot(page, './?style=realistic');
+  await expect(page.locator('#toast')).toHaveText('The materials could not be loaded, so this is the Classic look.');
+  expect((await choice(page)).style).toBe('classic');
+  await page.evaluate(() => window.__sim.settled());
+  expect((await page.evaluate(() => window.__sim.stats())).glError).toBe(0);
+});
+
+test('a browser without AbortSignal.timeout gets the Realistic look', async ({ page }) => {
+  await page.addInitScript(() => { delete AbortSignal.timeout; delete AbortSignal.any; });
+  await boot(page, './?style=realistic');
+  expect((await choice(page)).style).toBe('realistic');
+});
+
+test('one failed tile is asked for again', async ({ page }) => {
+  let failed = 0;
+  await page.route('**/data/t/3_4.json*', route => (failed++ ? route.continue() : route.fulfill({ status: 503 })));
+  await boot(page, './?style=realistic');
+  expect((await choice(page)).style).toBe('realistic');
+  expect(failed).toBeGreaterThan(1);
+});
+
+test('a script that never arrives gives Classic', async ({ page }) => {
+  await page.clock.install();
+  let asked;
+  const stalled = new Promise(resolve => { asked = resolve; });
+  // the Realistic chunk is the page's second script: never answered
+  await page.route(/\/assets\/[^/]*\.js$/, route => (/realistic/.test(route.request().url()) ? asked() : route.continue()));
+  await page.goto('./?style=realistic');
+  await stalled;
+  await page.clock.fastForward(30_000);
+  await ready(page);
+  expect((await choice(page)).style).toBe('classic');
+  await expect(page.locator('#toast')).toHaveText('The materials could not be loaded, so this is the Classic look.');
+});

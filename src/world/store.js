@@ -11,7 +11,7 @@ import { ceilingAt, BAND_REACH } from '../shared/tiledata.js';
 import { tileOf, tileKey, tileOrigin, TILE_SIZE } from '../shared/tilegrid.js';
 
 const NEAR_N = 65; // heights per side of a tile: 64 cells of 4 m, plus the shared edge
-const IDLE_LIMIT_MS = 20_000; // how long a request may go without a byte: a slow connection may take longer in all
+export const IDLE_LIMIT_MS = 20_000; // how long a request may go without a byte: a slow connection may take longer in all
 
 // Land-cover kinds by the class number in far.bin's `cover` array.
 export const COVER_KINDS = ['grass', 'wood', 'water', 'pitch', 'paving', 'parking', 'building'];
@@ -32,16 +32,20 @@ export function makeStore(manifest, farPack) {
   // The 16 m grid; positions outside it use the nearest edge value.
   const farHeightAt = (x, z) => latticeHeight(far, nx, farStep, x - x0, z - z0, nz);
 
-  // The 4 m value where the tile is loaded, the 16 m value everywhere else. Outside the area it is the nearest edge value.
-  const heightAt = (x, z) => {
+  // The 4 m value of the tile that holds the point where `heightsOf(key)` has its heights, the 16 m value everywhere else.
+  // Outside the area it is the nearest edge value.
+  const groundOf = heightsOf => (x, z) => {
     let [tx, tz] = tileOf(x, z);
     tx = Math.min(Math.max(tx, r.tx0), r.tx1);
     tz = Math.min(Math.max(tz, r.tz0), r.tz1);
-    const t = tiles.get(tileKey(tx, tz));
-    if (!t) return farHeightAt(x, z);
+    const heights = heightsOf(tileKey(tx, tz));
+    if (!heights) return farHeightAt(x, z);
     const [ox, oz] = tileOrigin(tx, tz);
-    return latticeHeight(t.heights, NEAR_N, nearStep, x - ox, z - oz);
+    return latticeHeight(heights, NEAR_N, nearStep, x - ox, z - oz);
   };
+  const heightAt = groundOf(key => tiles.get(key)?.heights); // of the tiles the streamer holds
+  // The same from heights held by the caller, a Map of tile key to Int16Array.
+  const groundFrom = held => groundOf(key => held.get(key));
 
   const cover = farPack.arrays.cover;
 
@@ -268,7 +272,7 @@ export function makeStore(manifest, farPack) {
   return {
     manifest, worldBounds, coverAt, wallsNear, boomWallsNear, lowNear, surfacesNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
-    heightAt, farHeightAt,
+    heightAt, farHeightAt, groundFrom,
     far: { h: far, nx, nz, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },
     tile: key => tiles.get(key),
     addTile: (key, data) => { tiles.set(key, data); version++; },
@@ -281,7 +285,7 @@ export function makeStore(manifest, farPack) {
 // The whole body of one file. A plain controller and timer: some phones with WebGL 2 lack AbortSignal.any and .timeout.
 // The timer starts again whenever bytes arrive. A browser without response streams cannot tell, so there it limits the
 // whole request.
-async function getBytes(url, what, idleMs, { signal, ...options } = {}) {
+export async function getBytes(url, what, idleMs, { signal, ...options } = {}) {
   const request = new AbortController();
   const stop = () => request.abort();
   if (signal?.aborted) stop();
