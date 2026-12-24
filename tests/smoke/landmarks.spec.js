@@ -4,9 +4,10 @@ import { test, expect } from '@playwright/test';
 // go build all of it for the price of one frame.
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
-async function boot(page, query = '') {
+async function boot(page, query = '', { drawing = true } = {}) {
   await page.goto(`./${query}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  if (!drawing) await page.evaluate(() => window.__sim.setDrawing(false));
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
   await page.evaluate(() => window.__sim.settled());
@@ -246,7 +247,7 @@ for (const [side, s] of [['south-east', 1], ['north-west', -1]]) test(`the ${sid
   }
 });
 
-// A frame of the Realistic look takes over a second on a software renderer at full size.
+// A frame of the Realistic look takes over a second on a software renderer at full size: only the counted ones are drawn.
 for (const quality of ['smooth', 'detailed']) {
   test(`Realistic keeps the budget beside both landmarks, shadow redraw included, ${quality}`, async ({ page }) => {
     test.setTimeout(240_000);
@@ -254,7 +255,7 @@ for (const quality of ['smooth', 'detailed']) {
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     await page.setViewportSize({ width: 640, height: 360 });
-    await boot(page, `?style=realistic&quality=${quality}`);
+    await boot(page, `?style=realistic&quality=${quality}`, { drawing: false });
     expect((await page.evaluate(() => window.__sim.choice())).style).toBe('realistic');
     const smooth = quality === 'smooth';
     for (const [id, cap] of [['burruss-hall', smooth ? 20_000 : 40_000], ['war-memorial', smooth ? 12_000 : 16_000]]) {
