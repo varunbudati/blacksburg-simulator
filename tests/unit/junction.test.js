@@ -544,3 +544,42 @@ test('a left turner, a straight follower and oncoming traffic are all clear with
   assert.ok(ids.includes(2), 'the follower');
   assert.ok(ids.filter((i) => i > 2).length >= 10, `${ids.length - 2} oncoming`);
 });
+
+// The bus is long enough to be held short of one crossing until it has the next as well.
+test('a standing bus gives back both grants together, so they cannot take turns for ever', () => {
+  const arms = (from) => ({ a: [0, 1, 2, 3].map((e) => [from + e, 0, EQUAL, 0, 0]) });
+  const j = createJunctions({ j: [arms(0), arms(4)] });
+  const next = { ...PATHS[N][S], move: '9>12:0>0' };
+  const bus = car(1, N, S, { bus: {}, next, nextExitFree: true });
+  let both = false;
+  for (let k = 0; k <= 200; k++) {
+    const t = k / 10;
+    if (k === 0) j.request(bus, t);
+    if (k === 30) j.request(bus, t, next); // as the first is given back
+    j.tick(t);
+    if (k > 30) both ||= j.granted(bus) && j.granted(bus, next);
+  }
+  assert.ok(both, 'never both at once');
+});
+
+test('a left turner with 15 s behind it goes before new traffic after 5 more', () => {
+  const j = crossroads([4, 4, 4, 4]);
+  const left = car(1, S, W), first = car(2, N, S, { v: 5 }); // moving on: it keeps its grant
+  assert.deepEqual(ask(j, 0, first, left), [true, false]);
+  j.tick(15);
+  j.cancel(left);
+  j.release(first);
+  j.request(left, 100);
+  const next = car(3, N, S);
+  assert.deepEqual(ask(j, 106, next, left), [false, true]);
+});
+
+test('a bus is not held by a car that stands behind it, short of the box', () => {
+  const j = crossroads([4, 4, 4, 4]);
+  const behind = car(1, N, S), bus = car(2, S, W, { bus: {} });
+  assert.deepEqual(ask(j, 0, behind), [true]);
+  assert.deepEqual(ask(j, 1, bus), [false], 'it has the crossing');
+  behind.leader = bus;
+  j.tick(2);
+  assert.equal(j.granted(bus), true, 'it cannot pass the bus: neither would move again');
+});

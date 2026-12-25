@@ -1,5 +1,7 @@
 import { test, expect, devices } from '@playwright/test';
 import { TRAFFIC } from '../../src/shared/traffic.js';
+import { BUS } from '../../src/shared/bus.js';
+import { readFileSync } from 'node:fs';
 
 // The cars that drive the town, with the real app on the shipped data. As in people.spec.js nothing waits on the clock:
 // the game is run by counted updates through __sim, and only the pictures that are counted are drawn.
@@ -10,6 +12,14 @@ test.describe.configure({ timeout: 300_000 });
 
 // Places read off the baked road records: a bake that moves a street moves them too.
 const DOWNTOWN = [603, -343], HOUSES = [2400, 900], BRIDGE = [-1600, 150];
+// Main Street at College Avenue (crossing 73 of traffic.json, whose two Main Street arms have the lights), a place in the
+// lane just inside one of its stop lines, and a stop of the bus's loop on Drillfield Drive (where the bus's front comes
+// to stand).
+const COLLEGE = [603, -343], CROSSWALK = [610.5, -337.5], STOP = [476, -517];
+// the crossings of the town: within them two lefts from opposite ways rightly pass on each other's right
+const read = name => JSON.parse(readFileSync(new URL(`../../public/data/${name}`, import.meta.url), 'utf8'));
+const graph = read('roads.graph.json');
+const CROSSINGS = read('traffic.json').j.flatMap(j => j.n.map(n => [graph.n[4 * n] / 10, graph.n[4 * n + 1] / 10]));
 const DECK = { x: -1639.1, z: 109.7, yaw: Math.atan2(11.9, 9.9) }; // the Prices Fork bridge, and the way along it
 
 function watch(page) {
@@ -30,7 +40,7 @@ const tracker = (page) => page.evaluate((shapes) => {
     const along = Math.abs((x - c.x) * fx + (z - c.z) * fz) - length / 2, across = Math.abs((z - c.z) * fx - (x - c.x) * fz) - width / 2;
     return Math.hypot(Math.max(along, 0), Math.max(across, 0));
   };
-}, TRAFFIC.shapes);
+}, [...TRAFFIC.shapes, { length: BUS.length, width: BUS.width }]); // the bus is shape 5
 
 // Started, as a player would have it, with the cars there.
 async function boot(page, query = '?style=classic&people=0') {
@@ -58,11 +68,12 @@ test('cars drive on Main Street, on the right, and fewer among houses', async ({
   const problems = watch(page);
   await boot(page);
   await at(page, DOWNTOWN);
-  const busy = await page.evaluate(() => {
-    const sim = window.__sim, out = { n: sim.traffic().n, moved: 0, right: 0, wrong: 0 };
+  const busy = await page.evaluate((crossings) => {
+    const out_of = c => crossings.every(([x, z]) => Math.hypot(c.x - x, c.z - z) > 25);
+    const sim = window.__sim, out = { n: sim.traffic().cars.filter(c => c[3] < 5).length, moved: 0, right: 0, wrong: 0 };
     for (let t = 0; t < 300; t++) {
-      const cars = window.__cars().filter(c => c.v > 3);
-      out.moved = Math.max(out.moved, cars.length);
+      const moving = window.__cars().filter(c => c.v > 3), cars = moving.filter(out_of);
+      out.moved = Math.max(out.moved, moving.length);
       // one coming the other way, close beside, is to the left
       for (const a of cars) {
         for (const b of cars) {
@@ -73,14 +84,14 @@ test('cars drive on Main Street, on the right, and fewer among houses', async ({
       }
     }
     return out;
-  });
+  }, CROSSINGS);
   expect(busy.n).toBeGreaterThan(12);
   expect(busy.n).toBeLessThanOrEqual(25);
   expect(busy.moved).toBeGreaterThan(5);
   expect(busy.right, 'passed on the left of one another').toBeGreaterThan(5);
   expect(busy.wrong).toBe(0);
   await at(page, HOUSES);
-  const quiet = await page.evaluate(() => window.__sim.traffic().n);
+  const quiet = await page.evaluate(() => window.__sim.traffic().cars.filter(c => c[3] < 5).length);
   expect(quiet, 'among houses').toBeGreaterThan(0);
   expect(quiet, 'among houses').toBeLessThan(busy.n / 2);
   expect(problems).toEqual([]);
@@ -102,11 +113,11 @@ const lanePoint = (page) => page.evaluate(() => {
   return busiest;
 });
 
-// 60 s of game: the longest a car stands behind (x, z) in the lane that heads `yaw`, and the nearest any car comes.
+// Up to three minutes of game, as cars may first wait at a light: the longest a car stands behind (x, z) in the lane that heads `yaw`, and the nearest any car comes.
 const behind = (page, lane) => page.evaluate(({ x, z, yaw }) => {
   const fx = Math.sin(yaw), fz = -Math.cos(yaw), out = { stood: 0, nearest: 99 };
   let run = 0;
-  for (let t = 0; t < 600; t++) {
+  for (let t = 0; t < 1800 && out.stood <= 26; t++) {
     const me = window.__sim.state();
     let held = false;
     for (const c of window.__cars()) {
@@ -191,6 +202,75 @@ test('cars stop for walkers on a crossing and never touch one', async ({ page })
   expect(problems).toEqual([]);
 });
 
+test('the lights at Main Street and College Avenue go through their colours', async ({ page }) => {
+  const problems = watch(page);
+  await boot(page);
+  await at(page, COLLEGE);
+  const seen = await page.evaluate(() => {
+    const sim = window.__sim, colours = [[], []], walk = new Set();
+    let clash = 0;
+    // a second at a time, over two whole turns of the longest cycle
+    for (let t = 0; t < 200; t++) {
+      sim.step(60, false);
+      const light = sim.traffic().lights.find(l => l.j === 73);
+      if (!light) return null;
+      for (const g of [0, 1]) if (colours[g].at(-1) !== light.through[g]) colours[g].push(light.through[g]);
+      if (light.through[0] !== 'red' && light.through[1] !== 'red') clash++;
+      walk.add(light.walk[1]);
+    }
+    return { colours: colours.map(c => c.join(' ')), walk: [...walk].sort(), clash };
+  });
+  for (const group of seen.colours) expect(group).toContain('green yellow red');
+  expect(seen.walk).toEqual(['flash', 'wait', 'walk']);
+  expect(seen.clash, 'seconds with both roads let through').toBe(0);
+  expect(problems).toEqual([]);
+});
+
+test('the town bus stands at a stop', async ({ page }) => {
+  const problems = watch(page);
+  // the traffic is started here, so the first bus sets out from the start of its loop, short of its first stop
+  await boot(page, '?style=classic&people=0&traffic=0');
+  await at(page, [STOP[0] + 82, STOP[1] + 92]); // well off its way
+  const stood = await page.evaluate(async ([x, z]) => {
+    const sim = window.__sim;
+    await sim.setTraffic(true);
+    let run = 0, most = 0;
+    for (let t = 0; t < 1200 && run < 10; t++) {
+      sim.step(30, false);
+      const here = sim.traffic().cars.some(([bx, bz, v, shape]) => shape === 5 && v < 0.1 && Math.hypot(bx - x, bz - z) < 12);
+      run = here ? run + 0.5 : 0;
+      most = Math.max(most, run);
+    }
+    return most;
+  }, STOP);
+  expect(stood, 'seconds the bus stood at the stop').toBeGreaterThanOrEqual(10);
+  expect(problems).toEqual([]);
+});
+
+test('cross against a red light and only the cars wait', async ({ page }) => {
+  const problems = watch(page);
+  await boot(page);
+  await at(page, CROSSWALK);
+  const seen = await page.evaluate(() => {
+    const sim = window.__sim, from = sim.state(), out = { held: 0, nearest: 99, moved: 0 };
+    for (let t = 0; t < 2400 && out.held < 50; t++) {
+      const cars = window.__cars(), me = sim.state(), light = sim.traffic().lights.find(l => l.j === 73);
+      // their light is green, and one stands short of you: your walk light is not on
+      for (const c of cars) {
+        if (c.yaw === null) continue;
+        out.nearest = Math.min(out.nearest, window.__gap(c, me.x, me.z));
+        if (light.through[0] === 'green' && c.v < 0.1 && Math.hypot(c.x - me.x, c.z - me.z) < 12) out.held++;
+      }
+      out.moved = Math.max(out.moved, Math.hypot(me.x - from.x, me.z - from.z));
+    }
+    return out;
+  });
+  expect(seen.held, 'tenths of a second a car stood for you on its green').toBeGreaterThanOrEqual(50);
+  expect(seen.nearest).toBeGreaterThan(0.35); // your radius
+  expect(seen.moved, 'nothing moves you').toBeLessThan(0.1);
+  expect(problems).toEqual([]);
+});
+
 test('over the Prices Fork bridge', async ({ page }) => {
   const problems = watch(page);
   await boot(page);
@@ -251,7 +331,7 @@ test.describe('on a phone', () => {
     await page.evaluate(() => window.__sim.setTraffic(true));
     expect((await page.evaluate(() => window.__sim.choice())).profile).toBe('smooth');
     await at(page, DOWNTOWN);
-    const n = await page.evaluate(() => window.__sim.traffic().n);
+    const n = await page.evaluate(() => window.__sim.traffic().cars.filter(c => c[3] < 5).length);
     expect(n).toBeGreaterThan(4);
     expect(n).toBeLessThanOrEqual(10);
   });

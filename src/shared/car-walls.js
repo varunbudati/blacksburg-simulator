@@ -154,17 +154,20 @@ function boxOut(x, z, yaw, halfLength, halfWidth, [cx, cz, turn, length, width])
 }
 
 // The same for every box of the grid that the rectangle reaches: a list of the moves that take it out of them, each from
-// where the ones before have left it. Circles leave a car's corners, and what is between them, uncovered.
+// where the ones before have left it. Circles leave a car's corners, and what is between them, uncovered. others,
+// optional: boxes too changeable to file, [x, z, yaw, half length, half width] each: the moving cars.
 const nearOutlines = [];
-export function pushOutline(grid, x, z, yaw, halfLength, halfWidth) {
+export function pushOutline(grid, x, z, yaw, halfLength, halfWidth, others) {
   gather(grid.boxCells, grid.seenBox, ++grid.stamp, x, z, Math.hypot(halfLength, halfWidth) + 0.5, nearOutlines);
   const moves = [];
-  for (const n of nearOutlines) {
-    const out = boxOut(x, z, yaw, halfLength, halfWidth, grid.boxes[n]);
-    if (!out) continue;
+  const off = (box) => {
+    const out = boxOut(x, z, yaw, halfLength, halfWidth, box);
+    if (!out) return;
     x += out[0]; z += out[1];
     moves.push(out);
-  }
+  };
+  for (const n of nearOutlines) off(grid.boxes[n]);
+  for (let i = 0; i < (others?.length ?? 0); i++) off(others[i]);
   return moves;
 }
 

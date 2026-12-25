@@ -34,6 +34,9 @@ export const ALLOWED = {
 
 // `mirror` is how far a mirror reaches past the body: as much of a car may hang over a walk or the paved edge, and no more.
 const STREET = { pitch: 6, in: 1.1, widened: 1.9, crossing: 4.5 };
+// m, from the middle of a bay on to the middle of what is painted ahead of it, on the driver's side: nobody parks just
+// before a crosswalk, and further back before a stop or give way bar, so that the sign is seen
+const BEFORE = { walk: 10, bar: 24 };
 const MIRROR = 0.12, SAMPLE = 0.4; // m, and the spacing of the points of a car's body that are tried on the road surfaces
 // Each car keeps this far inside its tile, so that two of neighbouring tiles never stand in each other, whatever the
 // other tile holds; in a car park further, clear of the next tile's trees.
@@ -157,6 +160,7 @@ function ringDistance(ring, x, z) {
 
 const LANE = { level: 2.5, bay: 2.25 }; // m: a lane further off in height is another's; from its middle to a street bay's
 const isCrossing = (m) => m[1] === MARK.LADDER || m[1] === MARK.LINES || m[1] === MARK.BRICK;
+const isBar = (m) => m[1] === MARK.STOP || m[1] === MARK.GIVE;
 
 // The metres from (x, z) to the middle of the nearest lane that cars drive, of the lanes of `edges` near height y.
 export function fromLanes(edges, x, z, y) {
@@ -344,18 +348,21 @@ export function* parkingBays(data, areas, { cap = ALLOWED.tileCap, taken = ALLOW
   // along the streets
   for (const e of data.roads?.edges ?? []) {
     if (!e.parking?.length || e.flags & FLAG.BRIDGE) continue;
-    const crossings = (e.marks ?? []).filter(isCrossing);
+    const crossings = (e.marks ?? []).filter(isCrossing), bars = (e.marks ?? []).filter(isBar);
     for (const [a, b, side] of e.parking) {
+      // the way the cars here are headed, and whether they stand on the right of it, where the signs are
+      const forward = side > 0 || e.flags & FLAG.ONEWAY ? 1 : -1, right = side * forward > 0;
+      const before = (s) => right && (crossings.some((m) => (m[0] - s) * forward > 0 && (m[0] - s) * forward < BEFORE.walk)
+        || bars.some((m) => (!m[2] || m[2] === forward) && (m[0] - s) * forward > 0 && (m[0] - s) * forward < BEFORE.bar));
       const reach = STREET.pitch / 2 - 0.3;
       for (let k = Math.max(0, Math.ceil((a + reach - STREET.pitch / 2) / STREET.pitch)); ; k++) {
         const s = k * STREET.pitch + STREET.pitch / 2;
         if (s + reach > b) break;
         if (++tried % 8 === 0) yield;
-        if (s < e.o[0] || s >= e.o[1] || crossings.some((m) => Math.abs(m[0] - s) < STREET.crossing)) continue;
+        if (s < e.o[0] || s >= e.o[1] || crossings.some((m) => Math.abs(m[0] - s) < STREET.crossing) || before(s)) continue;
         const wide = (at) => { const q = sample(e.line, at); return (side > 0 ? q.hr : q.hl) >= e.nom + STREET.widened; };
         if (!wide(s - reach) || !wide(s) || !wide(s + reach)) continue;
         const q = sample(e.line, s), half = side > 0 ? q.hr : q.hl, [x, z] = offsetPoint(q, side * (half - STREET.in));
-        const forward = side > 0 || e.flags & FLAG.ONEWAY ? 1 : -1;
         // in the middle of the parking lane, or further out so as not to reach into the travel lane
         const lane = (width) => {
           const off = Math.max(half - STREET.in, e.nom + width / 2 + 0.02);

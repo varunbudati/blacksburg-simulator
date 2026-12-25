@@ -916,3 +916,334 @@ test('out of a door and back into it, a walker stays on the line of the way at t
     }
   }
 });
+
+// ---- Lights: world.signal(midX, midZ, dirX, dirZ) -> 'walk' | 'wait' | null, as crossings.js answers it.
+
+test('at a signalled crossing they wait for walk, whatever the cars do, and neither give up nor ask for a car to stop', () => {
+  const { crowd, world, who } = atKerb([], 2);
+  let light = 'wait';
+  world.signal = () => light;
+  run(crowd, world, 45, () => { for (const i of who) assert.ok(crowd.z[i] < -4, `set off against the light: ${crowd.z[i]}`); });
+  for (const i of who) {
+    assert.equal(crowd.state[i], STATE.wait);
+    assert.ok(crowd.wait[i] > 35, `waited ${crowd.wait[i]}`);
+  }
+  assert.equal(crowd.waiting([]), 0, 'no car is to stop for them as at a crossing without lights');
+  // a car coming, still far enough to stop: at 'walk' they go
+  world.cars.push(handCar(-60, 0, Math.PI / 2, 3));
+  light = 'walk';
+  run(crowd, world, 1);
+  for (const i of who) assert.equal(crowd.state[i], STATE.cross);
+});
+
+test('where the signal says null, the cars are looked at as ever', () => {
+  const car = handCar(0, 0, Math.PI / 2, 0);
+  const { crowd, world, who } = atKerb([car]);
+  world.signal = () => null;
+  run(crowd, world, 8);
+  assert.equal(crowd.state[who[0]], STATE.wait);
+  assert.equal(crowd.waiting([]), 1);
+});
+
+test('the signal is asked with the middle and way of the whole crosswalk, from either side of its island', () => {
+  // two halves over an island that has a walk along it
+  const graph = walkGraphOf([
+    { pts: [[0, -12], [0, -8]] }, { pts: [[0, -8], [0, 0]], flags: F.CROSSING }, { pts: [[0, 0], [0, 10]], flags: F.CROSSING },
+    { pts: [[0, 10], [0, 14]] }, { pts: [[0, 0], [20, 0]] },
+  ]);
+  for (const [s, dir, e] of [[2, 1, 0], [2, -1, 3], [15, -1, 4]]) {
+    const { crowd, world } = scripted(graph, handEnv(), { player: at(0, 0) });
+    const asked = new Set();
+    world.signal = (x, z, dx, dz) => { asked.add([x, z, Math.abs(dx), Math.abs(dz)].map((v) => +v.toFixed(1)).join()); return 'wait'; };
+    crowd.put({ edge: e, s, dir, next: e === 0 ? 1 : 2 });
+    run(crowd, world, 4);
+    assert.deepEqual([...asked], ['0,1,0,18'], `from edge ${e}`);
+  }
+});
+
+test('nobody sets off on, or waits at, a crosswalk the lights never give', () => {
+  const graph = walkGraphOf([{ pts: [[-10, 0], [0, 0]] }, { pts: [[0, 0], [10, 0]], flags: F.CROSSING }, { pts: [[10, 0], [30, 0]] }, { pts: [[0, 0], [0, 30]] }]);
+  for (let seed = 1; seed <= 30; seed++) {
+    const crowd = createCrowd(graph, { cap: 2, seed: seed * 7919, fill: false }), world = handWorld(handEnv(), { player: at(0, 50) });
+    world.signal = () => 'shut';
+    crowd.reset(world);
+    crowd.put({ edge: 0, s: 8, dir: 1, speed: 1.4 });
+    run(crowd, world, 20, () => {
+      assert.ok(crowd.edge[0] !== 1, `seed ${seed}: on it`);
+      assert.notEqual(crowd.state[0], STATE.wait, `seed ${seed}: waiting for good`);
+    });
+  }
+});
+
+test('nobody turns from one signalled crosswalk into another without waiting at the corner', () => {
+  // a crossing west to east, a second one south from its far corner, and a sidewalk on from there
+  const graph = walkGraphOf([
+    { pts: [[-10, 0], [0, 0]] }, { pts: [[0, 0], [10, 0]], flags: F.CROSSING }, { pts: [[10, 0], [10, 10]], flags: F.CROSSING },
+    { pts: [[10, 0], [30, 0]] }, { pts: [[10, 10], [10, 30]] },
+  ]);
+  let round = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const crowd = createCrowd(graph, { cap: 2, seed: seed * 7919, fill: false }), world = handWorld(handEnv(), { player: at(0, 50) });
+    // the second is never walked with
+    world.signal = (x, z, dx, dz) => (Math.abs(dx) > Math.abs(dz) ? 'walk' : 'wait');
+    crowd.reset(world);
+    crowd.put({ edge: 0, s: 8, dir: 1, speed: 1.4 });
+    run(crowd, world, 20, () => assert.ok(!(crowd.edge[0] === 2 && crowd.z[0] > 0.6), `seed ${seed}: on it at ${crowd.z[0]}`));
+    if (crowd.edge[0] === 3) round++;
+  }
+  assert.ok(round > 40, `${round} went on along the sidewalk`);
+});
+
+// ---- Class changes: createCrowd(..., { classes: true }).
+
+// denseWalk's grid with six hall doors on short spurs, far apart.
+const HALL_DOORS = [[-70, -70], [10, -70], [70, -30], [-70, 30], [-10, 70], [70, 70]];
+function hallWalk() {
+  const lines = [];
+  for (let a = -80; a <= 80; a += 20) for (let b = -80; b < 80; b += 20) lines.push({ pts: [[b, a], [b + 20, a]] }, { pts: [[a, b], [a, b + 20]] });
+  // each from a corner of the grid to its door, 8 m off into a block
+  for (const [x, z] of HALL_DOORS) lines.push({ pts: [[x + 10, z + 10], [x + 4, z + 4]], flags: F.DOOR_B | F.HALL });
+  return walkGraphOf(lines);
+}
+const DOOR_ENDS = HALL_DOORS.map(([x, z]) => [x + 4, z + 4]);
+const doorBy = (x, z) => DOOR_ENDS.findIndex(([a, b]) => Math.hypot(x - a, z - b) < 1.6);
+const classWalk = (seed = 2) => {
+  const world = handWorld(handEnv(), { player: at(0, 0) });
+  const crowd = createCrowd(hallWalk(), { cap: 60, seed, classes: true });
+  crowd.reset(world);
+  return { crowd, world };
+};
+
+test('between classes 0.8 of the number, in a change all of it, and it falls again; a phone too', () => {
+  const { crowd, world } = classWalk();
+  assert.deepEqual([crowd.target, crowd.count, crowd.changing], [48, 48, false]);
+  crowd.classChange();
+  let most = 0;
+  run(crowd, world, 100, () => { most = Math.max(most, crowd.count); assert.ok(crowd.count <= 60); });
+  assert.deepEqual([crowd.changing, crowd.target], [true, 60]);
+  assert.ok(most >= 58, `${most}`);
+  run(crowd, world, 200);
+  assert.deepEqual([crowd.changing, crowd.target], [false, 48]);
+  assert.ok(crowd.count <= 49, `${crowd.count}`);
+  const phone = createCrowd(hallWalk(), { cap: 25, seed: 3, classes: true });
+  phone.reset(world);
+  assert.equal(phone.target, 20);
+  phone.classChange();
+  run(phone, world, 30);
+  assert.equal(phone.target, 25);
+});
+
+test('the walkers of a change come out at hall doors, in view too, and go in at another', () => {
+  const { crowd, world } = classWalk();
+  const key = (i) => `${crowd.height[i]}:${crowd.width[i]}`;
+  let before = new Map();
+  for (let i = 0; i < crowd.count; i++) before.set(key(i), null);
+  crowd.classChange();
+  const from = new Map(), used = new Set();
+  let came = 0, reached = 0;
+  run(crowd, world, 320, (t) => {
+    const now = new Map();
+    for (let i = 0; i < crowd.count; i++) {
+      const k = key(i);
+      now.set(k, [crowd.x[i], crowd.z[i]]);
+      if (before.has(k)) continue;
+      if (t < 119) {
+        const door = doorBy(crowd.x[i], crowd.z[i]);
+        assert.ok(door >= 0, `appeared at ${crowd.x[i]}, ${crowd.z[i]}, ${t} s`);
+        assert.ok(crowd.fade[i] < 0.1);
+        from.set(k, door);
+        used.add(door);
+        came++;
+      }
+    }
+    for (const [k, p] of before) {
+      if (now.has(k) || !from.has(k)) continue;
+      const door = doorBy(p[0], p[1]);
+      if (door >= 0 && door !== from.get(k)) reached++;
+    }
+    before = now;
+  });
+  assert.ok(came >= 14 && used.size >= 3, `${came} from ${used.size} doors`);
+  assert.ok(reached >= 0.7 * came, `${reached} of ${came} got to another hall`);
+});
+
+test('a change comes every 8 to 10 minutes of play and lasts 2; none passes while nothing is stepped', () => {
+  const { crowd, world } = classWalk(4);
+  const starts = [], ends = [];
+  let was = false, t = 0;
+  const go = (seconds) => run(crowd, world, seconds, () => {
+    t += DT;
+    if (crowd.changing !== was) (crowd.changing ? starts : ends).push(t);
+    was = crowd.changing;
+    if (Math.round(t / DT) % 3000 === 0) crowd.reset(world); // a jump does not put it off
+  });
+  go(300);
+  crowd.step(0, world);
+  crowd.step(0, world);
+  go(1500);
+  assert.equal(starts.length, 3, `${starts}`);
+  for (const [k, s] of starts.entries()) {
+    const gap = s - (k ? starts[k - 1] : 0);
+    assert.ok(gap >= 479.9 && gap <= 600.1, `${gap} s`);
+    if (ends[k]) assert.ok(Math.abs(ends[k] - s - 120) < 0.2, `${ends[k] - s}`);
+  }
+});
+
+test('one who has not reached the road when walk is over waits again', () => {
+  const { crowd, world, who } = atKerb([]);
+  const [a] = who;
+  let light = 'wait';
+  world.signal = () => light;
+  run(crowd, world, 12);
+  assert.equal(crowd.state[a], STATE.wait);
+  light = 'walk';
+  run(crowd, world, DT);
+  assert.equal(crowd.state[a], STATE.cross);
+  light = 'wait';
+  run(crowd, world, 20, () => assert.ok(crowd.z[a] < -4, `set off against the light: ${crowd.z[a]}`));
+  assert.equal(crowd.state[a], STATE.wait);
+});
+
+test('nobody too near a crossing to stop for it walks on against the light', () => {
+  // a link too short to stop in, with two ways off its near end so that the crossing is not looked for before it
+  const graph = walkGraphOf([
+    { pts: [[-20, 0], [-0.6, 0]] }, { pts: [[-0.6, 0], [0, 0]] }, { pts: [[-0.6, 0], [-0.6, 20]] }, { pts: [[0, 0], [10, 0]], flags: F.CROSSING },
+    { pts: [[0, 0], [0, -20]] },
+  ]);
+  const { crowd, world } = scripted(graph, handEnv(), { player: at(0, 50) });
+  world.signal = () => 'wait';
+  const a = crowd.put({ edge: 0, s: 12, dir: 1, speed: 1.6, next: 1 });
+  run(crowd, world, 30, () => assert.ok(!(crowd.edge[a] === 3 && crowd.x[a] > 0.05), `on it at ${crowd.x[a]}`));
+});
+
+test('in the road, where the walks fork, they keep to the way their light is for', () => {
+  // over the road, then either on aslant (the same way) or off to the side (the other way)
+  const graph = walkGraphOf([
+    { pts: [[-12, 0], [-8, 0]] }, { pts: [[-8, 0], [0, 0]], flags: F.CROSSING },
+    { pts: [[0, 0], [6, 5]], flags: F.CROSSING }, { pts: [[0, 0], [0, 9]], flags: F.CROSSING },
+    { pts: [[6, 5], [20, 5]] }, { pts: [[0, 9], [0, 20]] },
+  ]);
+  for (let seed = 1; seed <= 200; seed++) {
+    const crowd = createCrowd(graph, { cap: 2, seed: seed * 7919, fill: false }), world = handWorld(handEnv(), { player: at(0, 50) });
+    world.signal = () => 'walk';
+    crowd.reset(world);
+    crowd.put({ edge: 0, s: 2, dir: 1, speed: 1.4 });
+    run(crowd, world, 15, () => assert.notEqual(crowd.edge[0], 3, `seed ${seed}`));
+  }
+});
+
+test('a crosswalk with lights that ends in the road, at a fork, is not set off on', () => {
+  // from the near kerb a way that ends in the middle of a second crosswalk, which runs the other way
+  const graph = walkGraphOf([
+    { pts: [[-12, 0], [-8, 0]] }, { pts: [[-8, 0], [0, 0]], flags: F.CROSSING },
+    { pts: [[0, -6], [0, 0]], flags: F.CROSSING }, { pts: [[0, 0], [0, 6]], flags: F.CROSSING },
+    { pts: [[0, -6], [0, -12]] }, { pts: [[0, 6], [0, 12]] }, { pts: [[-8, 0], [-8, 12]] },
+  ]);
+  for (let seed = 1; seed <= 20; seed++) {
+    const crowd = createCrowd(graph, { cap: 2, seed: seed * 7919, fill: false }), world = handWorld(handEnv(), { player: at(0, 50) });
+    world.signal = () => 'walk';
+    crowd.reset(world);
+    crowd.put({ edge: 0, s: 2, dir: 1, speed: 1.4 });
+    run(crowd, world, 8, () => assert.notEqual(crowd.edge[0], 1, `seed ${seed}`));
+  }
+});
+
+// However many meet on a narrow walk, none of them stands there for good.
+test('two streams head-on at the door of a narrow dead-end walk all get by', () => {
+  const graph = walkGraphOf([{ pts: [[-20, 0], [20, 0]], w: 1.8, flags: F.DOOR_B | F.HALL }]);
+  for (const n of [6, 12, 20]) {
+    const world = handWorld(handEnv(), { player: at(0, 0) });
+    const crowd = createCrowd(graph, { cap: 2 * n, seed: n, fill: false });
+    crowd.reset(world);
+    for (let k = 0; k < n; k++) {
+      crowd.put({ edge: 0, s: 33 - 0.7 * k, dir: 1 });
+      crowd.put({ edge: 0, s: 0.7 * k + 0.5, dir: -1 });
+    }
+    const last = new Map();
+    let longest = 0;
+    run(crowd, world, 90, (t) => {
+      for (let i = 0; i < crowd.count; i++) {
+        const k = crowd.height[i] + ':' + crowd.width[i], was = last.get(k);
+        if (!was || Math.hypot(crowd.x[i] - was[0], crowd.z[i] - was[1]) > 1) last.set(k, [crowd.x[i], crowd.z[i], t]);
+        else longest = Math.max(longest, t - was[2]);
+      }
+    });
+    assert.ok(longest < 15, `${n} each way: one stood ${longest.toFixed(1)} s`);
+  }
+});
+
+// One who stops to stand is still walking for a metre or so.
+test('one who stops to stand just short of a NOSTAND walk does not coast onto it and stand there', () => {
+  const lines = [];
+  for (let k = -20; k < 20; k++) lines.push({ pts: [[4 * k, 0], [4 * k + 4, 0]], w: 3, flags: k % 2 ? F.NOSTAND : 0, weight: 800 });
+  const graph = walkGraphOf(lines);
+  const world = handWorld(handEnv(), { player: at(0, 0) });
+  const crowd = createCrowd(graph, { cap: 60, seed: 5 });
+  crowd.reset(world);
+  let stood = 0;
+  run(crowd, world, 600, () => {
+    for (let i = 0; i < crowd.count; i++) {
+      if (crowd.state[i] !== STATE.stand) continue;
+      stood++;
+      assert.equal(graph.edges[crowd.edge[i]].flags & F.NOSTAND, 0, `stands at ${crowd.x[i].toFixed(1)}`);
+    }
+  });
+  assert.ok(stood > 0);
+});
+
+// Walks and hall doors along a long way, so that the doors first picked are soon left behind.
+test('a change does not empty the streets of one who moves off fast', () => {
+  const lines = [];
+  for (let x = -80; x < 720; x += 20) {
+    for (const z of [-20, 0, 20]) lines.push({ pts: [[x, z], [x + 20, z]] });
+    lines.push({ pts: [[x, -20], [x, 0]] }, { pts: [[x, 0], [x, 20]] });
+  }
+  for (const x of [-60, 0, 60]) lines.push({ pts: [[x, 0], [x + 4, 6]], flags: F.DOOR_B | F.HALL });
+  const world = handWorld(handEnv(), { player: at(0, 0) });
+  const crowd = createCrowd(walkGraphOf(lines), { cap: 60, seed: 27, classes: true });
+  crowd.reset(world);
+  crowd.classChange();
+  let least = 1;
+  run(crowd, world, 100, (t) => {
+    world.player.x = 5 * t;
+    least = Math.min(least, crowd.count / crowd.target);
+  });
+  assert.ok(crowd.changing);
+  assert.ok(least > 0.65, `down to ${least.toFixed(2)} of the number`);
+});
+
+test('one bound for a door does not stop to stand', () => {
+  const { crowd, world } = classWalk();
+  const key = (i) => crowd.height[i] + ':' + crowd.width[i];
+  const old = new Set();
+  for (let i = 0; i < crowd.count; i++) old.add(key(i));
+  crowd.classChange();
+  let came = 0;
+  run(crowd, world, 119, () => {
+    for (let i = 0; i < crowd.count; i++) {
+      if (old.has(key(i))) continue;
+      came++;
+      assert.notEqual(crowd.state[i], STATE.stand);
+    }
+  });
+  assert.ok(came > 0);
+});
+
+test('a change is seen: those out near you set off for the same few doors', () => {
+  const { crowd, world } = classWalk();
+  const near = () => {
+    let n = 0;
+    for (let i = 0; i < crowd.count; i++) if (DOOR_ENDS.some(([a, b]) => Math.hypot(crowd.x[i] - a, crowd.z[i] - b) < 30)) n++;
+    return n / crowd.count;
+  };
+  run(crowd, world, 30);
+  const before = near();
+  crowd.classChange();
+  run(crowd, world, 90);
+  const used = new Set();
+  run(crowd, world, 25, () => {
+    for (let i = 0; i < crowd.count; i++) { const door = doorBy(crowd.x[i], crowd.z[i]); if (door >= 0) used.add(door); }
+  });
+  assert.ok(used.size <= 3, `${used.size} doors busy`);
+  assert.ok(near() > before, `${before.toFixed(2)} -> ${near().toFixed(2)}`);
+});

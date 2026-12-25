@@ -4,7 +4,7 @@
 
 Map data comes from OpenStreetMap contributors, © OpenStreetMap contributors, and is available under the Open Database Licence (ODbL): https://www.openstreetmap.org/copyright
 
-The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/trees.json` (trees found outside the map's outlines and woods), `tools/town-heights.json` (keyed by the map's ids), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids), `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), the outlines in `world.config.json` and the test pieces in `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json) and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
+The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/trees.json` (trees found outside the map's outlines and woods), `tools/town-heights.json` (keyed by the map's ids), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids), `tools/bus.json` (the town bus's streets by name and its stops by the map's ids), `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), the outlines in `world.config.json` and the test pieces in `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json) and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
 
 ## Places to eat
 

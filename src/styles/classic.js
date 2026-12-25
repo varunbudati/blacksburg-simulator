@@ -31,6 +31,10 @@ export default {
     // moving cars: white, grey, black, silver, blue, red, green; the bus, cream over dark grey; and their dark windows
     trafficPaint: ['#e6e7e3', '#8d9398', '#2a2d31', '#bcc2c7', '#2f578a', '#a63a32', '#46745a'],
     busBody: '#e8dfc2', busSkirt: '#4a4e54', darkGlass: '#2b3844',
+    // the traffic lights (their poles, heads and lamps), the road signs and the bus stop posts
+    signalPole: '#878e93', signalHead: '#25282a', signalPlate: '#141617', signalRim: '#c9a21e', lensOff: '#2b2f31',
+    lampRed: '#ff3a2c', lampYellow: '#ffc414', lampGreen: '#27e38c', lampHand: '#ff7c14', lampWalk: '#f2f6ee',
+    signRed: '#b21f2b', signWhite: '#f1efe8', signBack: '#9da3a7', stopPlate: '#1f5f99', stopRim: '#4a4f54',
     // character and interface only
     // the hand-built library, Squires and stadium: red brick, bare metal, goalpost yellow
     redBrick: '#9a5540', metal: '#b4b8bc', gold: '#d8b23a',

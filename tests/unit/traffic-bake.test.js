@@ -4,8 +4,8 @@ import { tinyInput } from './tiny-net.js';
 import { buildNet } from '../../tools/lib/roads/net.mjs';
 import { junctions } from '../../tools/lib/roads/junctions.mjs';
 import { markings } from '../../tools/lib/roads/markings.mjs';
-import { nodePlaces, trafficOf } from '../../tools/lib/roads/traffic.mjs';
-import { MARK } from '../../src/shared/road.js';
+import { busLoop, nodePlaces, trafficOf } from '../../tools/lib/roads/traffic.mjs';
+import { MARK, project, sample } from '../../src/shared/road.js';
 
 // signs: [[x, z, tags]] on nodes of the ways; the rest goes to trafficOf
 function make(specs, { signs = [], keys, restrict } = {}) {
@@ -228,4 +228,150 @@ test('where every arm cars come in by has a stop, it is an all-way stop', () => 
   const roads = [spoke(N, { oneway: 'yes' }), ...[E, S, W].map((to) => spoke(to, {}, [[to[0] / 4, to[1] / 4]]))];
   const signs = [E, S, W].map((to) => [to[0] / 4 + 0, to[1] / 4 + 0, { highway: 'stop' }]);
   assert.deepEqual(controlsOf(make([...roads, ...ring()], { signs }).crossingAt(0, 0)), [3, 3, 3]);
+});
+
+const SIGNAL = { signs: [[0, 0, { highway: 'traffic_signals' }]] };
+const groupOf = (t, j, x, z) => j.g[j.a.indexOf(t.armTo(j, x, z))];
+
+test('a signal crossing has its arms in two groups, one for each road through it', () => {
+  const t = make([spoke(N), spoke(E, { highway: 'tertiary' }), spoke(S), spoke(W, { highway: 'tertiary' }), ...ring()], SIGNAL);
+  const j = t.crossingAt(0, 0);
+  // the bigger road is group 0
+  assert.deepEqual([[1, 0], [-1, 0], [0, -1], [0, 1]].map(([x, z]) => groupOf(t, j, x, z)), [0, 0, 1, 1]);
+  assert.deepEqual(j.l, [0, 0]);
+});
+
+test('a road that meets another at a slant within 40 degrees is in its group', () => {
+  const t = make([spoke(N), spoke(E), spoke(S), spoke([-52, 30]), { pts: [N, [60, -60], E] }, { pts: [E, [60, 60], S] }, { pts: [S, [-52, 30]] }, { pts: [[-52, 30], [-60, -60], N] }], SIGNAL);
+  const j = t.crossingAt(0, 0);
+  assert.equal(groupOf(t, j, -52, 30), groupOf(t, j, 1, 0));
+  assert.notEqual(groupOf(t, j, 0, 1), groupOf(t, j, 1, 0));
+});
+
+test('only signal crossings have groups', () => {
+  const j = make([spoke(N), spoke(E), spoke(S), spoke(W), ...ring()]).crossingAt(0, 0);
+  assert.equal(j.g, undefined);
+  assert.equal(j.l, undefined);
+});
+
+test('a left-only lane gives its group a protected left', () => {
+  const lanes = (text) => ({ highway: 'tertiary', lanes: '3', 'lanes:forward': '1', 'lanes:backward': '2', 'turn:lanes:backward': text });
+  const roads = (text) => [spoke(N), spoke(E, lanes(text)), spoke(S), spoke(W), ...ring()];
+  const l = (text) => { const t = make(roads(text), SIGNAL), j = t.crossingAt(0, 0); return j.l[groupOf(t, j, 1, 0)] + 10 * j.l[groupOf(t, j, 0, 1)]; };
+  assert.equal(l('left|through;right'), 1);
+  assert.equal(l('left;through|right'), 0);
+  assert.equal(l('slight_left|through'), 0);
+});
+
+// a square of streets, 'up' and 'over' named, and a short cut across it that is not on the list
+const P = [0, 0], Q = [100, 0], R = [100, 100], T = [0, 100];
+const half = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+const square = [
+  ...[[P, Q], [Q, R], [R, T], [T, P]].map(([a, b]) => ({ pts: [a, half(a, b), b], tags: { name: 'Ring Road' } })),
+  { pts: [P, [60, 40], R], tags: { name: 'Short Cut' } }, { pts: [Q, [160, 0]], tags: { name: 'Ring Road' } },
+];
+function loop(t, stops, streets = ['Ring Road'], restrictions, crosswalks) {
+  const idAt = ([x, z]) => [...t.nodes].find(([, p]) => p.x === x && p.z === z)[0];
+  return busLoop(t.net, t.traffic, { streets, stops: stops.map(([at, heading]) => [idAt(at), heading]), nodes: t.nodes, restrictions, crosswalks });
+}
+const headingAt = (t, d, s) => {
+  const { line } = t.net.edges[d >> 1];
+  let i = 1;
+  while (i < line.n - 1 && line.s[i] < s) i++;
+  const dx = (line.x[i] - line.x[i - 1]) * (d & 1 ? -1 : 1), dz = (line.z[i] - line.z[i - 1]) * (d & 1 ? -1 : 1);
+  return ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+};
+
+test('the bus loop closes, has no U-turn and passes its stops the right way, on the streets listed', () => {
+  const t = make(square);
+  // north on the west side, then west on the south side: the short cut lies between them
+  const stops = [[half(T, P), 0], [half(R, T), 270]];
+  const bus = loop(t, stops);
+  assert.equal(bus.stops.length, 2);
+  bus.route.forEach((d, i) => {
+    const d2 = bus.route[(i + 1) % bus.route.length];
+    assert.ok(!t.traffic.off.includes(d));
+    assert.ok(successors(t, d).includes(d2), `${d} to ${d2}`);
+    assert.notEqual(t.net.edges[d >> 1].name, 'Short Cut');
+  });
+  assert.ok(bus.stops[0][0] < bus.stops[1][0], 'in order');
+  bus.stops.forEach(([i, s], k) => {
+    const turn = Math.abs(headingAt(t, bus.route[i], s / 10) - stops[k][1]) % 360;
+    assert.ok(Math.min(turn, 360 - turn) < 90, `stop ${k}`);
+    const p = sample(t.net.edges[bus.route[i] >> 1].line, s / 10), [x, z] = stops[k][0];
+    assert.ok(Math.hypot(p.x - x, p.z - z) < 1, `stop ${k} at ${p.x}, ${p.z}`);
+  });
+  // nothing listed: the short cut is as good as any, and shorter
+  const free = loop(t, stops, []);
+  assert.ok(free.route.some((d) => t.net.edges[d >> 1].name === 'Short Cut'));
+});
+
+test('a stop on a node of the road is moved back to where a lane is: behind the line of a crossing', () => {
+  const t = make(square);
+  // P is a crossing, and the bus comes to it going north
+  const bus = loop(t, [[P, 0], [half(R, T), 270]]), [[i, s]] = bus.stops, d = bus.route[i];
+  const L = t.net.edges[d >> 1].line.s[t.net.edges[d >> 1].line.n - 1], to = d & 1 ? s / 10 : L - s / 10;
+  const [, , , line] = t.traffic.j.flatMap((j) => j.a).find((a) => a[0] === d >> 1 && a[1] === 1 - (d & 1));
+  assert.equal(s, line);
+  assert.ok(to >= 7, `${to} m short of the node`);
+});
+
+// metres along the way of travel of the first stop
+const alongOf = (t, bus) => {
+  const [[i, s]] = bus.stops, d = bus.route[i], { line } = t.net.edges[d >> 1];
+  return d & 1 ? line.s[line.n - 1] - s / 10 : s / 10;
+};
+
+test('a bus standing at a stop is clear of the crossing behind it and of crosswalks', () => {
+  // the square again, with places to stop at 10 m on from the crossing R and by the middle of the west side. T is a
+  // plain corner, so the road from R round to P is one of 200 m
+  const south = { pts: [R, [90, 100], half(R, T), T], tags: { name: 'Ring Road' } };
+  const west = { pts: [T, [0, 52], half(T, P), P], tags: { name: 'Ring Road' } };
+  const t = make(square.map((w, i) => (i === 2 ? south : i === 3 ? west : w)));
+  const other = [[90, 100], 270];
+  // the rear would stand in the crossing behind
+  const bus = loop(t, [other, [half(T, P), 0]]), from = bus.route[bus.stops[0][0]];
+  const cut = Math.max(7, t.net.edges[from >> 1].trim[from & 1]), near = alongOf(t, bus);
+  assert.ok(near >= cut + 12.2 && near < cut + 13.5, `${near} after a cut of ${cut}`);
+  // a crosswalk of the walk graph across the middle of the west side, going north: stop short of it, or wholly past it
+  const stops = [[half(T, P), 0], other];
+  const front = (bus) => sample(t.net.edges[bus.route[0] >> 1].line, bus.stops[0][1] / 10);
+  const short = front(loop(t, stops, ['Ring Road'], [], [{ x: 0, z: 50 }]));
+  assert.ok(short.z >= 50 + 1.5 && short.z < 55, `${short.z}`);
+  // the same for one painted on the road
+  const d = loop(t, stops).route[0], e = t.net.edges[d >> 1];
+  e.marks.push([project(e.line, 0, 50).s, MARK.LINES, 0, 0]);
+  const painted = front(loop(t, stops));
+  assert.ok(painted.z >= 50 + 1.5 && painted.z < 55, `${painted.z}`);
+});
+
+test('the bus takes no turn that is banned, however much shorter', () => {
+  const t = make(square);
+  const stops = [[half(T, P), 0], [half(R, T), 270]];
+  const turns = (bus) => bus.route.map((d, i) => [d, bus.route[(i + 1) % bus.route.length]]);
+  const [from, to] = turns(loop(t, stops, [])).find(([, d]) => t.net.edges[d >> 1].name === 'Short Cut');
+  const e = t.net.edges[from >> 1];
+  const banned = loop(t, stops, [], [{ from: from >> 1, via: from & 1 ? e.a : e.b, to: to >> 1, only: false }]);
+  assert.ok(banned, 'there is a way round');
+  assert.ok(!turns(banned).some(([a, b]) => a === from && b === to), 'the banned turn');
+});
+
+test('the bus never turns back the way it came, even where the only other way on is a hairpin', () => {
+  // at X the road on goes almost straight back, so no way on is ahead: turning round would be the short way
+  // the lollipop north of A is where a bus can come round to go the other way
+  const A = [0, 0], X = [100, 0], B = [0, 20], C = [-30, 10], mid = half(A, X), E = [0, -60], F = [0, -110];
+  const t = make([
+    { pts: [A, mid, X], tags: { name: 'a' } }, { pts: [X, B], tags: { name: 'b' } }, { pts: [B, C, A], tags: { name: 'c' } },
+    { pts: [A, E], tags: { name: 'stick' } }, { pts: [E, [30, -90], F], tags: { name: 'd' } }, { pts: [F, [-30, -90], E], tags: { name: 'e' } },
+  ]);
+  const bus = loop(t, [[mid, 90], [mid, 270]], []);
+  assert.ok(bus.route.length > 4);
+  bus.route.forEach((d, i) => assert.notEqual(bus.route[(i + 1) % bus.route.length], d ^ 1, `turns back at ${i}`));
+});
+
+test('a net without every stop, as a cut of the map is, has no loop', () => {
+  const t = make(square);
+  assert.equal(busLoop(t.net, t.traffic, { streets: [], stops: [[99999, 0]], nodes: t.nodes }), null);
+  const idAt = [...t.nodes][0][0];
+  assert.equal(busLoop(t.net, t.traffic, { streets: [], stops: [[idAt, 0], [99999, 0]], nodes: t.nodes }), null);
 });

@@ -14,12 +14,22 @@
 // cycle a foot is down; full: the metres of weighted walk within `radius` that give the full `cap`.
 import { segmentHit } from './collide.js';
 import { STATE, LOOK } from './people-look.js';
-import { WALK_FLAG_BITS as F } from './walk-graph.js';
+import { WALK_FLAG_BITS as F, crosswalkOf, straightOn } from './walk-graph.js';
 
 export const PEOPLE = { step: 1 / 30, mostFrame: 0.25, radius: 120, gone: 160, body: 0.25, carGap: 0.45, reach: 5, stepLen: 0.40, duty: 0.56, full: 800 };
+// every: s from the start of one change to the next, at least and at most; lasts: s; between: the share of the number
+// outside one; halls: the most doors walked between, `apart` m or more from each other and `near` m or less from you; reach:
+// m, the walks a way to a door is looked for on; out: s from one walker out of a hall to the next; lost: s without
+// getting nearer after which one gives its door up
+// behind: m a door out of view counts further off than it is; turn: m, those this near you set off for one too
+export const CLASSES = { every: [480, 600], lasts: 120, between: 0.8, halls: 3, apart: 40, near: 150, reach: 150, out: 0.5, lost: 150, behind: 80, turn: 100 };
 
-// createCrowd(graph, { cap, seed, fill }) -> crowd. graph: decodeWalk's (walk-graph.js). cap: the most walkers.
+// createCrowd(graph, { cap, seed, fill, classes }) -> crowd. graph: decodeWalk's (walk-graph.js). cap: the most walkers.
 // fill false (tests): nobody appears, leaves or stops to stand by themselves; walkers are placed with put().
+//
+// classes true: the target is 0.8 of the above, but for a class change every 8 to 10 minutes of stepped time, for 2, when it
+// is all of it. Those who come then, more and in the place of any who leave, come out at hall doors, seen or not, each
+// bound for another hall's door.
 //
 // The crowd owns every array below; others only read them, and only between calls. All have `cap` places (look 6 * cap),
 // of which the first `count` are in use. A walker's place can change from one step to the next (a removed one is filled
@@ -27,6 +37,7 @@ export const PEOPLE = { step: 1 / 30, mostFrame: 0.25, radius: 120, gone: 160, b
 //
 //   crowd.count    walkers in use
 //   crowd.target   how many there should be here
+//   crowd.changing a class change is on
 //   crowd.alpha    0..1, how far the frame is past the last step: draw at p + (now - p) * alpha
 //   Float32Array:
 //     x, y, z      place; y is the feet
@@ -48,6 +59,7 @@ export const PEOPLE = { step: 1 / 30, mostFrame: 0.25, radius: 120, gone: 160, b
 //
 // crowd.step(dt, world)   dt: the frame's seconds. Runs the fixed steps that are due, at most mostFrame's worth.
 // crowd.reset(world)      empties and fills at once; only while nothing is being looked at.
+// crowd.classChange()     starts a class change now (with classes).
 //
 // world = {
 //   player: { x, y, z, vx, vz, onFoot },     in a car, onFoot is false and the car is among `cars`
@@ -56,6 +68,10 @@ export const PEOPLE = { step: 1 / 30, mostFrame: 0.25, radius: 120, gone: 160, b
 //                                            5.3 by 2
 //   view: { x, z, dx, dz, cosHalf },         the camera, its unit direction in plan, the cosine of half its width of view
 //   env,
+//   signal?(midX, midZ, dirX, dirZ) -> 'walk' | 'wait' | 'shut' | null    of a crosswalk, by its middle and its way from
+//                                            end to end (crossings.js). At 'walk' they set off, at 'wait' they stand, at
+//                                            'shut' they never set off; null, or no
+//                                            signal at all: they look for cars.
 // }
 // env = {
 //   ready(x, z) -> boolean          the ground there is loaded
@@ -74,7 +90,7 @@ export const PEOPLE = { step: 1 / 30, mostFrame: 0.25, radius: 120, gone: 160, b
 // crowd.circles(x, z, y) -> [x, z, r, ...]   the walkers within 6 m of (x, z) and 2.5 m of height y, r = body; a plain
 //                                            array, reused by the next call
 // crowd.waiting(out) -> n                    out[0 .. 6n - 1] = ax, az, bx, bz (the crossing's ends, from the side waited
-//                                            at), y, seconds, for each walker waiting at a kerb
+//                                            at), y, seconds, for each walker waiting at a kerb, but not for a light
 // crowd.nearCar(car, from) -> boolean        any walker's middle inside the car's rectangle grown by carGap, within 2 m of
 //                                            height (car.gy, else car.y); car as in world.cars. With from, a pose of the
 //                                            car: only a walker who is deeper in at car than at from
@@ -95,6 +111,9 @@ const KERB = 0.5;        // where they wait, short of a crossing
 const WAY_GAP = 2.4, WAY_SOON = 3;
 const DOOR_EASE = 1.5;   // m before a door end over which the side offset comes in to nothing
 const KERB_MOST = 3, KERB_WAIT = 20;
+// a knot: two or more within 1 m of one that has not got KNOT_GAIN m along its way in KNOT_AFTER s. It then edges
+// through them for KNOT_FOR s, as on a kept path. (Its speed will not tell: shuffling about in a knot is not getting on.)
+const KNOT_GAIN = 0.5, KNOT_AFTER = 2, KNOT_FOR = 3;
 const VIEW_MORE = (15 * Math.PI) / 180;
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -131,7 +150,7 @@ function carDepth(car, x, y, z) {
   return a > 0 && c > 0 ? Math.min(a, c) : 0;
 }
 
-export function createCrowd(graph, { cap, seed, fill = true }) {
+export function createCrowd(graph, { cap, seed, fill = true, classes = false }) {
   const E = graph.edges;
   const floats = () => new Float32Array(cap), doubles = () => new Float64Array(cap), bytes = () => new Uint8Array(cap), ints = () => new Int32Array(cap);
 
@@ -147,10 +166,11 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
   const uid = ints(), mate = ints();
   const holdT = doubles(), side = doubles(), stuck = doubles(), stand = doubles(), onIt = doubles(), youT = doubles(), parked = doubles();
   const kerb = ints(), slot = bytes(), planNode = ints(), planEdge = ints(), cool = doubles();
+  const byLight = bytes(), goal = ints(), best = doubles(), since = doubles(), through = doubles(), mark = doubles(), held = doubles();
   const all = [x, y, z, yaw, v, phase, amp, fade, height, width, px, py, pz, pyaw, wait, state, edge, cross, U, dir, off, rx, rz, w, base,
-    next, partner, follows, turning, committed, back, leaving, brush, uid, mate, holdT, side, stuck, stand, onIt, youT, parked, kerb, slot, planNode, planEdge, cool];
+    next, partner, follows, turning, committed, back, leaving, brush, uid, mate, holdT, side, stuck, stand, onIt, youT, parked, kerb, slot, planNode, planEdge, cool, byLight, goal, best, since, through, mark, held];
 
-  const crowd = { count: 0, target: 0, alpha: 0, x, y, z, yaw, v, phase, amp, fade, height, width, px, py, pz, pyaw, wait, look, state, edge, cross };
+  const crowd = { count: 0, target: 0, changing: false, alpha: 0, x, y, z, yaw, v, phase, amp, fade, height, width, px, py, pz, pyaw, wait, look, state, edge, cross };
 
   let rs = (seed >>> 0) || 1;
   const rand = () => { // mulberry32
@@ -292,28 +312,229 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
     P[3] *= d; P[4] *= d;
   }
 
+  // ---- Lights. A crosswalk is the straight run of crossings, over islands too, as the bake times it.
+  const lamps = new Float64Array(4 * E.length), known = new Uint8Array(E.length); // middle x, z and way x, z an edge
+  const other = (id, node) => (E[id].a === node ? E[id].b : E[id].a);
+
+  const atKerbside = (node) => graph.at(node).some((k) => !(E[k].flags & F.CROSSING));
+
+  // What the lights say of the crosswalk that crossing `id` is part of: 'walk', 'wait' or null.
+  function light(id) {
+    if (!world.signal) return null;
+    if (!known[id]) {
+      const c = crosswalkOf(graph, id), at = 4 * id;
+      lamps[at] = c.x; lamps[at + 1] = c.z; lamps[at + 2] = c.dx; lamps[at + 3] = c.dz;
+      known[id] = atKerbside(c.a) && atKerbside(c.b) ? 1 : 2;
+    }
+    const at = 4 * id;
+    return world.signal(lamps[at], lamps[at + 1], lamps[at + 2], lamps[at + 3]);
+  }
+
+  // A lit crosswalk that ends in the road, at a fork (no light is right for what comes after), or that the lights never
+  // give: nobody sets off on it.
+  const forked = (id) => {
+    if (!(E[id].flags & F.CROSSING)) return false;
+    const lamp = light(id);
+    return lamp !== null && (lamp === 'shut' || known[id] === 2);
+  };
+
+  // Whether two crosswalks run much the same way, so that one light does for both (each asked of light() before).
+  function aligned(a, b) {
+    const i = 4 * a + 2, j = 4 * b + 2, dot = lamps[i] * lamps[j] + lamps[i + 1] * lamps[j + 1];
+    return Math.abs(dot) > Math.SQRT1_2 * Math.hypot(lamps[i], lamps[i + 1]) * Math.hypot(lamps[j], lamps[j + 1]);
+  }
+
+  // ---- Class changes. A hall's door is an edge and its end at the wall; `ways` holds the metres from every node to each
+  // of the doors walked between, worked out one a step when a change starts.
+  const halls = [];
+  for (let id = 0; classes && id < E.length; id++) {
+    if (!(E[id].flags & F.HALL)) continue;
+    if (E[id].flags & F.DOOR_A) halls.push({ edge: id, node: E[id].a, dir: 1 });
+    if (E[id].flags & F.DOOR_B) halls.push({ edge: id, node: E[id].b, dir: -1 });
+  }
+  const NODES = graph.nodes.length / 3;
+  const ways = Array.from({ length: classes ? CLASSES.halls : 0 }, () => new Float32Array(NODES));
+  const between = [], found = new Int32Array(halls.length), around = [], within = new Uint8Array(classes ? E.length : 0);
+  const heapAt = new Int32Array(classes ? 2 * E.length + 1 : 0), heapD = new Float64Array(heapAt.length);
+  const linked = new Uint8Array(classes ? CLASSES.halls : 0); // whether there is a way from a door to another of them
+  let waysDone = 0, links = 0, clock = 0, left = 0, nextAt = 0, outAt = 0;
+  const nextGap = () => Math.round((CLASSES.every[0] + (CLASSES.every[1] - CLASSES.every[0]) * rand()) / DT);
+  if (classes) nextAt = nextGap();
+
+  const doorFar = (hall, qx, qz) => Math.hypot(graph.nodes[3 * hall.node] - qx, graph.nodes[3 * hall.node + 2] - qz);
+
+  // The doors walked between, round where you are now.
+  function pickHalls() {
+    const you = world.player;
+    between.length = 0;
+    waysDone = links = 0;
+    for (let i = 0; i < crowd.count; i++) goal[i] = -1;
+    let n = 0;
+    for (let k = 0; k < halls.length; k++) if (doorFar(halls[k], you.x, you.z) < CLASSES.near && edgeReady(halls[k].edge)) found[n++] = k;
+    // the nearest, and those you are looking towards before those behind you: a few busy ways are seen, many thin ones not
+    const view = world.view;
+    const how = (k) => {
+      const node = 3 * halls[k].node, dx = graph.nodes[node] - view.x, dz = graph.nodes[node + 2] - view.z;
+      return doorFar(halls[k], you.x, you.z) + (dx * view.dx + dz * view.dz < view.cosHalf * Math.hypot(dx, dz) ? CLASSES.behind : 0);
+    };
+    while (n > 0 && between.length < CLASSES.halls) {
+      let at = 0;
+      for (let k = 1; k < n; k++) if (how(found[k]) < how(found[at])) at = k;
+      const hall = halls[found[at]];
+      found[at] = found[--n];
+      let apart = !settledEdge(hall.edge).closed;
+      for (let k = 0; apart && k < between.length; k++) apart = doorFar(between[k], graph.nodes[3 * hall.node], graph.nodes[3 * hall.node + 2]) >= CLASSES.apart;
+      if (apart) between.push(hall);
+    }
+    graph.near(you.x, you.z, CLASSES.reach, around);
+    within.fill(0);
+    for (let k = 0; k < around.length; k++) within[around[k]] = 1;
+  }
+
+  // The metres from every node to `from`, over the walks round you (Dijkstra).
+  function measure(dist, from) {
+    dist.fill(Infinity);
+    dist[from] = 0;
+    let n = 1;
+    heapAt[0] = from; heapD[0] = 0;
+    while (n > 0) {
+      const node = heapAt[0], d = heapD[0];
+      n--;
+      // the last goes to the top and sinks
+      const lastAt = heapAt[n], lastD = heapD[n];
+      let i = 0;
+      for (let c = 1; c < n; c = 2 * i + 1) {
+        if (c + 1 < n && heapD[c + 1] < heapD[c]) c++;
+        if (heapD[c] >= lastD) break;
+        heapAt[i] = heapAt[c]; heapD[i] = heapD[c]; i = c;
+      }
+      heapAt[i] = lastAt; heapD[i] = lastD;
+      if (d > dist[node]) continue;
+      const list = graph.at(node);
+      for (let k = 0; k < list.length; k++) {
+        const id = list[k];
+        if (!within[id] || (settled[id] && settled[id].closed) || forked(id)) continue;
+        const to = other(id, node), far = Math.fround(d + E[id].len);
+        if (far >= dist[to]) continue;
+        dist[to] = far;
+        let j = n++;
+        while (j > 0 && heapD[(j - 1) >> 1] > far) { heapAt[j] = heapAt[(j - 1) >> 1]; heapD[j] = heapD[(j - 1) >> 1]; j = (j - 1) >> 1; }
+        heapAt[j] = to; heapD[j] = far;
+      }
+    }
+  }
+
+  function startChange() {
+    left = Math.round(CLASSES.lasts / DT);
+    nextAt = clock + nextGap(); // the next is timed from this one, however it began
+    crowd.changing = true;
+    pickHalls();
+  }
+
+  // A step of the clock: stepped time only.
+  function classStep() {
+    clock++;
+    if (left > 0) {
+      if (--left === 0) crowd.changing = false;
+    } else if (clock >= nextAt) startChange();
+    if (waysDone < between.length) {
+      measure(ways[waysDone], between[waysDone].node);
+      if (++waysDone === between.length) {
+        for (let k = 0; k < between.length; k++) {
+          linked[k] = 0;
+          for (let to = 0; to < between.length; to++) if (to !== k && ways[to][between[k].node] < Infinity) linked[k] = 1;
+          links += linked[k];
+        }
+        turnOut();
+      }
+    }
+  }
+
+  // Those already out and near you set off for one of the doors too, so that the change is seen at once.
+  function turnOut() {
+    const you = world.player, n = between.length;
+    for (let i = 0; links && i < crowd.count; i++) {
+      if (leaving[i] || stand[i] > 0 || (x[i] - you.x) ** 2 + (z[i] - you.z) ** 2 > CLASSES.turn * CLASSES.turn) continue;
+      const node = farNode(edge[i], dir[i]);
+      // the further of those there is a way to, so that they are a while on it
+      let to = -1;
+      for (let k = 0; k < n; k++) if (ways[k][node] < Infinity && (to < 0 || (ways[k][node] > ways[to][node] && rand() < 0.7))) to = k;
+      if (to < 0) continue;
+      goal[i] = to; best[i] = Infinity; since[i] = clock;
+      planNode[i] = -1;
+      plan(i);
+    }
+  }
+
+  // One walker out of a hall, bound for another. -> false where no door walked between is near any more
+  function fromHall() {
+    const you = world.player, n = between.length, first = (rand() * n) | 0;
+    let nearBy = false;
+    for (let t = 0; t < n; t++) {
+      const k = (first + t) % n, hall = between[k];
+      if (!linked[k] || doorFar(hall, you.x, you.z) > CLASSES.near) continue;
+      nearBy = true;
+      const S = settled[hall.edge];
+      if (!S || !open(hall.edge)) continue;
+      along(S, hall.dir > 0 ? 0 : S.len);
+      if (!roomAt(P[0], P[1], P[2], 8)) continue;
+      let to = (rand() * n) | 0;
+      while (to === k || !(ways[to][hall.node] < Infinity)) to = (to + 1) % n;
+      const i = crowd.count++;
+      make(i, hall.edge, hall.dir > 0 ? 0 : S.len, hall.dir);
+      stands(i);
+      w[i] = base[i];
+      goal[i] = to; best[i] = Infinity;
+      plan(i);
+      return true;
+    }
+    return nearBy;
+  }
+
   // ---- Choosing the way on.
   const choices = [], weights = new Float64Array(64);
-  function choose(from, d, noCrossing) {
+  function choose(from, d, noCrossing, way) {
     const node = farNode(from, d), list = graph.at(node), S = settledEdge(from);
     along(S, d > 0 ? S.len : 0);
     const hx = P[3] * d, hz = P[4] * d, onCrossing = (E[from].flags & F.CROSSING) !== 0;
     choices.length = 0;
     let sum = 0, kerbHere = false;
     for (let i = 0; i < list.length; i++) if (list[i] !== from && !(E[list[i]].flags & F.CROSSING) && open(list[i])) kerbHere = true;
+    // From a crosswalk with lights the only other crossing taken is the rest of it: to another one waits at a kerb. Where
+    // the walks fork in the road and none goes straight on, one that runs the same way.
+    const lit = onCrossing && light(from) !== null, straight = lit ? straightOn(graph, from, node) : -1;
+    let same = false;
+    for (let i = 0; lit && !kerbHere && straight < 0 && i < list.length; i++) {
+      const id = list[i];
+      if (id !== from && E[id].flags & F.CROSSING && open(id) && light(id) !== null && aligned(from, id)) same = true;
+    }
     for (let i = 0; i < list.length && choices.length < 64; i++) {
       const id = list[i];
       if (id === from || !open(id)) continue;
       const crossing = (E[id].flags & F.CROSSING) !== 0;
       // in the middle of a run of crossings there is only on
       if (noCrossing && crossing && !(onCrossing && !kerbHere)) continue;
+      if (!onCrossing && forked(id)) continue;
       if (onCrossing && !kerbHere && !crossing) continue;
+      if (onCrossing && crossing && id !== straight) {
+        if (kerbHere ? light(id) !== null : straight >= 0) continue;
+        if (same && (light(id) === null || !aligned(from, id))) continue;
+      }
       leaveHeading(id, node);
       let weight = 1.5 + hx * P[3] + hz * P[4];
       if (onCrossing && !kerbHere) weight **= 8;
       weights[choices.length] = weight;
       sum += weight;
       choices.push(id);
+    }
+    // bound for a door: the way that brings it nearest
+    if (way) {
+      let pick = -1, least = Infinity;
+      for (let i = 0; i < choices.length; i++) {
+        const far = E[choices[i]].len + way[other(choices[i], node)];
+        if (far < least) { least = far; pick = choices[i]; }
+      }
+      if (pick >= 0) return pick;
     }
     let r = rand() * sum;
     for (let i = 0; i < choices.length; i++) { r -= weights[i]; if (r <= 0) return choices[i]; }
@@ -325,7 +546,17 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
     const node = farNode(edge[i], dir[i]);
     let n = -1;
     if (planNode[i] === node && planEdge[i] !== edge[i] && graph.at(node).includes(planEdge[i]) && open(planEdge[i])) n = planEdge[i];
-    else n = choose(edge[i], dir[i], back[i] === 1);
+    else {
+      let way = null;
+      if (goal[i] >= 0) {
+        // one that has got no nearer for long gives its door up
+        const far = ways[goal[i]][node];
+        if (far < best[i] - 0.5) { best[i] = far; since[i] = clock; }
+        else if (clock - since[i] > CLASSES.lost / DT) goal[i] = -1;
+        if (goal[i] >= 0) way = ways[goal[i]];
+      }
+      n = choose(edge[i], dir[i], back[i] === 1, way);
+    }
     next[i] = n;
     const j = partner[i];
     if (j >= 0 && n >= 0) { planNode[j] = node; planEdge[j] = n; }
@@ -340,7 +571,7 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
       if (!(E[list[i]].flags & F.CROSSING)) return -1;
       found = list[i];
     }
-    return found >= 0 && open(found) ? found : -1;
+    return found >= 0 && open(found) && !forked(found) ? found : -1;
   }
 
   // ---- A run of crossings from the kerb at `node` along edge `first`: its edges, its length and its far end.
@@ -425,6 +656,7 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
       const kept_ = i >= 0 && (E[edge[i]].flags | E[edge[j]].flags) & F.NOSTAND;
       if (kept_ || (brush[i] && mate[i] === uid[j])) continue;
       if (committed[i] && state[j] === STATE.wait) continue;
+      if (i >= 0 && through[i] > 0) continue;
       let r = (stuck[i] > 3 ? 0.2 : PEOPLE.body) + (stuck[j] > 3 ? 0.2 : PEOPLE.body);
       if (partner[i] === j) r = 0.3;
       // nobody walks or stands into one waiting at a kerb, however long held up
@@ -481,7 +713,7 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
   // ---- Making and removing.
   function make(i, id, u, d) {
     for (const a of all) a[i] = 0;
-    partner[i] = next[i] = cross[i] = kerb[i] = planNode[i] = -1;
+    partner[i] = next[i] = cross[i] = kerb[i] = planNode[i] = goal[i] = -1;
     uid[i] = ++made;
     edge[i] = id; U[i] = u; dir[i] = d;
     base[i] = clamp(1.35 + 0.15 * normal(), 1.0, 1.7);
@@ -569,7 +801,8 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
       if (counts && !(e.flags & F.CROSSING)) total += e.len * e.weight;
       cum[k] = total;
     }
-    crowd.target = fill ? Math.round(cap * Math.min(1, weighted / PEOPLE.full)) : 0;
+    const share = classes && !crowd.changing ? CLASSES.between : 1;
+    crowd.target = fill ? Math.round(share * cap * Math.min(1, weighted / PEOPLE.full)) : 0;
     for (let k = Math.min(200, kept.length); k > 0 && kept.length; k--) {
       keptAt = (keptAt + 1) % kept.length;
       const id = kept[keptAt], S = settled[id];
@@ -628,7 +861,7 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
   };
   function mayStand(i) {
     const e = E[edge[i]], S = settled[edge[i]];
-    if (partner[i] >= 0 || (e.flags & (F.NOSTAND | F.CROSSING | F.STEPS)) || (dir[i] > 0 ? S.kr : S.kl) < 0.4 - 1e-6) return false;
+    if (partner[i] >= 0 || goal[i] >= 0 || (e.flags & (F.NOSTAND | F.CROSSING | F.STEPS)) || (dir[i] > 0 ? S.kr : S.kl) < 0.4 - 1e-6) return false;
     if (S.len > 6 && (U[i] < 3 || U[i] > S.len - 3)) return false;
     along(S, U[i]);
     const sx = P[0] - P[4] * dir[i] * off[i], sz = P[2] + P[3] * dir[i] * off[i];
@@ -803,6 +1036,11 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
       if (stand[i] <= 0) { stand[i] = 0; state[i] = STATE.walk; }
     } else if (fill && !committed[i] && !leaving[i] && rand() < DT / 90 && mayStand(i)) stand[i] = 5 + 25 * rand();
 
+    // one that set off at walk and has not reached the road when it is over, and can still stop, waits after all
+    if (committed[i] && byLight[i] && !crossing && !back[i] && cross[i] >= 0 && (w[i] * w[i]) / (2 * ACCEL) <= left && light(cross[i]) === 'wait') {
+      committed[i] = 0; cross[i] = kerb[i] = -1; state[i] = STATE.walk;
+    }
+
     // ---- the kerb: stop short of a run of crossings until no car is toward it
     let over = -1, node = -1, to = 0; // the crossing ahead, its kerb, and the way to where they wait
     if (!committed[i] && !crossing && !turning[i] && n >= 0 && stand[i] === 0) {
@@ -816,7 +1054,8 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
     if (over >= 0) {
       const short = noStand || (E[over].flags & F.NOSTAND) !== 0;
       runFrom(over, node);
-      const go = clear(h);
+      const lamp = light(over), go = lamp === null ? clear(h) : lamp === 'walk';
+      byLight[i] = lamp === null ? 0 : 1;
       // they set off only where they could still have stopped
       if (go && (to <= (w[i] * w[i]) / (2 * ACCEL) + 0.05 || state[i] === STATE.wait)) {
         committed[i] = 1; cross[i] = over; kerb[i] = node; state[i] = STATE.cross; wait[i] = 0;
@@ -848,7 +1087,8 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
       C[VDES] = 0;
       // side by side
       C[TARGET] = clamp(slot[i] === 0 ? 0 : slot[i] === 1 ? -0.6 : 0.6, -C[AL], C[AR]);
-      if (wait[i] > KERB_WAIT && !turning[i]) turnRound(i);
+      // one waiting for a light stays for it
+      if (wait[i] > KERB_WAIT && !(byLight[i] && over >= 0) && !turning[i]) turnRound(i);
     }
     if (crossing && committed[i]) {
       state[i] = back[i] ? STATE.back : STATE.cross;
@@ -869,6 +1109,8 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
     // ---- the others ahead
     if (holdT[i] > 0) { holdT[i] -= DT; C[TARGET] = side[i]; C[RATE] = ASIDE; }
     let by = Infinity, byAcross = 0; // the nearest body close enough to be holding this one up
+    let knot = 0;
+    if (through[i] > 0) through[i] -= DT;
     let met = Infinity; // and the nearest of those brushed past
     for (let k = 0; k < crowd.count; k++) {
       if (k === i || k === partner[i] || leaving[k]) continue;
@@ -880,6 +1122,7 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
         && Math.sin(yaw[k]) * C[HX] - Math.cos(yaw[k]) * C[HZ] > 0) C[VDES] = Math.min(C[VDES], 0.55);
       const gap2 = qx * qx + qz * qz;
       if (gap2 < by) { by = gap2; byAcross = across; }
+      if (gap2 < 1) knot++;
       if (ahead <= 0 || ahead > PEOPLE.reach || Math.abs(across) > 2.5) continue;
       const kx = Math.sin(yaw[k]), kz = -Math.cos(yaw[k]), kw = v[k], oncoming = kx * C[HX] + kz * C[HZ] < 0 && state[k] !== STATE.stand && state[k] !== STATE.wait;
       const dvx = kx * kw - C[HX] * w[i], dvz = kz * kw - C[HZ] * w[i], dv2 = dvx * dvx + dvz * dvz;
@@ -887,6 +1130,7 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
       const cx = qx + dvx * t, cz = qz + dvz * t;
       if (cx * cx + cz * cz >= 0.55 * 0.55) continue;
       if (still) continue;
+      if (through[i] > 0) { brush[i] = 1; continue; }
       // the other's offset, in this walker's frame, and what each side could give
       const theirs = off[i] + across;
       if (oncoming) {
@@ -917,6 +1161,8 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
         }
       }
     }
+    if (still || Math.abs(U[i] - mark[i]) > KNOT_GAIN) { mark[i] = U[i]; held[i] = 0; }
+    else if ((held[i] += DT) > KNOT_AFTER && knot > 1) through[i] = KNOT_FOR;
     // held up for a second: out of whoever's way, as far as there is room
     if (stuck[i] > 1 && !still && by < 0.7 * 0.7) { C[TARGET] = byAcross > 0.05 ? -C[AL] : C[AR]; C[RATE] = ASIDE; side[i] = C[TARGET]; holdT[i] = 1; }
   }
@@ -1065,7 +1311,10 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
     let u = U[i] + d * w[i] * DT, on = id, onDir = d, T = S, arrived = false;
     if (d > 0 ? u > S.len : u < 0) {
       const over = d > 0 ? u - S.len : -u;
-      if (n >= 0 && settled[n] && open(n)) {
+      // too near to have stopped for a light: they stand at its end
+      const held = n >= 0 && !committed[i] && (E[n].flags & F.CROSSING) !== 0 && light(n) === 'wait';
+      if (held) { byLight[i] = 1; w[i] = 0; }
+      if (n >= 0 && !held && settled[n] && open(n)) {
         const node = farNode(id, d);
         on = n; onDir = dirFrom(n, node); T = settled[n];
         u = onDir > 0 ? Math.min(over, T.len) : Math.max(T.len - over, 0);
@@ -1094,8 +1343,8 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
     U[i] = u; x[i] = nx; y[i] = ny; z[i] = nz;
     if (arrived) {
       edge[i] = on; dir[i] = onDir;
-      // one slowing to stand who is carried on to such a walk goes on instead
-      if (E[on].flags & F.NOSTAND && stand[i] > 0) { stand[i] = 0; state[i] = STATE.walk; }
+      // one stopping to stand has coasted onto where nobody does
+      if (stand[i] > 0 && E[on].flags & (F.NOSTAND | F.CROSSING | F.STEPS)) { stand[i] = 0; state[i] = STATE.walk; }
       if (!(E[on].flags & F.CROSSING)) {
         // off the crossing (a link up to its kerb is not yet off it)
         if (committed[i] && onlyCrossing(farNode(on, onDir), on) !== cross[i]) { committed[i] = back[i] = 0; cross[i] = kerb[i] = -1; state[i] = STATE.walk; onIt[i] = 0; }
@@ -1131,6 +1380,7 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
   function tick() {
     const you = world.player;
     for (let i = 0; i < crowd.count; i++) { px[i] = x[i]; py[i] = y[i]; pz[i] = z[i]; pyaw[i] = yaw[i]; }
+    if (classes) classStep();
     if (ticks % 15 === 0) refresh();
     ticks++;
     settleSome(BUDGET);
@@ -1145,9 +1395,19 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
       // too many here: one at a time, those nobody sees
       if (crowd.count - goingAway > crowd.target && crowd.count) {
         looked = (looked + 1) % crowd.count;
-        if (!leaving[looked] && unseen(x[looked], y[looked], z[looked], true)) leaving[looked] = 1;
+        // those bound for a hall are left to get there
+        if (!leaving[looked] && goal[looked] < 0 && unseen(x[looked], y[looked], z[looked], true)) leaving[looked] = 1;
       }
-      for (let k = 0; k < 2 && crowd.count - goingAway < crowd.target && crowd.count < cap; k++) spawn(false);
+      // in a change those who come are from the halls, one at a time, so that they stream
+      // (where no door has a way to another, they come as ever, and so they do while there are fewer than between
+      // changes: doors give one at a time, and you can leave them behind faster than that)
+      const thin = crowd.count - goingAway < Math.floor(CLASSES.between * crowd.target);
+      const halled = !thin && crowd.changing && between.length > 1 && (waysDone < between.length || links > 0);
+      if (crowd.changing && between.length > 1 && crowd.count - goingAway < crowd.target && crowd.count < cap && links > 0 && clock >= outAt) {
+        outAt = clock + Math.round(CLASSES.out / DT);
+        if (!fromHall()) pickHalls(); // you have walked away from them all
+      }
+      for (let k = 0; !halled && k < 2 && crowd.count - goingAway < crowd.target && crowd.count < cap; k++) spawn(false);
     }
 
     for (let i = 0; i < crowd.count; i++) walk(i);
@@ -1177,6 +1437,7 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
     graph.near(world.player.x, world.player.z, SETTLE_NEAR, choices);
     for (let k = 0; k < choices.length; k++) if (!settled[choices[k]] && edgeReady(choices[k])) settle(choices[k]);
     refresh();
+    if (crowd.changing) pickHalls(); // of the place come to
     for (let k = 0; fill && k < 40 * cap && crowd.count < crowd.target; k++) spawn(true);
   };
 
@@ -1191,7 +1452,8 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
   crowd.waiting = (out) => {
     let n = 0;
     for (let i = 0; i < crowd.count; i++) {
-      if (state[i] !== STATE.wait || cross[i] < 0) continue;
+      // cars at lights go by the lights: none stops for these
+      if (state[i] !== STATE.wait || cross[i] < 0 || byLight[i]) continue;
       runFrom(cross[i], kerb[i]);
       const at = 6 * n++;
       out[at] = graph.nodes[3 * kerb[i]]; out[at + 1] = graph.nodes[3 * kerb[i] + 2];
@@ -1200,6 +1462,8 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
     }
     return n;
   };
+
+  crowd.classChange = () => { if (classes && world) startChange(); };
 
   crowd.nearCar = (car, from) => {
     for (let i = 0; i < crowd.count; i++) {

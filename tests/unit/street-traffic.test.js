@@ -10,7 +10,8 @@ import { STATE } from '../../src/shared/people-look.js';
 import { PEOPLE } from '../../src/shared/crowd.js';
 import { CARS } from '../../src/shared/drive.js';
 import { getStyle } from '../../src/styles/index.js';
-import { tileOf } from '../../src/shared/tilegrid.js';
+import { tileKey, tileOf } from '../../src/shared/tilegrid.js';
+import { shippedWorld } from './shipped-world.js';
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../../public/data/${name}`, import.meta.url), 'utf8'));
 const graph = read('roads.graph.json'), traffic = read('traffic.json');
@@ -27,13 +28,20 @@ const TILES = [];
 }
 
 const player = (x = HERE.x, z = HERE.z) => ({ x, y: 0, z, vx: 0, vz: 0 });
+// a tile through the layer, to the end, as the streamer does it
+const build = (layer, data) => {
+  const work = layer.pieces(data);
+  let step = work.next();
+  while (!step.done) step = work.next();
+  return step.value;
+};
 const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000);
 camera.position.set(HERE.x, 3, HERE.z + 8);
 camera.updateMatrixWorld();
 
 function make({ on = true, fail = false, people, walls = [], cap = 25, radius = 250, tiles = TILES } = {}) {
   const asked = [], warned = [], scene = new THREE.Scene(), layer = trafficLayer();
-  const built = tiles.map((t) => layer.build(t));
+  const built = tiles.map((t) => build(layer, t));
   const store = {
     wallsNear: () => [Float32Array.from(walls)],
     fetchTraffic: async () => { asked.push('traffic'); if (fail) throw new Error('traffic.json: no answer'); return traffic; },
@@ -58,12 +66,12 @@ test('with traffic off no file is asked for, nothing is drawn and nothing is sol
   await s.moving.load();
   s.moving.reset(player(), true, [], camera);
   run(s, 1);
-  s.moving.draw();
+  s.moving.draw(camera);
   assert.deepEqual(s.asked, []);
   assert.equal(s.scene.children.length, 0);
   assert.equal(s.moving.cars(), null);
   assert.deepEqual(s.moving.push(1, 2, 0.35, 0, 1, 2), [1, 2]);
-  assert.deepEqual(s.moving.info(), { on: false, n: 0, ms: 0, cars: [], waiting: 0 });
+  assert.deepEqual(s.moving.info(), { on: false, n: 0, ms: 0, cars: [], waiting: 0, lights: [] });
 });
 
 test('a failed file warns once and the game goes on without traffic', async () => {
@@ -99,8 +107,8 @@ test('a reset fills the streets clear of the arrival and of both own cars, and t
   }
   run(s, 3, player(), true, own);
   assert.ok(on(s.moving).some((c) => c[2] > 2), 'they drive');
-  assert.equal(s.scene.children.length, 1);
-  s.moving.draw();
+  assert.equal(s.scene.children.length, 2); // the cars, and the lights and signs
+  s.moving.draw(camera);
   assert.ok(s.moving.cars().circles && s.moving.cars().occupied);
 });
 
@@ -141,7 +149,7 @@ test('pieces arrive and leave with tiles', async () => {
   await s.moving.load();
   s.moving.reset(player(), true, [], camera);
   assert.equal(on(s.moving).length, 0);
-  const built = TILES.map((t) => s.layer.build(t)); // tiles that come later
+  const built = TILES.map((t) => build(s.layer, t)); // tiles that come later
   s.moving.reset(player(), true, [], camera);
   assert.ok(on(s.moving).length > 5);
   for (const group of built) s.layer.dispose(group);
@@ -229,5 +237,62 @@ test('switched off they are gone from the picture, and come back', async () => {
   assert.equal(s.scene.children.length, 0);
   assert.equal(s.moving.cars(), null);
   await s.moving.setOn(true);
-  assert.equal(s.scene.children.length, 1);
+  assert.equal(s.scene.children.length, 2); // the cars, and the lights and signs
+});
+
+// -- the lights -------------------------------------------------------------------------------------
+
+test('the walkers are told of the lights only while there is traffic, by the cars\' own clock', async () => {
+  const off = make({ on: false });
+  await off.moving.load();
+  assert.equal(off.moving.signal(), null);
+  const s = await filled();
+  const signal = s.moving.signal(), c = traffic.j.find((v) => v.g);
+  const x = graph.n[4 * c.n[0]] / 10, z = graph.n[4 * c.n[0] + 1] / 10, seen = new Set();
+  for (let i = 0; i < 130 * 2; i++) {
+    seen.add(signal(x, z, 1, 0));
+    for (let k = 0; k < 30; k++) s.moving.step(1 / 60, player(), true, [], camera);
+  }
+  assert.deepEqual([...seen].sort(), ['wait', 'walk']);
+  s.moving.hold();
+  assert.equal(s.moving.signal(), null);
+});
+
+test('the lights and signs are filled with the tiles and go with the traffic', async () => {
+  const { store } = shippedWorld(HERE.x, HERE.z, 1);
+  store.fetchTraffic = async () => traffic;
+  const layer = trafficLayer(), scene = new THREE.Scene(), [tx, tz] = tileOf(HERE.x, HERE.z), groups = [];
+  const moving = createMoving({
+    store, layer, graph: async () => graph, cap: 5, radius: 250, palette: getStyle('classic').palette, scene, warn: (m) => assert.fail(m),
+  });
+  const tiles = [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((k) => store.tile(tileKey(tx + i, tz + k)))).filter(Boolean);
+  for (const data of tiles) groups.push(build(layer, data)); // before the files: used when they come
+  await moving.load();
+  const signs = moving.signs();
+  assert.ok(signs.items().some((it) => it.kind === 'signal') && signs.items().some((it) => it.kind !== 'signal'));
+  moving.draw(camera);
+  assert.ok(signs.shownTriangles() > 0 && signs.shownTriangles() <= 10_000);
+  assert.equal(moving.info().lights.length, 3);
+  await moving.setOn(false);
+  assert.equal(scene.children.length, 0);
+  await moving.setOn(true);
+  assert.equal(scene.children.length, 2);
+  for (const group of groups) layer.dispose(group);
+  assert.equal(signs.items().length, 0);
+});
+
+test('a tile let go while its signs are half put up leaves nothing behind', async () => {
+  const { store } = shippedWorld(HERE.x, HERE.z, 1);
+  store.fetchTraffic = async () => traffic;
+  const layer = trafficLayer(), [tx, tz] = tileOf(HERE.x, HERE.z);
+  const moving = createMoving({ store, layer, graph: async () => graph, cap: 5, radius: 250, palette: getStyle('classic').palette, scene: new THREE.Scene() });
+  await moving.load();
+  for (const i of [-1, 0, 1]) for (const k of [-1, 0, 1]) {
+    const data = store.tile(tileKey(tx + i, tz + k));
+    if (!data) continue;
+    const work = layer.pieces(data);
+    work.next();
+    work.return();
+  }
+  assert.equal(moving.signs().items().length, 0);
 });

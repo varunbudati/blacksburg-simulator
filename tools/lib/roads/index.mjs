@@ -1,4 +1,5 @@
 // index.mjs: the whole road build in order, once per run, with its report and the town-wide graph. Bake only.
+import { readFileSync } from 'node:fs';
 import { CONTROL, netToRoads, roadTiles } from '../../../src/shared/road.js';
 import { buildNet } from './net.mjs';
 import { junctions, tidyPolys } from './junctions.mjs';
@@ -9,7 +10,7 @@ import { sidewalks } from './walks.mjs';
 import { shapeGround, skirts } from './ground.mjs';
 import { closeSides, lowerLandings, slopeToLots } from './lotslopes.mjs';
 import { meetPlain } from './rim.mjs';
-import { nodePlaces, restrictionsOf, trafficOf } from './traffic.mjs';
+import { busLoop, nodePlaces, restrictionsOf, trafficOf } from './traffic.mjs';
 
 const WALKABLE = new Set(['footway', 'path', 'cycleway', 'pedestrian']);
 
@@ -24,6 +25,15 @@ function footwaysOf({ ways, nodes }) {
     if (ids.length > 1) out.push({ id: w.id, tags: w.tags, nodes: ids, pts: ids.flatMap((id) => [nodes.get(id).x, nodes.get(id).z]) });
   }
   return out;
+}
+
+const BUS = new URL('../../bus.json', import.meta.url);
+
+// traffic.json's content: the crossings, and the bus loop where the net has its stops.
+function trafficFor(net, joins, { tagged, ways, nodes, keys, restrictions, crosswalks, noCars }) {
+  const traffic = trafficOf(net, joins.list, { tagged, ways, keys, restrictions, noCars });
+  const bus = busLoop(net, traffic, { ...JSON.parse(readFileSync(BUS, 'utf8')), nodes, crosswalks, restrictions: restrictionsOf(net, restrictions, ways).list });
+  return bus ? { ...traffic, bus } : traffic;
 }
 
 // The graph file: nodes, edges, turn lanes and turn restrictions, for the map and the traffic. An edge's place in `e` is
@@ -50,11 +60,11 @@ export function graphOf(net, restrictions = []) {
 
 // The network as far as the traffic needs it, without any ground: what traffic.json and the graph's topology come from.
 export function buildTraffic(input) {
-  const { tagged = new Map(), overrides = { v: 1, ways: {} }, buildings = [], areas = [], keys, restrictions = [] } = input;
+  const { tagged = new Map(), overrides = { v: 1, ways: {} }, buildings = [], areas = [], keys, restrictions = [], crosswalks } = input;
   const net = buildNet({ ...input, tagged, overrides, buildings, areas });
   const joins = junctions(net, tagged);
   markings(net, joins, tagged);
-  const traffic = trafficOf(net, joins.list, { tagged, ways: input.ways, keys, restrictions, noCars: overrides.noCars });
+  const traffic = trafficFor(net, joins, { tagged, ways: input.ways, nodes: input.nodes, keys, restrictions, crosswalks, noCars: overrides.noCars });
   // the graph's heights are the lines', flat until the profiles
   return { traffic, graph: graphOf(net, { list: restrictions, ways: input.ways }).graph };
 }
@@ -74,7 +84,7 @@ export function buildRoads(input) {
   markings(net, joins, tagged);
   onStage('markings');
   // before the walks add their landings to the junctions, as the traffic stage has it
-  const traffic = trafficOf(net, joins.list, { tagged, ways: input.ways, keys, restrictions: input.restrictions, noCars: overrides.noCars });
+  const traffic = trafficFor(net, joins, { tagged, ways: input.ways, nodes: input.nodes, keys, restrictions: input.restrictions, crosswalks: input.crosswalks, noCars: overrides.noCars });
   const heights = profiles(net, joins, grid, overrides);
   tidyPolys(joins.list);
   fillGaps(net, joins, { plain });

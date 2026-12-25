@@ -147,18 +147,20 @@ People walk the mapped walks in both styles. They are nobody in particular: no n
 - **Detail** falls with the distance from the camera: a near figure to 15 m, a middle one to 40 m, a far one beyond. Over 2 m at each change both are drawn, each in its own share of the pixels, and a person appears and leaves the same way. Only as many as the quality profile allows are drawn near or middle; the rest take the next level. Nobody is drawn within 0.6 m of the camera.
 - **Classic** draws the middle and far figures only, in its two-tone light and haze. **Realistic** draws all three under its light, so they darken in the shade of buildings and trees, with a soft spot under each, longer away from the sun. They cast nothing into the sun's shadows.
 - **Cost.** At most 4 draw calls (Classic 2) and 30,000 triangles.
-- **Where and how many.** Only on the mapped paths and sidewalks and across their crossings, within 120 m of the player: up to 60 in Detailed quality and 25 in Smooth, fewer where there is little to walk on. They appear and leave far off, out of view, behind a wall or at a door.
-- **Giving way.** They keep right and pass each other and the player. They wait at a kerb until no car is coming and step aside for one, and are solid to a walker, though a wall wins.
+- **Where and how many.** Only on the mapped paths and sidewalks and across their crossings, within 120 m of the player: up to 48 in Detailed quality and 20 in Smooth between classes and 60 and 25 during a change, fewer where there is little to walk on. They appear and leave far off, out of view, behind a wall or at a door.
+- **Giving way.** They keep right and pass each other and the player. At a crossing with lights they wait for the walk light; at any other they wait at the kerb until no car is coming. They step aside for a car, and are solid to a walker, though a wall wins.
+- **Class change.** Every 8 to 10 minutes of play, for 2 minutes, those out near you and more who come out of hall doors walk between the doors of two or three halls, the nearest of those you look towards. No clock or class time is shown or kept.
 - **In the game.** They stand still while the map is open and during a jump, and are there on arrival. `?people=0` in the address leaves them out and asks for no walk graph; without the graph file the game goes on without people.
 
 ## Traffic
 
 Cars drive the public streets in both styles (`src/shared/traffic.js`, run by `src/traffic.js`).
 
-- **Where and how many.** Only near the player: at most 25 within 250 m in Detailed quality, 10 within 180 m in Smooth, the number following the kinds of road there, so a main street has many and a street of houses a few. None uses a car park or a driveway. While you play, new ones appear far off or out of view and never near you; on arrival and after a jump the streets are filled at once, none within 30 m. All come and go dot by dot.
-- **Driving.** On the right, in the lane for the way they will turn, at about the speed limit, slower for curves. They take turns at crossings by the stops and give ways of the map. A crossing with lights in life is taken as an all-way stop: no lights or signs are drawn yet.
+- **Where and how many.** Only near the player: at most 25 within 250 m in Detailed quality, 10 within 180 m in Smooth, the town bus not counted, the number following the kinds of road there, so a main street has many and a street of houses a few. None uses a car park or a driveway. While you play, new ones appear far off or out of view and never near you; on arrival and after a jump the streets are filled at once, none within 30 m. All come and go dot by dot.
+- **Driving.** On the right, in the lane for the way they will turn, at about the speed limit, slower for curves. They take turns at crossings by the stops and give ways of the map. At lights a car goes on green, or on its arrow to turn left; at yellow it stops if it still can gently. There is no right turn on red, and a left turn on green yields.
+- **The bus.** A town bus with no company's name, colours or route goes round one loop of about 5.5 km (`tools/bus.json`): among them Drillfield Drive, Stanger Street, Prices Fork Road, Main Street and a block downtown. Two run half a loop apart in Detailed quality, one in Smooth. It stands 15 s at each of its five stops, swings wide at corners so that its body stays on the road, and goes by the lights as the cars do. It cannot be boarded.
 - **Giving way.** A car stops short of anyone in its way, on foot or in a car, and of walkers on a crossing, and stops for a walker who has waited at a kerb, for 10 s at most and never so as to stand in a crossing of roads. It sounds no horn and does not go round: it waits. None touches anyone.
-- **In the game.** They are solid to a walker and to your car, stand still while the map is open and during a jump, and are on the streets on arrival. `?traffic=0` in the address leaves them out and asks for no file; without `traffic.json` or the road graph the game goes on without them.
+- **In the game.** They are solid to a walker and to your car, stand still while the map is open and during a jump, and are on the streets on arrival. `?traffic=0` in the address leaves them out, with the lights and signs, and asks for no file; without `traffic.json` or the road graph the game goes on without them.
 - **Cost.** At most 2 draw calls and 70,000 triangles.
 
 ## The area covered
@@ -229,6 +231,12 @@ Choosing a place while driving puts the player there on foot and leaves the car 
 ### Parked cars
 
 Parked cars stand along streets that are widened for parking and in car parks. They are solid and cannot be entered. There are four shapes in six colours, five draw calls in all. At most 300 are drawn in Detailed quality and 150 in Smooth, with at most 120 and 60 to a tile.
+
+## Lights, signs and stops
+
+A signal crossing has a mast arm on each approach: a pole at the far right corner and an arm back over the lanes, with a head a lane and at least two, red on top, the bottom 4.6 m over the road, on a dark backplate with a yellow edge behind, where each lamp has a round cover. A lane that only turns left has a fourth lamp, a green arrow, where its group has a protected left. A hand and a walking figure on the pole speak to walkers. A stop sign (an octagon 0.75 m across) or a give way sign (a triangle 0.9 m a side) stands where the map has one or a small road meets a bigger one, 1 m before the line, right of the road, its bottom 2.1 m up. A bus stop is a plain post with the picture of a bus on its plate. The only lettering is STOP and YIELD, built of strokes. Two signal crossings that one road of 40 m or less joins go by one clock, and the light of an arm too short to wait on does not hold a car that comes to it through the lit crossing before.
+
+A post never stands on a carriageway, on ground kept plain, in a building or a trunk, or where it would leave a walk too narrow to pass; where there is no such place, there is none. They come and go with the tiles, are drawn within 200 m, at most 10,000 triangles, in two draw calls. The lamps are computed from the time alone.
 
 ## The map
 

@@ -1,0 +1,9 @@
+{
+  "streets": [
+    "Drillfield Drive", "Kent Street", "Stanger Street", "Prices Fork Road", "Toms Creek Road", "North Main Street",
+    "Roanoke Street", "Church Street", "Lee Street", "South Main Street"
+  ],
+  "stops": [
+    [724830070, 134], [12156873665, 134], [13637480969, 314], [12150307303, 314], [13641945825, 322]
+  ]
+}

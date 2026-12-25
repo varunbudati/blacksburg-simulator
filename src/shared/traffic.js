@@ -13,9 +13,14 @@
 // body it will have: it yields to a car that body would touch. One whose own body gets by goes first, and of two that
 // are level in the same direction, the one whose front is further on.
 //
-// createTraffic({ roads, junctions, graph, traffic, seed, cap, radius }) -> the traffic. roads: lanes.js's createRoads;
+// At a signalled crossing with a plan a car asks only on its green, or its arrow to turn left; when that goes, one that
+// can still stop gently gives its grant back and stops, and one that cannot goes on. One waiting for a light is not
+// counted as jammed. The town bus is one of the cars (bus-car.js) and goes by the same lights.
+//
+// createTraffic({ roads, junctions, graph, traffic, seed, cap, radius, plans, buses }) -> the traffic. plans: signalPlan
+// by crossing index, or null; without one a signal is an all-way stop. roads: lanes.js's createRoads;
 // junctions: createJunctions(traffic); graph: roads.graph.json; traffic: traffic.json; cap: the most cars (25, phone 10);
-// radius: R (250, phone 180).
+// radius: R (250, phone 180); buses: how many town buses on traffic.json's loop (2, phone 1), over and above the cap.
 //
 // step(dt, world)     dt: the frame's seconds; runs the fixed steps that are due, at most mostFrame's worth.
 //   world = {
@@ -28,7 +33,7 @@
 //     waiting         optional: crowd.waiting's numbers, six a walker (ax, az, bx, bz, y, seconds)
 //     nWaiting        optional: how many walkers `waiting` holds, else waiting.length / 6
 //   }
-// cars                `cap` objects, always the same: { on, id, shape, colour, x, y, z, yaw, pitch, v, u, length, width,
+// cars                `cap` + `buses` objects, always the same, the buses last (bus-car.js): { on, id, shape, colour, x, y, z, yaw, pitch, v, u, length, width,
 //                     braking, fade, rolled }; x, z the middle, y the road under it. shape: TRAFFIC.shapes; colour:
 //                     TRAFFIC.colours. Read them between steps only.
 // circles(out, x, z, y) -> n   writes [x, z, r, ...] of the cars within 20 m and 2.5 m of height y into out (sets its
@@ -43,6 +48,10 @@
 
 import { IDM, accel } from './idm.js';
 import { conflicts } from './junction.js';
+import { arrowFor, lightAt } from './signals.js';
+import { STAGGER } from './crossings.js';
+import { createBusCars } from './bus-car.js';
+import { BUS } from './bus.js';
 import { tileKey, tileOf } from './tilegrid.js';
 
 export const TRAFFIC = {
@@ -91,14 +100,14 @@ const SAME = 0.5;           // cosine: two cars head the same way
 
 const dist = (dx, dz) => Math.sqrt(dx * dx + dz * dz); // Math.hypot allocates
 // a place and way for a body, to be written over: a double in a field that began as one is stored without allocating
-const blank = () => ({ x: 0.5, y: 0.5, z: 0.5, fx: 0.5, fz: 0.5, yaw: 0.5, pitch: 0.5, length: 0.5, width: 0.5, u: 0.5 });
+const blank = () => ({ x: 0.5, y: 0.5, z: 0.5, fx: 0.5, fz: 0.5, yaw: 0.5, pitch: 0.5, length: 0.5, width: 0.5, u: 0.5, rx: 0.5, rz: 0.5 });
 
 const now = () => (typeof performance === 'undefined' ? 0 : performance.now());
 const stopArm = (control) => control === 1 || control === 3 || control === 4;
 // IDM is sharp when something comes up close all at once (a lane that joins, a grant taken back): no sharper than need be
 const eased = (a, closing, gap) => Math.max(a, -Math.max(HARD, (Math.max(closing, 0) ** 2) / (2 * Math.max(gap - MARGIN, 0.1))));
 
-export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap = 25, radius = 250 }) {
+export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap = 25, radius = 250, plans = [], buses = 0 }) {
   let state = seed >>> 0;
   const rand = () => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -114,6 +123,11 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
   for (const j of traffic.j) {
     for (const [edge, end, control] of j.a) { const d = edge * 2 + (end ? 0 : 1); controls.set(d, control); crossingOf.set(d, j); }
   }
+  const lights = new Map(); // d -> the light at its end
+  traffic.j.forEach((c, j) => c.a.forEach(([edge, end], arm) => {
+    const d = edge * 2 + (end ? 0 : 1);
+    if (plans[j]) lights.set(d, { plan: plans[j], offset: STAGGER * j, group: c.g[arm], arrow: arrowFor(graph.u?.[`${edge}${d & 1 ? 'r' : ''}`]) });
+  }));
   const classOf = (d) => E[9 * (d >> 1) + 3];
   const weightOf = (d) => TRAFFIC.density[classOf(d)] ?? 0;
 
@@ -133,11 +147,12 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
   // the road after that; ids: the roads it takes. base, at: where the last part begins (metres, places).
   const newPath = () => ({
     n: 0, move: '', curveS: [], curveV: [], control: -1, x: new Float32Array(256), y: new Float32Array(256), z: new Float32Array(256),
-    s: new Float32Array(256), boxFrom: 0, boxTo: 0, hold: 0, stopAt: -1, start: 0, startK: 0, d: 0, k: 0, d2: 0, k2: 0, d3: undefined,
-    ids: [], base: 0, at: 0,
+    s: new Float32Array(256), light: null, turn: 'through', boxFrom: 0, boxTo: 0, hold: 0, stopAt: -1, start: 0, startK: 0, d: 0, k: 0, d2: 0, k2: 0, d3: undefined,
+    ids: [], base: 0, at: 0, key: undefined, j0: 0, jn: 0, partJ: [], partBase: [], // the last five: a bus's
   });
   const part = {}; // lanes.js writes here
-  const cars = Array.from({ length: cap }, () => ({
+  const fleet = traffic.bus ? buses : 0;
+  const cars = Array.from({ length: cap + fleet }, () => ({
     on: false, id: 0, shape: 0, colour: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, v: 0, u: 0, length: 4.2, width: 1.8, braking: false, fade: 0, rolled: 0,
     // for crowd.js: x and z of places on along its way from its front, the first wayN of them
     way: new Float32Array(2 * WAY.n), wayN: 0, kerbAfter: 0,
@@ -146,10 +161,12 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     // the way: m legs of paths written; prev is the leg left, for the tail
     paths: Array.from({ length: LEGS }, newPath), prev: newPath(), hasPrev: false, m: 0,
     asked: [false, false], v0: 10, still: 0, jam: 0, atLine: 0, byYou: false, leaving: false, why: 'free', leader: null, fx: 0, fz: -1,
-    kerb: [0, 0, 0, 0, 0], atKerb: false,
+    kerb: [0, 0, 0, 0, 0], atKerb: false, atLight: false,
     // its body at the places ahead: x, y, z, fx, fz each, the first `swept` of them worked out this step
-    sweep: new Float64Array(5 * SWEEP.n), swept: 0,
+    sweep: new Float64Array(5 * SWEEP.n), swept: 0, bus: null,
   }));
+  const town = fleet ? createBusCars({ roads, loop: traffic.bus, crossingOf, controls, overlap }) : null;
+  for (let k = 0; k < fleet; k++) town.make(cars[cap + k], k, fleet);
 
   let acc = 0, time = 0, ids = 0, builds = 0, counted = 0, target = 0, world = null;
   // the roads cars may appear on now, and their weights
@@ -235,6 +252,13 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
   // adds lanes.js's path of d towards d2 (with d3 after), lane k, at the end of the leg. -> false: it cannot be had yet
   function add(leg, d, d2, d3, k) {
     if (!roads.path(d, d2, d3, k, part)) return false;
+    town?.setBack(d, part);
+    append(leg, part, d, d2, d3, k);
+    return true;
+  }
+
+  // part: a path of d towards d2, lane k, a car's or a bus's
+  function append(leg, part, d, d2, d3, k) {
     // the part before ends where this one begins: at its boxTo
     let n = leg.n, base = 0;
     if (n) {
@@ -255,10 +279,12 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     leg.boxFrom = base + part.boxFrom; leg.boxTo = base + part.boxTo; leg.hold = base + part.hold;
     leg.stopAt = part.stopAt < 0 ? -1 : base + part.stopAt;
     leg.move = part.move;
+    leg.key = part.key; // a bus's: its movements are its own (junction.js)
     leg.control = controls.get(d) ?? -1;
+    leg.light = lights.get(d) ?? null;
+    if (leg.light) leg.turn = roads.turn(d, d2);
     leg.d = d; leg.k = k; leg.d2 = d2; leg.d3 = d3;
     leg.k2 = Number(part.move.slice(part.move.lastIndexOf('>') + 1));
-    return true;
   }
 
   // writes leg i of the car: from the road and lane given, to the crossing ahead. -> false: that road cannot be had yet
@@ -280,6 +306,12 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     return true;
   }
 
+  function busLeg(car, i, j) {
+    if (!town.build(car.paths[i], j, append)) return false;
+    curves(car.paths[i]);
+    return true;
+  }
+
   const link = (car) => { car.path = car.paths[0]; car.next = car.m > 1 ? car.paths[1] : null; };
 
   const aheadOf = (car) => {
@@ -294,7 +326,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     while (car.m < LEGS && (car.m < 2 || (aheadOf(car) < want && builds < BUILDS))) {
       builds++;
       const last = car.paths[car.m - 1];
-      if (!build(car, car.m, last.d2, last.k2, last.d3)) break;
+      if (!(car.bus ? busLeg(car, car.m, last.jn) : build(car, car.m, last.d2, last.k2, last.d3))) break;
       car.m++;
     }
     link(car);
@@ -320,6 +352,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
   const front = blank(), rear = blank();
   // out: the body of a car whose front is at u of its way
   function poseAt(car, u, out) {
+    if (car.bus) return town.pose(car, u, out, at, front, rear);
     const inset = 0.18 * car.length;
     at(car, u - inset, front);
     at(car, u - car.length + inset, rear);
@@ -333,6 +366,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
   }
   const take = (car, pose) => {
     car.x = pose.x; car.y = pose.y; car.z = pose.z; car.yaw = pose.yaw; car.pitch = pose.pitch; car.fx = pose.fx; car.fz = pose.fz;
+    if (car.bus) { car.bus.rx = pose.rx; car.bus.rz = pose.rz; }
   };
 
   // metres from (x, z) to the rectangle of a car
@@ -388,7 +422,8 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
   // out: a's body i + 1 places ahead, or as it is now for i < 0
   function bodyAt(a, i, out) {
     out.length = a.length; out.width = a.width;
-    if (i < 0) { out.x = a.x; out.y = a.y; out.z = a.z; out.fx = a.fx; out.fz = a.fz; return out; }
+    if (i < 0 || (a.bus && !a.aheadN)) { out.x = a.x; out.y = a.y; out.z = a.z; out.fx = a.fx; out.fz = a.fz; return out; }
+    if (a.bus) return town.body(a, i, out);
     const list = a.sweep;
     for (; a.swept <= i; a.swept++) {
       poseAt(a, a.s + (a.swept + 1) * SWEEP.step, pose);
@@ -443,7 +478,8 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
       if (dx * dx + dz * dz > reach * reach) continue;
       for (let i = from; i < best; i++) {
         const ex = o.x - line.x[i], ez = o.z - line.z[i];
-        if (ex * ex + ez * ez > 25 || Math.abs(o.y - line.y[i]) > HEIGHT) continue;
+        // (the middle of a bus is further from its ends than a car's)
+        if (ex * ex + ez * ez > (o.bus ? 64 : 25) || Math.abs(o.y - line.y[i]) > HEIGHT) continue;
         if (toCar(o, line.x[i], line.z[i]) < NEAR) {
           if (!order || !goesFirst(car, o, line.u[i] - car.s)) { best = i; hitCar = o; }
           break;
@@ -499,25 +535,42 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
   const touching = new Map(); // move -> another move -> do they
   const big = TRAFFIC.shapes[TRAFFIC.shapes.length - 1];
   const sweep = (path) => {
+    if (path.key) return town.through(path);
     const body = { paths: [path], m: 1, hasPrev: false, prev: null, v: 0, length: big.length, width: big.width }, out = [];
     for (let u = path.hold + 1; u < path.boxTo + big.length; u += 1) out.push(poseAt(body, u, {}));
     return out;
   };
   function touch(p, q) {
-    let of = touching.get(p.move);
-    if (!of) touching.set(p.move, (of = new Map()));
-    let v = of.get(q.move);
+    const pn = p.key ?? p.move, qn = q.key ?? q.move;
+    let of = touching.get(pn);
+    if (!of) touching.set(pn, (of = new Map()));
+    let v = of.get(qn);
     if (v === undefined) {
       // those that conflict are never let through together anyway
       v = !conflicts(p, q) && sweep(p).some((a) => sweep(q).some((b) => overlap(a, b)));
-      of.set(q.move, v);
+      of.set(qn, v);
     }
     return v;
+  }
+
+  // Does a bus standing short of a crossing lie across the way of this path? It stands for its light, or for this very
+  // car's grant, while the car would come up against its side inside the box: neither would ever move again.
+  const ways = new Map(); // move -> the bodies along it
+  function beside(p) {
+    let list = null;
+    for (let i = cap; i < cars.length; i++) {
+      const o = cars[i];
+      if (!o.on || o.v >= STILL || o.s > o.path.hold) continue;
+      if (!list && !(list = ways.get(p.move))) ways.set(p.move, (list = sweep(p)));
+      for (let k = 0; k < list.length; k++) if (Math.abs(list[k].y - o.y) <= HEIGHT && overlap(list[k], o)) return true;
+    }
+    return false;
   }
 
   // may another car be on a way through the crossing of paths[i] that a body on that one would touch
   function crossed(car, i) {
     const p = car.paths[i], home = crossingOf.get(p.d);
+    if (!car.bus && beside(p)) return true;
     for (let ci = 0; ci < cars.length; ci++) {
       const o = cars[ci];
       if (!o.on || o === car) continue;
@@ -563,11 +616,37 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     return room >= need;
   }
 
-  // a car stops at the line of paths[0]: a stop arm, or one whose next crossing is a stop arm too close behind to stop at
-  const halts = (car) => stopArm(car.paths[0].control) || (short(car) && stopArm(car.paths[1].control));
+  // neither a green nor an arrow for the way of this path
+  const dark = (path) => {
+    const l = path.light;
+    if (!l) return false;
+    const is = lightAt(l.plan, time + l.offset, l.group, path.turn === 'left' && l.arrow ? 'left' : 'through');
+    return is !== 'green' && is !== 'arrow';
+  };
+  // The line of paths[i] is so close behind the box of the lights before it that a car stopped there would stand in that
+  // box: its light does not hold a car that comes through there, or the box would be shut for a whole cycle. Grants still
+  // rule it.
+  const through = (car, i) => (i ? !!car.paths[0].light && short(car) : car.hasPrev && !!car.prev.light && lineOf(car.paths[0]) < car.length - 0.5);
+  // the car, `gap` short of the line of paths[i], is held by its light: it can still stop gently (the 3: one all but
+  // standing always can)
+  const barred = (car, i, gap) => dark(car.paths[i]) && !through(car, i) && car.v * car.v <= 6 * Math.max(gap, 0) + 3;
+
+  // an arm a car stands at before it goes: a stop arm, or a signal that has no lights
+  const halting = (path) => !path.light && stopArm(path.control);
+  // a car stops at the line of paths[0]: such an arm, or one whose next crossing is one too close behind to stop at
+  const halts = (car) => halting(car.paths[0]) || (short(car) && halting(car.paths[1]));
+
+  // gives up what was asked for the crossing of paths[i]
+  function unask(car, i) {
+    if (!car.asked[i]) return;
+    junctions.cancel(car, car.paths[i]);
+    car.asked[i] = false;
+  }
 
   // asks for the crossings the car is coming to
   function ask(car) {
+    // with its stop still to come before the line, a bus asks when it has stood there
+    if (car.bus && car.toStop < lineOf(car.paths[0]) - car.s - 1) return;
     const want = IDM.s0 + car.v * IDM.T + (car.v * car.v) / (2 * Math.sqrt(IDM.amax * IDM.b)) + 5;
     const early = Math.max(5 * car.v, want);
     let ahead = true;
@@ -583,7 +662,10 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
         junctions.release(car);
         car.asked[0] = car.asked[1] = false;
       }
-      if (car.asked[0] || (!behind && (halts(car) ? dist <= 3 && car.still >= 1 : dist <= early))) {
+      if (barred(car, 0, dist)) {
+        unask(car, 0);
+        unask(car, 1);
+      } else if (car.asked[0] || (!behind && (halts(car) ? dist <= 3 && car.still >= 1 : dist <= early))) {
         car.exitFree = (car.m > 1 || leavesTown(car)) && !crossed(car, 0) && roomBeyond(car, 0);
         junctions.request(car, time);
         car.asked[0] = true;
@@ -593,7 +675,8 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     const q = car.next;
     if (!q || q.control < 0) return;
     const dist = p.boxTo + lineOf(q) - car.s;
-    if (car.asked[1] || (ahead && ((short(car) && car.asked[0]) || (stopArm(q.control) ? dist <= 3 && car.still >= 1 : dist <= early)))) {
+    if (barred(car, 1, dist)) { unask(car, 1); return; }
+    if (car.asked[1] || (ahead && ((short(car) && car.asked[0]) || (halting(q) ? dist <= 3 && car.still >= 1 : dist <= early)))) {
       car.nextExitFree = !crossed(car, 1) && roomBeyond(car, 1);
       junctions.request(car, time, q);
       car.asked[1] = true;
@@ -707,6 +790,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     let limit = Infinity, leader = null, nearest = Infinity;
     pull[0] = accel(v, car.v0, Infinity, 0, SPEC); asks = 'free';
 
+    const bus = car.bus;
     const c = carOnLine(car, 0, false, true);
     if (c >= 0) {
       const gap = line.u[c] - car.s;
@@ -734,7 +818,8 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
       const then = sweeps(car, o, ahead, true);
       if (then >= 0) lead(eased(accel(v, car.v0, then, on, SPEC), v - on, then), 'car');
     }
-    const t = thingOnLine(0, (v * v) / 4 + 12);
+    // (a bus looks with its whole outline instead: below)
+    const t = bus ? -1 : thingOnLine(0, (v * v) / 4 + 12);
     if (t >= 0) {
       const gap = line.u[t] - car.s, o = world.obstacles, person = o[hitAt + 3] < 0.5;
       lead(accel(v, car.v0, gap, Math.max(o[hitAt + 4] * line.hx[t] + o[hitAt + 5] * line.hz[t], 0), SPEC), person ? 'person' : 'thing');
@@ -760,10 +845,32 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
       base += p.boxTo;
     }
 
+    if (bus) {
+      const stop = town.stand(car, dt);
+      car.free = Math.min(stop, BUS.ahead);
+      if (stop < Infinity) {
+        lead(eased(accel(v, car.v0, stop + IDM.s0, 0, SPEC), v, stop + MARGIN), 'stop');
+        limit = Math.min(limit, stop);
+      }
+      const gap = town.gap(car, cars, world?.obstacles);
+      if (gap < Infinity) {
+        lead(eased(accel(v, car.v0, gap + IDM.s0 - MARGIN, 0, SPEC), v, gap), 'way');
+        limit = Math.min(limit, Math.max(gap - MARGIN, 0));
+      }
+    } else {
+      // a car stops clear of where a bus coming the other way is about to be, while it still can
+      for (let i = cap; i < cars.length; i++) {
+        const gap = cars[i].on ? town.inWay(car, cars[i], line) - MARGIN : Infinity;
+        if (gap === Infinity || v * v > 2 * HARD * Math.max(gap, 0)) continue;
+        lead(eased(accel(v, car.v0, gap + IDM.s0, 0, SPEC), v, gap + MARGIN), 'bus');
+        limit = Math.min(limit, Math.max(gap, 0));
+      }
+    }
+
     // lines the car may not pass
     base = 0;
     const askAt = IDM.s0 + v * IDM.T + (v * v) / (2 * Math.sqrt(IDM.amax * IDM.b)) + 5;
-    let lineHeld = false;
+    let lineHeld = false, atLight = false;
     for (let i = 0; i < car.m; i++) {
       const p = car.paths[i], here = car.s - base;
       base += p.boxTo;
@@ -778,17 +885,20 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
       if (ok && i === 0 && short(car) && !junctions.granted(car, car.next) && v * v <= 2 * HARD * Math.max(lineOf(p) - here, 0)) ok = false;
       if (ok) continue;
       const stop = lineOf(p);
-      const held = (i ? stopArm(p.control) : halts(car)) || (i < 2 && car.asked[i]) || (i > 0 && stop - here < askAt);
+      const red = barred(car, i, stop - here);
+      const held = red || (i ? halting(p) : halts(car)) || (i < 2 && car.asked[i]) || (i > 0 && stop - here < askAt);
       // past its line and not yet in the crossing, it may still draw up to where it is clear
       const end = here <= stop + 0.05 ? stop : p.hold;
       if (held) {
         const gap = Math.max(end - here, 0);
         lead(eased(accel(v, car.v0, gap + IDM.s0, 0, SPEC), v, gap + MARGIN), 'line');
         if (gap < limit) limit = gap;
-        if (i === 0 && gap < 1) lineHeld = true;
+        if (bus) car.free = Math.min(car.free, gap);
+        if (i === 0 && gap < 1) { lineHeld = true; atLight = dark(p) || (short(car) && dark(car.paths[1])); }
       } else {
         // not asked yet: it still does not go in
         limit = Math.min(limit, Math.max(p.hold - here, 0));
+        if (bus) car.free = Math.min(car.free, Math.max(p.hold - here, 0));
       }
       break;
     }
@@ -802,8 +912,11 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
 
     // and where it has got to
     let why = asks, speed = Math.max(v + pull[0] * dt, 0);
-    let move = speed * dt;
-    if (move > limit) { move = Math.max(limit, 0); speed = move / dt; }
+    if (bus) speed = Math.min(speed, v + BUS.amax * dt);
+    // where a bus swings wide its front goes further than its s does
+    const pace = bus ? town.api.pace(car.path, car.s) : 1;
+    let move = (speed * dt) / pace;
+    if (move > limit) { move = Math.max(limit, 0); speed = (move * pace) / dt; }
     if (move > 0) {
       poseAt(car, car.s, was);
       poseAt(car, car.s + move, is);
@@ -823,17 +936,21 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     car.braking = speed < STILL || (speed - v) / dt < -0.7;
     car.v = car.u = speed;
     car.s += move;
-    car.rolled += move;
+    car.rolled += move * pace;
     car.why = why;
     car.leader = why === 'car' || (leader && nearest - move < 30) ? leader : null;
     car.swept = 0;
     car.byYou = why === 'person' || why === 'thing' || why === 'kerb' || (why === 'car' && !!leader?.byYou);
 
+    // at a red, or behind one who is: that wait is not a jam, and no other way is picked for it
+    car.atLight = speed < STILL && ((why === 'line' && atLight) || (why === 'car' && !!leader?.atLight));
     if (speed < STILL) {
       car.still += dt;
-      // one held by you stays, but not the far end of the queue behind it
-      car.jam = car.byYou && !(why === 'car' && faded(car)) ? 0 : car.jam + dt;
-      car.atLine = (why === 'line' && lineHeld) || why === 'end' ? car.atLine + dt : 0;
+      if (!car.atLight) {
+        // one held by you stays, but not the far end of the queue behind it
+        car.jam = bus?.wait > 0 || (car.byYou && !(why === 'car' && faded(car))) ? 0 : car.jam + dt;
+        car.atLine = (why === 'line' && lineHeld) || why === 'end' ? car.atLine + dt : 0;
+      }
     } else {
       car.still = 0; car.jam = 0; car.atLine = 0;
     }
@@ -900,7 +1017,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     target = Math.min(Math.round(want), cap);
   }
 
-  const free = () => { for (const car of cars) if (!car.on) return car; return null; };
+  const free = () => { for (let i = 0; i < cap; i++) if (!cars[i].on) return cars[i]; return null; };
 
   // Writes a car onto d, on to d2 (or any), at s of the first path. -> it, or null where it cannot stand there
   function put(car, d, d2, s, speed, k) {
@@ -917,7 +1034,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     link(car);
     car.v0 = E[9 * (d >> 1) + 7] * MPH * (0.9 + 0.15 * rand());
     car.v = car.u = speed ?? car.v0;
-    car.still = 0; car.jam = 0; car.atLine = 0; car.byYou = false; car.leaving = false; car.leader = null; car.atKerb = false;
+    car.still = 0; car.jam = 0; car.atLine = 0; car.byYou = false; car.leaving = false; car.leader = null; car.atKerb = car.atLight = false;
     car.why = 'free'; car.braking = false; car.rolled = 0; car.fade = 0; car.exitFree = car.nextExitFree = true;
     car.kerbAfter = 0; car.wayN = 0;
     take(car, poseAt(car, car.s, is));
@@ -1005,6 +1122,97 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     return true;
   }
 
+  // -- the buses, coming and going -------------------------------------------------------------------
+
+  // Puts a bus where it has got to on its loop, if it may be there. filling: as appear()'s
+  function show(car, filling, keep) {
+    const { i, s } = car.bus;
+    // about where that is, before any path is made
+    const d = town.api.next(i - 1), e = 9 * (d >> 1), a = 4 * E[e + (d & 1)], b = 4 * E[e + 1 - (d & 1)], t = s / (town.api.lengthOf(i) || 1);
+    const gx = (graph.n[a] + (graph.n[b] - graph.n[a]) * t) / 10, gz = (graph.n[a + 1] + (graph.n[b + 1] - graph.n[a + 1]) * t) / 10;
+    if (dist(gx - world.px, gz - world.pz) > radius + 60) return false;
+    // its tail is clear of the crossing behind
+    if (town.clear(i, s, BUS.length) < BUS.length || !busLeg(car, 0, i)) return false;
+    car.m = 1; car.hasPrev = false; car.s = s;
+    car.asked[0] = car.asked[1] = false;
+    link(car);
+    const path = car.path;
+    if (path.control >= 0 && car.s > lineOf(path) - 1) return false;
+    car.v0 = E[9 * (path.start >> 1) + 7] * MPH * 0.9;
+    car.still = 0; car.jam = 0; car.atLine = 0; car.byYou = false; car.leaving = false; car.jumping = false; car.leader = null; car.atKerb = false;
+    car.why = 'free'; car.braking = false; car.rolled = 0; car.fade = 0; car.exitFree = car.nextExitFree = true;
+    car.v = car.u = 0; car.toStop = Infinity;
+    car.bus.rx = car.bus.rz = NaN;
+    poseAt(car, car.s, is);
+    if (Number.isNaN(is.rx)) return false; // the roads behind it are not all there
+    take(car, is);
+    const off = dist(car.x - world.px, car.z - world.pz);
+    if (filling) {
+      if (off > radius + 30 || off < 30) return false;
+    } else {
+      if (off < Math.max(0.6 * radius, NEVER) || off > radius) return false;
+      if (inView(car.x, car.z) && off <= (radius < 200 ? 170 : 220)) return false;
+    }
+    if (!clearOf(car.x, car.z, keep) || taken(is)) return false;
+    builds = 0;
+    extend(car);
+    if (car.m < 2 && !leavesTown(car)) return false;
+    // no faster than lets it stop at its stop and at the lines
+    let speed = car.bus.wait > 0 ? 0 : car.v0, base = 0;
+    for (let l = 0; l < car.m; l++) {
+      const p = car.paths[l];
+      if (p.control >= 0) speed = Math.min(speed, Math.sqrt(2 * Math.max(base + lineOf(p) - car.s - 1, 0)));
+      for (let k = 0; k < p.partJ.length; k++) {
+        const to = town.api.stopAt(p.partJ[k]);
+        if (to !== null && base + p.partBase[k] + to > car.s) speed = Math.min(speed, Math.sqrt(2 * (base + p.partBase[k] + to - car.s)));
+      }
+      for (let j = 0; j < p.curveS.length; j++) {
+        const u = base + p.curveS[j];
+        if (u > car.s - 2.5) speed = Math.min(speed, Math.sqrt(p.curveV[j] ** 2 + 2 * EASE * Math.max(u - 2.5 - car.s, 0)));
+      }
+      base += p.boxTo;
+    }
+    car.v = car.u = speed;
+    town.sweep(car);
+    // clear of every car, with two seconds both ways, and of whatever it could not stop for
+    for (let ci = 0; ci < cars.length; ci++) {
+      const o = cars[ci];
+      if (!o.on || o === car || Math.abs(o.y - car.y) > HEIGHT) continue;
+      const gap = dist(o.x - car.x, o.z - car.z), along = o.fx * car.fx + o.fz * car.fz > 0.3;
+      if (gap < (car.length + o.length) / 2 + 4 + (along ? 2 * Math.max(o.v, speed) : 0)) return false;
+    }
+    if (town.gap(car, cars, world.obstacles) < (speed * speed) / 3 + 3) return false;
+    admit(car);
+    car.fade = filling ? 1 : 0;
+    return true;
+  }
+
+  // gone from sight; it keeps its place on the loop
+  function hide(car) {
+    town.leave(car);
+    release(car);
+  }
+
+  // a bus is never taken away: unseen it goes on round the loop, and out of a jam it is put 100 m on
+  function roam(car, dt) {
+    if (!car.on) {
+      town.api.advance(car.bus, dt);
+      // (a path is several ms: not every step)
+      if (--car.retry < 0) { car.retry = 14; show(car, false); }
+      return;
+    }
+    const off = dist(car.x - world.px, car.z - world.pz);
+    if (car.leaving && off < NEVER && inView(car.x, car.z)) car.leaving = car.jumping = false;
+    if (!car.leaving) {
+      const stuck = car.jam >= JAM && faded(car);
+      if (stuck || off > radius + 30 || (car.m < 2 && car.still > 1 && faded(car))) { car.leaving = true; car.jumping = stuck; }
+    }
+    car.fade = Math.min(Math.max(car.fade + (car.leaving ? -dt : dt) / TRAFFIC.fade, 0), 1);
+    if (!car.leaving || car.fade > 0) return;
+    hide(car);
+    if (car.jumping) town.api.skip(car.bus, 100);
+  }
+
   function tick() {
     const dt = TRAFFIC.step;
     time += dt;
@@ -1014,6 +1222,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     let live = 0;
     for (let ci = 0; ci < cars.length; ci++) {
       const car = cars[ci];
+      if (car.bus) { roam(car, dt); continue; }
       if (!car.on) continue;
       const off = dist(car.x - world.px, car.z - world.pz);
       // turned on before it had gone: it stays
@@ -1031,12 +1240,13 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
     for (let ci = 0; ci < cars.length; ci++) {
       const car = cars[ci];
       if (!car.on) continue;
-      if (car.atLine >= ANOTHER) another(car);
+      if (car.atLine >= ANOTHER && !car.bus) another(car);
       extend(car);
       ask(car);
     }
     junctions.tick(time);
     for (const car of cars) car.swept = 0;
+    for (let i = cap; i < cars.length; i++) if (cars[i].on) town.sweep(cars[i]);
     for (const car of cars) if (car.on) drive(car, dt);
   }
 
@@ -1053,12 +1263,13 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
       this.lastMs = now() - t0;
     },
     reset(px, pz, keepClear) {
-      for (const car of cars) if (car.on) release(car);
+      for (const car of cars) if (car.on) (car.bus ? hide : release)(car);
       world = { px, pz, viewYaw: 0, halfFov: 0.6, obstacles: world?.obstacles, person: world?.person };
       acc = 0;
       count();
       counted = 29;
       const keep = [px, pz, ...(keepClear ?? [])];
+      for (let i = cap; i < cars.length; i++) { builds = 0; show(cars[i], true, keep); }
       for (let tries = 0, live = 0; tries < 40 * cap && live < target; tries++) {
         builds = 0;
         if (appear(true, keep)) live++;
@@ -1072,7 +1283,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
       return admit(car);
     },
     dropTile(key) {
-      for (const car of cars) if (car.on && tileKey(...tileOf(car.x, car.z)) === key) release(car);
+      for (const car of cars) if (car.on && tileKey(...tileOf(car.x, car.z)) === key) (car.bus ? hide : release)(car);
       counted = 0;
     },
     circles(out, x, z, y) {
@@ -1080,6 +1291,7 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
       for (let ci = 0; ci < cars.length; ci++) {
         const car = cars[ci];
         if (!car.on || Math.abs(car.y - y) > HEIGHT || dist(car.x - x, car.z - z) > 20 + car.length / 2) continue;
+        if (car.bus) { n = town.api.circles(car, out, 3 * n) / 3; continue; }
         // six along its middle, close enough to leave no notch in its sides, and one in each corner
         const reach = car.length / 2 - car.width / 2;
         for (let i = 0; i < 6; i++) {
@@ -1102,6 +1314,12 @@ export function createTraffic({ roads, junctions, graph, traffic, seed = 1, cap 
         if (!car.on || Math.abs(car.y - y) > HEIGHT) continue;
         if (toCar(car, x, z) < r) return true;
         if (car.v < STILL || dist(car.x - x, car.z - z) > 2 * car.v + car.length + r) continue;
+        if (car.bus) {
+          for (let i = 0; i < car.aheadN && car.ahead[6 * i + 5] <= 2 * car.v; i++) {
+            if (toCar(town.body(car, i - 1, probe), x, z) < r) return true;
+          }
+          continue;
+        }
         for (let u = car.s; u <= car.s + 2 * car.v; u += 0.5) {
           at(car, u, spot);
           if (dist(spot.x - x, spot.z - z) < r + car.width / 2) return true;
