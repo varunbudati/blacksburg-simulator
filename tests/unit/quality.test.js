@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { PROFILES, pickProfile, resolveProfile, pixelRatio, nextRenderScale, createScaler } from '../../src/quality.js';
 
 test('profiles', () => {
-  assert.deepEqual(PROFILES.smooth, { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, townPx: 2048, parkedCars: 150, parkedPerTile: 60, antialias: false, people: 25, near: 4, mid: 8 });
-  assert.deepEqual(PROFILES.detailed, { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, townPx: 4096, parkedCars: 300, parkedPerTile: 120, antialias: true, people: 60, near: 12, mid: 20 });
+  assert.deepEqual(PROFILES.smooth, { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, townPx: 2048, parkedCars: 150, parkedPerTile: 60, antialias: false, people: 25, near: 4, mid: 8, traffic: 10, trafficRadius: 180 });
+  assert.deepEqual(PROFILES.detailed, { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, townPx: 4096, parkedCars: 300, parkedPerTile: 120, antialias: true, people: 60, near: 12, mid: 20, traffic: 25, trafficRadius: 250 });
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 412 }), 'smooth');
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 1024 }), 'detailed');
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 900 }), 'detailed');

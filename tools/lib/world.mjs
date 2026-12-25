@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { makeProjector } from '../../src/shared/geo.js';
 import { latticeHeight } from '../../src/shared/heightfield.js';
 import { ringArea, ringCentroid, pointInRings, simplifyDP } from '../../src/shared/poly.js';
+import { FLAG } from '../../src/shared/road.js';
 import { decodeRoof, lowestRoofOver } from '../../src/shared/roofs.js';
 import { tileOf } from '../../src/shared/tilegrid.js';
 import { DATA, G, ROOT, config, loadGrid, originElevation } from './terrain.mjs';
@@ -17,6 +18,8 @@ import { dmRing, hasRoof, outlineKey, outlineRings } from './outlines.mjs';
 import { assembleTrees, scanHeights } from './treelist.mjs';
 import { cutLine, gridGround, roadInput, roadReport, shapeRoads } from './roads/input.mjs';
 import { protectOf } from './roads/protect.mjs';
+import { buildTraffic } from './roads/index.mjs';
+import { trafficReport } from './roads/traffic.mjs';
 
 const OVERRIDES = `${ROOT}tools/overrides.json`;
 const ROOFS = `${ROOT}tools/roofs.json`; // made by tools/roofs/; the bake works without it
@@ -268,16 +271,10 @@ export function indexElements(elements, toWorld) {
   return { nodes, ways, rels };
 }
 
-export function buildModel() {
-  if (memo) return memo;
-  const osm = loadOsm();
-  const grid = loadGrid();
-  const originElevM = originElevation(grid);
-  const { toWorld } = makeProjector(config);
-  const overrides = existsSync(OVERRIDES) ? JSON.parse(readFileSync(OVERRIDES, 'utf8')) : {};
-  const town = existsSync(TOWN_HEIGHTS) ? JSON.parse(readFileSync(TOWN_HEIGHTS, 'utf8')).b : {};
-  const baked = new Set(bakedKeys(config));
+const loadOverrides = () => (existsSync(OVERRIDES) ? JSON.parse(readFileSync(OVERRIDES, 'utf8')) : {});
 
+// The map as the bake reads it, as far as the roads need it: its elements, the buildings and the areas.
+function readMap(osm, toWorld, baked, overrides) {
   const { nodes, ways, rels } = indexElements(osm.elements, toWorld);
   const wayFlat = (w) => {
     const f = [];
@@ -397,10 +394,12 @@ export function buildModel() {
     const k = areaKind(r.tags);
     if (k) addArea(`r${r.id}`, k, relGroups(r), leafOf(r.tags));
   }
+  return { nodes, wayList, wayFlat, warnings, records, bboxes, areas, leafOf };
+}
 
-  // roads ------------------------------------------------------------------------------------
-  // They shape the ground, so everything that stands on it comes after them.
-  const roads = shapeRoads(roadInput({
+// What the road build is made of, but for the ground.
+function roadParts({ nodes, wayList, records, areas }, toWorld, baked) {
+  return {
     ways: wayList,
     nodes: new Map([...nodes].map(([id, n]) => [id, { x: n.p[0], z: n.p[1] }])),
     extra: loadRoadNodes(),
@@ -408,11 +407,28 @@ export function buildModel() {
     buildings: records.map((r) => ({ id: r.c.id, name: r.c.tags.name, rings: r.rings, parking: r.c.tags.building === 'parking' || r.c.tags.amenity === 'parking' })),
     areas: areas.filter((a) => a.k === 'parking' || a.k === 'paving'),
     open: areas.filter((a) => a.k === 'water' || a.k === 'pitch').map((a) => a.rings[0]),
-    grid: gridGround(grid, G, originElevM),
     plain: config.plainGround,
     overrides: JSON.parse(readFileSync(ROADS, 'utf8')),
     keys: baked,
-  }));
+  };
+}
+
+export function buildModel() {
+  if (memo) return memo;
+  const osm = loadOsm();
+  const grid = loadGrid();
+  const originElevM = originElevation(grid);
+  const { toWorld } = makeProjector(config);
+  const overrides = loadOverrides();
+  const town = existsSync(TOWN_HEIGHTS) ? JSON.parse(readFileSync(TOWN_HEIGHTS, 'utf8')).b : {};
+  const baked = new Set(bakedKeys(config));
+
+  const map = readMap(osm, toWorld, baked, overrides);
+  const { nodes, wayList, wayFlat, warnings, records, bboxes, areas, leafOf } = map;
+
+  // roads ------------------------------------------------------------------------------------
+  // They shape the ground, so everything that stands on it comes after them.
+  const roads = shapeRoads(roadInput({ ...roadParts(map, toWorld, baked), grid: gridGround(grid, G, originElevM) }));
   const at = latticeGround(roads.lattice);
   const ground = areas.filter((a) => !roads.joined.has(a.id)); // a parking strip that became part of its street is not drawn twice
 
@@ -502,7 +518,7 @@ export function buildModel() {
   const lost = [...warnings].map(([id, n]) => `relation ${id} lost ${n} way(s) that did not close into a ring`);
   memo = {
     warnings: [...lost, ...roofWarnings], osmBase: osm.osm3s?.timestamp_osm_base ?? null, originElevM, buildings, paths, areas: ground, trees, treeStats, bySource,
-    lattice: roads.lattice, roadTiles: roads.tiles, graph: roads.graph, roadReport: roads.report, mapPaths: whole, overviewRoads: roads.roads,
+    lattice: roads.lattice, roadTiles: roads.tiles, graph: roads.graph, traffic: roads.traffic, roadReport: roads.report, mapPaths: whole, overviewRoads: roads.roads,
   };
   return memo;
 }
@@ -510,6 +526,22 @@ export function buildModel() {
 // Builds the roads with everything they need and says what came out; writes nothing.
 export function roadsStage() {
   for (const line of roadReport(buildModel().roadReport)) console.log(`roads: ${line}`);
+}
+
+// traffic.json by itself, from the raw map: the road network is made as far as its markings, which takes no ground. It
+// writes nothing else, and only when that network is the one of the shipped graph.
+export function trafficStage() {
+  const { toWorld } = makeProjector(config);
+  const baked = new Set(bakedKeys(config));
+  const { traffic, graph } = buildTraffic(roadInput(roadParts(readMap(loadOsm(), toWorld, baked, loadOverrides()), toWorld, baked)));
+  const shipped = JSON.parse(readFileSync(`${DATA}roads.graph.json`, 'utf8'));
+  // all but what the profiles add: the heights, and which pieces are bridges
+  const flat = (g) => JSON.stringify([g.n.filter((v, i) => i % 4 !== 2), g.e.map((v, i) => (i % 9 === 4 ? v & ~FLAG.BRIDGE : v)), g.u, g.t]);
+  if (flat(graph) !== flat(shipped)) throw new Error('the roads of this map are not those of roads.graph.json: run the world stage');
+  const text = JSON.stringify(traffic);
+  writeFileSync(`${DATA}traffic.json`, text);
+  for (const line of trafficReport(traffic, graph)) console.log(`traffic: ${line}`);
+  console.log(`traffic: traffic.json ${text.length} bytes`);
 }
 
 export function worldStage() {

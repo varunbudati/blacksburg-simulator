@@ -9,6 +9,7 @@ import { sidewalks } from './walks.mjs';
 import { shapeGround, skirts } from './ground.mjs';
 import { closeSides, lowerLandings, slopeToLots } from './lotslopes.mjs';
 import { meetPlain } from './rim.mjs';
+import { nodePlaces, restrictionsOf, trafficOf } from './traffic.mjs';
 
 const WALKABLE = new Set(['footway', 'path', 'cycleway', 'pedestrian']);
 
@@ -28,10 +29,9 @@ function footwaysOf({ ways, nodes }) {
 // The graph file: nodes, edges, turn lanes and turn restrictions, for the map and the traffic. An edge's place in `e` is
 // its id in the tiles; `a` and `b` are places in `n`.
 export function graphOf(net, restrictions = []) {
-  const n = [], place = new Map();
-  for (const node of [...net.nodes.values()].filter((v) => v.arms.length).sort((a, b) => a.id - b.id)) {
-    const { edge, end } = node.arms[0];
-    place.set(node.id, place.size);
+  const n = [], place = nodePlaces(net);
+  for (const id of place.keys()) {
+    const node = net.nodes.get(id), { edge, end } = node.arms[0];
     n.push(dm(node.x), dm(node.z), Math.round(edge.line.y[end ? edge.line.n - 1 : 0] * 100), node.control ?? CONTROL.NONE);
   }
   const e = [], u = {};
@@ -43,31 +43,27 @@ export function graphOf(net, restrictions = []) {
     if (back) u[`${edge.id}r`] = back;
   }
 
-  // a restriction names ways; here it is between the two edges that leave its node along them
-  const byWay = new Map(); // way -> the pairs of nodes it joins
-  for (const w of restrictions.ways ?? []) byWay.set(w.id, new Set(w.nodes.slice(1).map((id, i) => `${w.nodes[i]} ${id}`)));
-  const t = [];
-  let skipped = 0;
-  for (const r of restrictions.list ?? []) {
-    const member = (role) => r.members.find((m) => m.role === role);
-    const from = member('from'), via = member('via'), to = member('to');
-    const node = via?.type === 'node' && net.nodes.get(via.ref);
-    const edgeAlong = (way) => node?.arms?.find(({ edge, end }) => {
-      const ids = edge.ids, [p, q] = end ? [ids[ids.length - 1], ids[ids.length - 2]] : [ids[0], ids[1]];
-      return byWay.get(way)?.has(`${p} ${q}`) || byWay.get(way)?.has(`${q} ${p}`);
-    })?.edge;
-    const A = from && edgeAlong(from.ref), B = to && edgeAlong(to.ref);
-    if (!A || !B) { skipped++; continue; }
-    t.push(A.id, place.get(node.id), B.id, /^only_/.test(r.tags.restriction ?? '') ? 1 : 0);
-  }
+  const { list, skipped } = restrictionsOf(net, restrictions.list, restrictions.ways);
+  const t = list.flatMap((r) => [r.from, place.get(r.via), r.to, r.only ? 1 : 0]);
   return { graph: { v: 1, n, e, u, t }, skipped };
+}
+
+// The network as far as the traffic needs it, without any ground: what traffic.json and the graph's topology come from.
+export function buildTraffic(input) {
+  const { tagged = new Map(), overrides = { v: 1, ways: {} }, buildings = [], areas = [], keys, restrictions = [] } = input;
+  const net = buildNet({ ...input, tagged, overrides, buildings, areas });
+  const joins = junctions(net, tagged);
+  markings(net, joins, tagged);
+  const traffic = trafficOf(net, joins.list, { tagged, ways: input.ways, keys, restrictions, noCars: overrides.noCars });
+  // the graph's heights are the lines', flat until the profiles
+  return { traffic, graph: graphOf(net, { list: restrictions, ways: input.ways }).graph };
 }
 
 const done = new WeakMap();
 
 // input: { ways, nodes, tagged, restrictions, overrides, buildings, areas, grid, plain, protect }, and as options
 // `footways` (else taken from the ways), `keys` (the baked tiles: records of others are dropped) and `onStage(name)`.
-// -> { net, junctions, walks, used, lattice, tiles: Map(key -> r), graph, report }
+// -> { net, junctions, walks, used, lattice, tiles: Map(key -> r), graph, traffic, report }
 export function buildRoads(input) {
   if (done.has(input)) return done.get(input);
   const { tagged = new Map(), overrides = { v: 1, ways: {} }, buildings = [], areas = [], grid, plain = [], protect = [], keys, onStage = () => {} } = input;
@@ -77,6 +73,8 @@ export function buildRoads(input) {
   onStage('junctions');
   markings(net, joins, tagged);
   onStage('markings');
+  // before the walks add their landings to the junctions, as the traffic stage has it
+  const traffic = trafficOf(net, joins.list, { tagged, ways: input.ways, keys, restrictions: input.restrictions, noCars: overrides.noCars });
   const heights = profiles(net, joins, grid, overrides);
   tidyPolys(joins.list);
   fillGaps(net, joins, { plain });
@@ -114,7 +112,7 @@ export function buildRoads(input) {
     restrictionsSkipped: skipped,
   };
   for (const j of joins.list) report.junctions[j.kind]++;
-  const out = { net, junctions: joins, walks, used, lattice: shaped.lattice, tiles, graph, report };
+  const out = { net, junctions: joins, walks, used, lattice: shaped.lattice, tiles, graph, traffic, report };
   done.set(input, out);
   return out;
 }

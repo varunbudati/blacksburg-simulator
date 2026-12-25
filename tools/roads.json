@@ -1,5 +1,8 @@
 {
   "v": 1,
+  "noCars": [
+    { "from": "w1294647671", "to": "w1295663677", "source": "The longest car of the traffic cannot keep to the road on this turn; cars go the other way" }
+  ],
   "ways": {
     "w547319271": { "lift": 1.4, "source": "USGS 3DEP ground and the deck taken 1 m thick leave about 3.4 m over US 460" },
     "w547319274": { "lift": 1.4, "source": "USGS 3DEP ground and the deck taken 1 m thick leave about 3.1 m over US 460" },

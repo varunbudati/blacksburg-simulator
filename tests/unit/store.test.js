@@ -596,3 +596,16 @@ test('fetchFood asks with the data version, and refuses a file of another shape'
     await assert.rejects(store.fetchFood(), /food\.json: bad json/);
   });
 });
+
+test('fetchTraffic asks with the data version, and refuses a file of another shape', async () => {
+  const good = { v: 1, off: [], j: [] };
+  await withNetwork({ ...files(), 'traffic.json': JSON.stringify(good) }, async asked => {
+    const store = await loadWorld('/');
+    assert.deepEqual(await store.fetchTraffic(), good);
+    assert.match(asked.find(a => a.name === 'traffic.json').url, /traffic\.json\?v=./);
+  });
+  await withNetwork({ ...files(), 'traffic.json': JSON.stringify({ v: 1, off: [] }) }, async () => {
+    const store = await loadWorld('/');
+    await assert.rejects(store.fetchTraffic(), /traffic\.json: bad json/);
+  });
+});

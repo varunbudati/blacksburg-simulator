@@ -155,7 +155,7 @@ export function treesBy(walks, onRoad) {
 
 // Builds the roads and hands back what the bake keeps of them; the rest is let go with `input`.
 export function shapeRoads(input) {
-  const { net, junctions, walks, used, lattice, tiles, graph, report } = buildRoads(input);
+  const { net, junctions, walks, used, lattice, tiles, graph, traffic, report } = buildRoads(input);
   const passages = new Map(); // "node node" -> paved width of the road through a building
   for (const e of net.edges) {
     if (e.flags & FLAG.PASSAGE) e.ids.slice(1).forEach((id, i) => passages.set(`${e.ids[i]} ${id}`, 2 * e.nom));
@@ -163,7 +163,7 @@ export function shapeRoads(input) {
   const widest = (a) => a.reduce((m, v) => Math.max(m, v), 0);
   const trees = treesBy(walks, carriageways(net, junctions));
   return {
-    lattice, tiles, graph, report, used,
+    lattice, tiles, graph, traffic, report, used,
     joined: net.joined, // parking areas that are road now
     openings: net.openings, // service ways through buildings that the map does not tag as passages
     // the roads and walks as lines with their widths, for the trees

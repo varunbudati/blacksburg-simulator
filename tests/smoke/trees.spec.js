@@ -4,8 +4,8 @@ import { test, expect } from '@playwright/test';
 // go build all of it for the price of one frame.
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
-// Nobody walks in these (?people=0), but in the test that holds a budget: it gives ''.
-async function boot(page, people = '&people=0') {
+// Nobody walks in these (?people=0&traffic=0), but in the test that holds a budget: it gives ''.
+async function boot(page, people = '&people=0&traffic=0') {
   await page.goto(`./?style=classic${people}`); // a first visit on a graphics card is Realistic
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);

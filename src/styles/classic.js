@@ -28,6 +28,9 @@ export default {
     lampHead: '#f2efdc', lampTail: '#a3242a', lampBrake: '#ff4636', lampReverse: '#f4f6f0', carShade: '#14161a',
     // the paint of parked cars: white, grey, black, silver, blue and red, in the order shared/parking.js draws them
     parkedPaint: ['#e6e7e3', '#8d9398', '#2a2d31', '#bcc2c7', '#2f578a', '#a63a32'],
+    // moving cars: white, grey, black, silver, blue, red, green; the bus, cream over dark grey; and their dark windows
+    trafficPaint: ['#e6e7e3', '#8d9398', '#2a2d31', '#bcc2c7', '#2f578a', '#a63a32', '#46745a'],
+    busBody: '#e8dfc2', busSkirt: '#4a4e54', darkGlass: '#2b3844',
     // character and interface only
     // the hand-built library, Squires and stadium: red brick, bare metal, goalpost yellow
     redBrick: '#9a5540', metal: '#b4b8bc', gold: '#d8b23a',

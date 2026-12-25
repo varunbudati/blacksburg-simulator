@@ -19,8 +19,8 @@ function watch(page) {
 }
 
 // A picture is slow without a graphics card, and no test here looks at one: only the counted frames are drawn.
-// Nobody walks in these (?people=0), but in the test that holds a budget: it gives ''.
-async function boot(page, people = '&people=0') {
+// Nobody walks in these (?people=0&traffic=0), but in the test that holds a budget: it gives ''.
+async function boot(page, people = '&people=0&traffic=0') {
   await page.goto(`./?style=classic${people}`); // a first visit on a graphics card is Realistic
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => { window.__sim.setDrawing(false); return window.__sim.ready; });

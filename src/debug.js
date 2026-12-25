@@ -41,14 +41,16 @@
 //   __sim.topAt(x, z)           height of the highest thing a building's mesh has at a point; null where there is none
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
+//   __sim.traffic()             { on, n, ms, cars: [[x, z, v, shape, yaw], ...], waiting }: the cars driving; waiting: how many stand
+//   __sim.setTraffic(on)        takes them away, or brings them (with ?traffic=0 their files are asked for then)
 // stats().trees is the number of tree instances in the full-detail tiles that are built right now.
-export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked, people, setPeople }) {
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked, people, setPeople, traffic, setTraffic }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
 
   window.__sim = {
-    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked, people, setPeople,
+    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked, people, setPeople, traffic, setTraffic,
     stats() {
       const { render: r, memory: m } = renderer.info;
       return {

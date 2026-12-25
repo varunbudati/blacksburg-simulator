@@ -1,12 +1,13 @@
-// parking.js: where parked cars stand in a tile, from what the tile holds. Pure: no DOM, no three.js. Seeded by place,
-// so a tile looks the same every time. A car is kept only where its whole outline is free.
+// parking.js: where parked cars stand in a tile, from what the tile holds, and where the player's car is left out of the
+// lanes. Pure: no DOM, no three.js. Seeded by place, so a tile looks the same every time. A car is kept only where its
+// whole outline is free.
 //
 // - On streets, the record's parking stretches: parallel, 6 m apart, in the middle of the parking lane, only where the
 //   paving is in fact widened for one, along the traffic.
 // - In car parks with aisles, at right angles on both sides of the aisles, 2.7 m apart.
 // - In car parks without, rows along the longest side: two bays back to back and a 7 m lane. Shallower than 15 m: one
 //   row, and along the side if under 4.5 m deep.
-import { sample, offsetPoint, CLASSES, FLAG, MARK } from './road.js';
+import { sample, offsetPoint, laneOffset, CLASSES, FLAG, MARK } from './road.js';
 import { trunksOf } from './trunks.js';
 import { pointInRings, pointInRing, simplifyDP } from './poly.js';
 import { tileOrigin, TILE_SIZE, CLIP_MARGIN } from './tilegrid.js';
@@ -39,6 +40,7 @@ const MIRROR = 0.12, SAMPLE = 0.4; // m, and the spacing of the points of a car'
 const EDGE = { street: 0.15, lot: 0.6 };
 const BAY = { pitch: 2.7, out: 2.8, first: 2.9, module: 18, second: 15.5, third: 21 };
 const AISLE = CLASSES.indexOf('aisle');
+const SERVICE = CLASSES.indexOf('service'); // from this class on no traffic drives
 const WALKED = new Set(['walk', 'steps', 'mall', 'stream']);
 const CELL = 8;
 
@@ -151,6 +153,100 @@ function ringDistance(ring, x, z) {
   return best;
 }
 
+// ---- the lanes ---------------------------------------------------------------------------------------------------------
+
+const LANE = { level: 2.5, bay: 2.25 }; // m: a lane further off in height is another's; from its middle to a street bay's
+const isCrossing = (m) => m[1] === MARK.LADDER || m[1] === MARK.LINES || m[1] === MARK.BRICK;
+
+// The metres from (x, z) to the middle of the nearest lane that cars drive, of the lanes of `edges` near height y.
+export function fromLanes(edges, x, z, y) {
+  let best = Infinity;
+  for (const e of edges) {
+    if (e.cls >= SERVICE) continue;
+    const l = e.line;
+    for (let i = 0; i + 1 < l.n; i++) {
+      const ax = l.x[i], az = l.z[i], dx = l.x[i + 1] - ax, dz = l.z[i + 1] - az, long = Math.sqrt(dx * dx + dz * dz);
+      if (!(long > 0) || Math.abs(l.y[i] - y) > LANE.level) continue;
+      const u = ((x - ax) * dx + (z - az) * dz) / long, off = (dx * (z - az) - dz * (x - ax)) / long;
+      const past = Math.max(-u, u - long, 0);
+      if (past >= best || Math.abs(off) - e.nom >= best) continue;
+      for (let dir = 0; dir < 2; dir++) {
+        for (let k = 0; k < e.lanes[dir]; k++) best = Math.min(best, Math.hypot(past, off - laneOffset(e, k, dir ? -1 : 1)));
+      }
+    }
+  }
+  return best;
+}
+
+// ---- where a car is left ---------------------------------------------------------------------------------------------
+
+// near: m within which a parking stretch or a car park is taken before the side of a road; step: between the places
+// tried; end: from an edge's ends, where the ways through a crossing leave the lanes; clear: from a lane's middle to a
+// circle's edge: more than half the widest car of the traffic, or that car stops behind it for good
+const KERB_SPOT = { near: 60, step: 3, end: 12, clear: 1.25 };
+
+// Where an empty car of this size ({ length, width, radius, offsets }) is left, out of every lane: { x, y, z, yaw } or
+// null. In a parking stretch or a car park near (x, z), else beside a road within `far`. edges: decoded road edges;
+// cover(x, z), height(x, z): the store's; yaw: the way a car in a car park faces; free(x, z, yaw, y): whether it can
+// stand there.
+export function kerbSpot({ edges, cover, height }, size, x, z, yaw, far, free) {
+  const { length, width, radius, offsets } = size;
+  const roads = edges.filter((e) => e.cls < SERVICE && !(e.flags & FLAG.BRIDGE) && e.line.n > 1), q = {};
+  const outOfLanes = (c) => offsets.every((a) => fromLanes(edges, c.x + Math.sin(c.yaw) * a, c.z - Math.cos(c.yaw) * a, c.y) > KERB_SPOT.clear + radius);
+  let list = [];
+  const add = (px, pz, facing, py, most) => {
+    const d = Math.hypot(px - x, pz - z);
+    if (d <= most) list.push({ x: px, y: py, z: pz, yaw: facing, d });
+  };
+  const nearest = () => list.sort((a, b) => a.d - b.d).find((c) => outOfLanes(c) && free(c.x, c.z, c.yaw, c.y));
+  // along the line at s, `off` metres right of it, headed the way dir goes
+  const beside = (s, off, dir, most) => {
+    const [px, pz] = offsetPoint(q, off);
+    add(px, pz, Math.atan2(q.tx * dir, -q.tz * dir), q.y, most);
+  };
+
+  const near = Math.min(KERB_SPOT.near, far);
+  for (const e of roads) {
+    const crossings = (e.marks ?? []).filter(isCrossing);
+    for (const [a, b, side] of e.parking ?? []) {
+      for (let s = a + length / 2; s <= b - length / 2; s += KERB_SPOT.step / 2) {
+        if (crossings.some((m) => Math.abs(m[0] - s) < STREET.crossing)) continue;
+        sample(e.line, s, q);
+        const half = side > 0 ? q.hr : q.hl, off = Math.max(half - STREET.in, e.nom + width / 2 + 0.02);
+        if (half < e.nom + STREET.widened || off + width / 2 > half + MIRROR) continue;
+        beside(s, side * off, side > 0 || e.flags & FLAG.ONEWAY ? 1 : -1, near);
+      }
+    }
+  }
+  const fx = Math.sin(yaw), fz = -Math.cos(yaw);
+  const corners = [[0, 0], [1, 1], [1, -1], [-1, -1], [-1, 1]];
+  for (let i = -near; i <= near; i += KERB_SPOT.step) {
+    for (let j = -near; j <= near; j += KERB_SPOT.step) {
+      const px = x + i, pz = z + j;
+      if (corners.every(([u, v]) => cover(px + (fx * u * length) / 2 - (fz * v * width) / 2, pz + (fz * u * length) / 2 + (fx * v * width) / 2) === 'parking')) add(px, pz, yaw, height(px, pz), near);
+    }
+  }
+  const parked = nearest();
+  if (parked) return { x: parked.x, y: parked.y, z: parked.z, yaw: parked.yaw };
+
+  list = [];
+  for (const e of roads) {
+    const from = Math.max(e.line.s[0], (e.ends?.[0] ?? -Infinity) + KERB_SPOT.end), to = Math.min(e.line.s[e.line.n - 1], (e.ends?.[1] ?? Infinity) - KERB_SPOT.end);
+    for (let s = from; s <= to; s += KERB_SPOT.step) {
+      sample(e.line, s, q);
+      for (const dir of [1, -1]) {
+        const lanes = e.lanes[dir > 0 ? 0 : 1];
+        if (!lanes) continue;
+        // past the outer lane, and past what the paving is widened by, where the painted lanes lie further out
+        const out = Math.max((dir > 0 ? q.hr : q.hl) - e.nom, 0) + KERB_SPOT.clear + radius + 0.05;
+        beside(s, laneOffset(e, lanes - 1, dir) + dir * out, dir, far);
+      }
+    }
+  }
+  const found = nearest();
+  return found ? { x: found.x, y: found.y, z: found.z, yaw: found.yaw } : null;
+}
+
 // ---- what is in the way ----------------------------------------------------------------------------------------------
 
 function* obstacles(data, areas) {
@@ -248,7 +344,7 @@ export function* parkingBays(data, areas, { cap = ALLOWED.tileCap, taken = ALLOW
   // along the streets
   for (const e of data.roads?.edges ?? []) {
     if (!e.parking?.length || e.flags & FLAG.BRIDGE) continue;
-    const crossings = (e.marks ?? []).filter((m) => m[1] === MARK.LADDER || m[1] === MARK.LINES || m[1] === MARK.BRICK);
+    const crossings = (e.marks ?? []).filter(isCrossing);
     for (const [a, b, side] of e.parking) {
       const reach = STREET.pitch / 2 - 0.3;
       for (let k = Math.max(0, Math.ceil((a + reach - STREET.pitch / 2) / STREET.pitch)); ; k++) {
@@ -265,7 +361,9 @@ export function* parkingBays(data, areas, { cap = ALLOWED.tileCap, taken = ALLOW
           const off = Math.max(half - STREET.in, e.nom + width / 2 + 0.02);
           return off + width / 2 > half + MIRROR ? null : offsetPoint(q, side * off);
         };
-        put(x, z, Math.atan2(q.tx * forward, -q.tz * forward), e, (o) => inTile(o, EDGE.street), lane);
+        // and never by the middle of a lane, its own road's or another's: a narrow road's lanes leave less room
+        const clear = (o) => inTile(o, EDGE.street) && fromLanes(data.roads.edges, o.x, o.z, q.y) >= LANE.bay;
+        put(x, z, Math.atan2(q.tx * forward, -q.tz * forward), e, clear, lane);
       }
     }
   }

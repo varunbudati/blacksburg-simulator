@@ -26,7 +26,7 @@ function watch(page) {
 // game, so the game behind it is not drawn. A smaller desktop window, still tall enough for the desktop layout.
 async function boot(page) {
   if (page.viewportSize().width > 800) await page.setViewportSize({ width: 800, height: 520 });
-  await page.goto('./?style=classic&people=0');
+  await page.goto('./?style=classic&people=0&traffic=0');
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => { window.__sim.setDrawing(false); return window.__sim.ready; });
   await farLand(page);
@@ -365,7 +365,7 @@ test('a stick held while the map opens and closes does nothing until it is press
 
 test('the map does not open until the first loading is over', async ({ page, isMobile }) => {
   await page.route('**/data/t/**', async route => { await new Promise(r => setTimeout(r, 800)); await route.continue(); });
-  await page.goto('./?style=classic&people=0');
+  await page.goto('./?style=classic&people=0&traffic=0');
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.keyboard.press('Enter'); // starts the game behind the loading screen
   await expect(page.locator('#start')).toBeHidden();

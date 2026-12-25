@@ -5,9 +5,9 @@ import { softwareRenderer } from './machine.js';
 // go build all of it for the price of one frame.
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
-// Nobody walks in these (?people=0), but where the address is read back or a budget held: they say `people`.
+// Nobody walks in these (?people=0&traffic=0), but where the address is read back or a budget held: they say `people`.
 async function boot(page, url = './', { people = false } = {}) {
-  await page.goto(people ? url : `${url}${url.includes('?') ? '&' : '?'}people=0`);
+  await page.goto(people ? url : `${url}${url.includes('?') ? '&' : '?'}people=0&traffic=0`);
   await ready(page);
 }
 
@@ -232,7 +232,7 @@ test('a script that never arrives gives Classic', async ({ page }) => {
   const stalled = new Promise(resolve => { asked = resolve; });
   // the Realistic chunk is the page's second script: never answered
   await page.route(/\/assets\/[^/]*\.js$/, route => (/realistic/.test(route.request().url()) ? asked() : route.continue()));
-  await page.goto('./?style=realistic&people=0');
+  await page.goto('./?style=realistic&people=0&traffic=0');
   await stalled;
   await page.clock.fastForward(30_000);
   await ready(page);

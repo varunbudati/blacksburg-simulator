@@ -2,6 +2,7 @@
 // down, what is said about it, and what of all this a walker bumps into. The model of a car is shared/drive.js; this is
 // its owner. No DOM: main.js shows what is asked for here.
 import { CARS, DRIVE, createCar, stepCar, drawnPose, exitSpot, roadSpot } from './shared/drive.js';
+import { kerbSpot } from './shared/parking.js';
 import { driveEnv } from './world/drive-env.js';
 import { push, outOfBox } from './shared/car-walls.js';
 import { resolveCircle, recoverPoint } from './shared/collide.js';
@@ -22,7 +23,7 @@ const NO_ROAD = 'No road near enough.';
 const LEFT_BEHIND = 'There is no road here for your car, so it stayed behind.';
 
 const AT_LAWN = 10;     // m from the lawn that what holds a car is the lawn
-const BRING = 150;      // m: a car is set on a road this near the arrival, else it stays
+const BRING = 150;      // m: a car is left this near the arrival, else it stays
 const BEHIND = 5;       // m behind the arrival, where the walking camera goes, that the car is kept out of
 const QUIET = 5;        // s before the same words are said again
 const MEANT = 0.25;     // s closed ground has to hold a car: a tap of the wheel looks over it for less
@@ -33,6 +34,8 @@ const WHEEL_BACK = 1;    // rad/s: how fast a front wheel that kept ground held 
 const NEAR_BODY = 0.02; // m a walker may be into a car or a wall where the two leave no room for him
 const AWAY = 2;         // m a driver who got out can walk straight on in some direction
 const BY = 1;           // m from a walker that no driver is set down, nor a car
+const CORNER = 0.45;    // m past a car's circles that its corners are
+const STEP_OFF = 0.7;   // m the ground may be off the road's height where a car is left beside it
 
 // What each car is to people, m: what is drawn of it with the front wheels turned and the body leaning up to 0.2 rad,
 // which is more than CARS says.
@@ -65,8 +68,9 @@ function edgeDistance(ring, x, z) {
 
 // config: { cars: [[kind, x, z, yaw], ...], noDrive, plainGround }. say(text) shows a message; hasKeys() is false on a
 // device with no keyboard; release() lets every held key go; people() gives the crowd (shared/crowd.js), or null while
-// there is none, and is asked each time, as the crowd comes after the start.
-export function createVehicles({ store, config, player, say = () => {}, hasKeys = () => true, release = () => {}, people = () => null, tileSize = TILE_SIZE }) {
+// there is none, and is asked each time, as the crowd comes after the start. traffic() is asked the same way and gives
+// the moving cars (shared/traffic.js: their circles() and occupied()), or null.
+export function createVehicles({ store, config, player, say = () => {}, hasKeys = () => true, release = () => {}, people = () => null, traffic = () => null, tileSize = TILE_SIZE }) {
   const env = driveEnv(store, { noDrive: config.noDrive, plain: config.plainGround, tileSize });
   env.person = (pose, from) => people()?.nearCar(pose, from) ?? false;
   // whether a walker on foot at (x, z) would be by another
@@ -80,6 +84,8 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
     const crowd = people(), { length, width } = CHECKED[kind], more = 2 * (BY - PEOPLE.carGap);
     return !!crowd && crowd.nearCar({ kind, x, y, z, yaw, length: length + more, width: width + more });
   };
+  // whether a moving car is within r of (x, z), or will be there in a moment
+  const taken = (x, z, r, y) => traffic()?.occupied(x, z, r, y) ?? false;
   const lawn = config.noDrive[0];
   const cars = config.cars.map(([kind, x, z, yaw]) => newCar(kind, x, store.heightAt(x, z), z, yaw));
   // of each car: whether it stands on its ground, the height to look for that from, and the circles it is solid as
@@ -120,6 +126,16 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
   const others = (i) => {
     const j = cars.findIndex((_, n) => n !== i);
     return j >= 0 && Math.abs(cars[j].y - cars[i].y) < SAME_LEVEL ? circles(j) : undefined;
+  };
+
+  // what the car sat in is pushed off, the other car and the traffic round it, in one list that is used again
+  const round = [];
+  const around = (i) => {
+    const car = cars[i], other = others(i), moving = traffic();
+    if (!moving) return other;
+    moving.circles(round, car.x, car.z, car.y);
+    if (other) for (let n = 0; n < other.length; n++) round.push(other[n]);
+    return round;
   };
 
   // A second of standing on its springs: the body takes the ground's height and tilt.
@@ -197,7 +213,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
   const standBeside = (i) => {
     const car = cars[i];
     const clear = (x, z) => {
-      if (store.inside(x, z, car.y) || byWalker(x, z, car.y)) return false;
+      if (store.inside(x, z, car.y) || byWalker(x, z, car.y) || taken(x, z, MOVE.RADIUS + DRIVE.doorClear, car.y)) return false;
       if (cars.some((c, n) => n !== i && Math.abs(c.y - car.y) < SAME_LEVEL && outOf(c, x, z, MOVE.RADIUS + DRIVE.doorClear))) return false;
       if (parkedAt(x, z, MOVE.RADIUS + DRIVE.doorClear, car.y)) return false;
       const [cx, cz] = resolveCircle(x, z, MOVE.RADIUS + DRIVE.doorClear, store.wallsNear(x, z, car.y), store.trunksNear(x, z));
@@ -220,8 +236,8 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
     // a pocket between the car and walls only where no door has better
     let spot = exitSpot(car, (x, z) => clear(x, z) && open(x, z)) ?? exitSpot(car, clear);
     if (!spot) {
-      const taken = (x, z) => store.inside(x, z, car.y) || byWalker(x, z, car.y) || outOf(car, x, z, MOVE.RADIUS) !== null || parkedAt(x, z, MOVE.RADIUS, car.y);
-      const [x, z] = recoverPoint(car.x, car.z, MOVE.RADIUS, { inside: taken, wallSets: store.wallsNear(car.x, car.z, car.y) });
+      const full = (x, z) => store.inside(x, z, car.y) || byWalker(x, z, car.y) || taken(x, z, MOVE.RADIUS, car.y) || outOf(car, x, z, MOVE.RADIUS) !== null || parkedAt(x, z, MOVE.RADIUS, car.y);
+      const [x, z] = recoverPoint(car.x, car.z, MOVE.RADIUS, { inside: full, wallSets: store.wallsNear(car.x, car.z, car.y) });
       spot = { x, z };
     }
     return { x: spot.x, y: car.y, z: spot.z, yaw: car.yaw };
@@ -242,7 +258,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
     }
     for (const a of offsets) {
       const cx = x + Math.sin(yaw) * a, cz = z - Math.cos(yaw) * a;
-      if (env.blocked(cx, cz, y, radius) !== null) return false;
+      if (env.blocked(cx, cz, y, radius) !== null || taken(cx, cz, radius + CORNER, y)) return false;
       const [px, pz] = push(grid, cx, cz, radius, other);
       if (Math.hypot(px - cx, pz - cz) > 1e-6) return false;
     }
@@ -396,7 +412,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
       if (active) {
         // the keys of the frame the player got in with were walking keys
         if (allowed('car', hold).drive && sat) {
-          env.others = others(last);
+          env.others = around(last);
           const throttle = leaving ? (Math.abs(active.u) > 0.5 ? -Math.sign(active.u) : 0) : intent.moveZ;
           stepCar(active, leaving ? { throttle } : { throttle, steer: intent.moveX, handbrake: intent.handbrake }, dt, env);
           report(leaving ? 0 : throttle, dt);
@@ -433,11 +449,17 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
       const i = indexOf(kind), spot = standBeside(i), car = cars[i];
       return { ...spot, yaw: Math.atan2(car.x - spot.x, spot.z - car.z) };
     },
-    // After a jump to (x, z): the car is set on the road nearest the arrival.
+    // After a jump to (x, z): the car is left near the arrival, out of every lane.
     bring(kind, x, z, yaw) {
-      const i = indexOf(kind), y = store.heightAt(x, z);
-      const spot = roadSpot(store.roadsNear(x, z), x, z, y, yaw, room(i, player.state, yaw));
-      if (!spot || Math.hypot(spot.x - x, spot.z - z) > BRING) { tell(LEFT_BEHIND); return false; }
+      const i = indexOf(kind), free = room(i, player.state, yaw), { offsets } = CARS[kind];
+      // on level ground beside its road, and not on the paving of a crossing
+      const level = (px, pz, facing, py) => offsets.every((a) => {
+        const cx = px + Math.sin(facing) * a, cz = pz - Math.cos(facing) * a;
+        return Math.abs(env.ground(cx, cz, py + DRIVE.rayUp).h - py) < STEP_OFF && store.roadAt(cx, cz, py + DRIVE.rayUp)?.kind !== 'junction';
+      });
+      const spot = kerbSpot({ edges: store.roadsNear(x, z), cover: store.coverAt, height: store.heightAt }, CARS[kind], x, z, yaw, BRING,
+        (px, pz, facing, py) => level(px, pz, facing, py) && free(px, pz, facing, py));
+      if (!spot) { tell(LEFT_BEHIND); return false; }
       setDown(i, spot.x, spot.y, spot.z, spot.yaw);
       stand(i);
       state[i].settled = true;

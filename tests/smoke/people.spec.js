@@ -19,7 +19,7 @@ function watch(page) {
 }
 
 // Started, as a player would have it, with the people there.
-async function boot(page, query = '?style=classic') {
+async function boot(page, query = '?style=classic&traffic=0') {
   await page.goto(`./${query}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.setDrawing(false));
@@ -168,7 +168,7 @@ test('a car driven at walkers stops for them and is never on one', async ({ page
 test('?people=0 asks for no graph, and nobody walks', async ({ page }) => {
   const asked = [];
   page.on('request', r => { if (r.url().includes('walk.graph')) asked.push(r.url()); });
-  await boot(page, '?style=classic&people=0');
+  await boot(page, '?style=classic&people=0&traffic=0');
   await at(page, DOWNTOWN);
   expect(await page.evaluate(() => window.__sim.people())).toMatchObject({ on: false, count: 0 });
   expect(asked).toEqual([]);
