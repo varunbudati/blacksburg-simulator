@@ -35,6 +35,8 @@ export default {
     signalPole: '#878e93', signalHead: '#25282a', signalPlate: '#141617', signalRim: '#c9a21e', lensOff: '#2b2f31',
     lampRed: '#ff3a2c', lampYellow: '#ffc414', lampGreen: '#27e38c', lampHand: '#ff7c14', lampWalk: '#f2f6ee',
     signRed: '#b21f2b', signWhite: '#f1efe8', signBack: '#9da3a7', stopPlate: '#1f5f99', stopRim: '#4a4f54',
+    // the street lamps downtown: the post, the frosted globe and its cap
+    lampPost: '#2d2f33', lampGlobe: '#e4e6e1', lampCap: '#999e9f',
     // character and interface only
     // the hand-built library, Squires and stadium: red brick, bare metal, goalpost yellow
     redBrick: '#9a5540', metal: '#b4b8bc', gold: '#d8b23a',

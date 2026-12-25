@@ -19,6 +19,10 @@ The map screen lists the town's places to eat under Food, by area, in both looks
 
 People walk the mapped paths and sidewalks of campus and downtown, in both looks. They keep to the right, wait at the kerb for a car or a walk light, stream from hall to hall every few minutes as when classes change, and step aside for you where there is room; where there is none they turn back. You cannot walk through them. A campus view has up to 60 of them (25 in Smooth quality), a house street a handful, and a street with no mapped walk has nobody. Where a path meets a building they fade in and out, with no door. They are nobody in particular: no names, no likeness, no marks. Add `?people=0` to the address to leave them out.
 
+## Street lamps
+
+Black lamps with pale globes line College Avenue and Main Street downtown, in both looks. They are solid: you and your car go round them.
+
 ## Traffic
 
 Cars of no make drive the streets round you: on the right, more on the main roads than among houses, going by the traffic lights and the stop and yield signs, and stopping for people and for you. A plain town bus goes round a loop and stands at its stops. None ever touches anyone, and they wait for as long as you stand or park in their way. The lights' timings are our own, not the town's. Add `?traffic=0` to the address to leave them out, lights and signs included.

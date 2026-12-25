@@ -332,3 +332,61 @@ test('driving away and back holds no more than before', async ({ page }) => {
   await at(-2400, 1600);
   expect(await at(600, -340)).toBeLessThanOrEqual(before + 5);
 });
+
+// A street lamp on College Avenue, and the way from it to its road.
+const LAMP_AT = [563.27, -306.1], ROADWARD = [-0.623, -0.782];
+const byLamp = m => [LAMP_AT[0] + ROADWARD[0] * m, LAMP_AT[1] + ROADWARD[1] * m];
+
+for (const look of ['classic', 'realistic']) {
+  test(`street lamps stand on College Avenue, ${look}`, async ({ page }) => {
+    const problems = watch(page);
+    await boot(page, look);
+    await page.evaluate(async ([x, z]) => {
+      window.__sim.setDrawing(false);
+      await window.__sim.teleport(x, z);
+      await window.__sim.settled();
+    }, byLamp(3));
+    await page.evaluate(() => window.__sim.step(2));
+    const lamps = await page.evaluate(() => window.__sim.lamps());
+    expect(lamps.n, 'lamps drawn').toBeGreaterThanOrEqual(6);
+    expect(lamps.triangles).toBeLessThanOrEqual(10_000);
+    expect(problems).toEqual([]);
+  });
+}
+
+test('walking at a street lamp stops you', async ({ page }) => {
+  await boot(page);
+  const nearest = await page.evaluate(async ([[x, z], [lx, lz]]) => {
+    const sim = window.__sim;
+    sim.setDrawing(false);
+    await sim.teleport(x, z);
+    await sim.settled();
+    const s = sim.state();
+    sim.look(Math.atan2(lx - s.x, -(lz - s.z)), 0);
+    sim.setIntent({ moveZ: 1 });
+    let best = Infinity;
+    for (let i = 0; i < 90; i++) {
+      sim.step(1, false);
+      const p = sim.state();
+      best = Math.min(best, Math.hypot(p.x - lx, p.z - lz));
+    }
+    sim.setIntent(null);
+    return best;
+  }, [byLamp(2), LAMP_AT]);
+  expect(nearest, 'got to it').toBeLessThan(0.75);
+  expect(nearest, 'and not into it').toBeGreaterThan(0.5); // your radius and the lamp's foot
+});
+
+test('a street lamp stops the pickup', async ({ page }) => {
+  const problems = watch(page);
+  await boot(page);
+  await page.evaluate(() => window.__sim.setDrawing(false));
+  await sitAt(page, [byLamp(6), LAMP_AT]);
+  const car = await hold(page, { moveZ: 1 }, 360);
+  // along the car from its middle to the lamp: its nose is 2.65 m ahead
+  const ahead = (LAMP_AT[0] - car.x) * Math.sin(car.yaw) - (LAMP_AT[1] - car.z) * Math.cos(car.yaw);
+  expect(ahead, 'drove up to it').toBeLessThan(3.6);
+  expect(ahead, 'and not through it').toBeGreaterThan(2.4);
+  expect(Math.abs(car.u)).toBeLessThan(0.5);
+  expect(problems).toEqual([]);
+});

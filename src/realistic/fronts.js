@@ -11,7 +11,7 @@ import { LEVEL, OUT, SIDE } from './batch.js';
 import { LAYER } from './rules.js';
 import { frame } from './parts.js';
 import style from '../styles/realistic.js';
-import theatre from './fronts-theatre.js';
+import theatre, { DOORWAY } from './fronts-theatre.js';
 
 const NEAR_EDGE = 0.6;                  // m an outline edge may lie off the wall an entry names
 const PLANE = 0.1;                      // m between two edges that are still one plane
@@ -391,6 +391,25 @@ function doorPlace(unit, parts, s0, s1) {
   if (!part) return null;
   const r = room(part.b - part.a);
   return { part, w, a: Math.max(part.a + r, Math.min(part.b - r - w, s - part.F.piece.s0 - w / 2)) };
+}
+
+// Where the doors of a front stand on the ground: [[x0, z0, x1, z1]], left to right as seen from the street. The theatre's
+// is its deep doorway.
+export function doorways(entry, rec) {
+  const line = frontLine(entry, rec);
+  if (!line) return [];
+  const faces = line.pieces.map((piece) => ({ piece, len: piece.len }));
+  const point = (p, s) => [p.lx + ((p.rx - p.lx) * s) / p.len, p.lz + ((p.rz - p.lz) * s) / p.len];
+  const across = (p, a, w) => [...point(p, a), ...point(p, a + w)];
+  if (entry.extras.includes('theatre')) {
+    const a = (line.len - DOORWAY) / 2, p = line.pieces.find((q) => a + DOORWAY / 2 <= q.s0 + q.len) ?? line.pieces.at(-1);
+    return [across(p, a - p.s0, DOORWAY)];
+  }
+  return layUnits(entry.units, faces, line.len).flatMap(({ unit, from, to }) => {
+    const parts = faces.map((F) => ({ F, a: Math.max(0, from - F.piece.s0), b: Math.min(F.len, to - F.piece.s0) })).filter(({ a, b }) => b - a > 1e-6);
+    const way = parts.length ? doorPlace(unit, parts, from, to) : null;
+    return way ? [across(way.part.F.piece, way.a, way.w)] : [];
+  });
 }
 
 // A stone base from a to b, 0.9 m high: its top runs with the pavement, in short lengths, not in level steps.

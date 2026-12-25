@@ -42,7 +42,7 @@ npm run bake -- --stage=all
 npm run check:data
 ```
 
-After a bake, run `npm run food` again: the places to eat are made apart from the bake.
+After a bake, run `npm run food` again: the places to eat are made apart from the bake. Run `npm run lamps` too: the street lamps downtown are placed behind the baked kerbs along the stretches in `tools/lamps.json`, and written to `src/shared/lamp-posts.js`. Change a stretch there, not the list.
 
 An override in `tools/overrides.json` changes one building, by its id:
 

@@ -1,13 +1,17 @@
 // solids.js: what the store answers to things that move: the trunks and parked cars near a point, the walls, trunks and
 // parked cars round a car in a grid, and the road surfaces and edges near a point. Pure: no DOM, no three.js. Part of the store.
+// The street lamps are among the trunks: whatever a trunk stops, a lamp stops. The mast poles of the lights stop you and
+// your car the same way, but the crowd (trunksWithin) is not told of them: many of its walks pass where they stand, and
+// a walk with something on its middle is closed.
 //
 // Which trunks are solid (clearTrunks) depends on the walls and paths round about, which arrive tile by tile: it is
 // worked out for a tile when first asked for, and again when one of the nine tiles round it arrives, leaves or gets
 // other walls. More walls only ever take trunks away, and a walker found inside one is pushed out.
 import { tileKey, TILE_SIZE } from '../shared/tilegrid.js';
-import { trunksOf, walkLines, clearTrunks, TRUNK } from '../shared/trunks.js';
+import { trunksOf, walkLines, clearTrunks, TRUNK, ROOM } from '../shared/trunks.js';
 import { makeGrid } from '../shared/car-walls.js';
 import { DRIVE } from '../shared/drive.js';
+import { LAMP, LAMPS } from '../shared/lamp-posts.js';
 
 const CELL = 8;          // the cells a tile's solid trunks are filed in
 const NEAR = 1;          // trunksNear answers for circles up to this radius at the point: a walker and its step
@@ -22,8 +26,29 @@ const UNDER = 2;
 const holds = (rail, y) => y >= rail.y0 - UNDER && y <= rail.y1;
 const NONE = new Float32Array(0);
 const cellKey = (i, j) => i * 100003 + j;
+const POLE = 0.27;       // m: the radius of a mast pole's foot, as street-signs.js draws it
 
-export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, heightAt, nearTiles, wallsNear, version }) {
+export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, heightAt, nearTiles, wallsNear, version, posts = LAMPS }) {
+  // [x, z, ...] as circle sets of radius r, by tile
+  const byTile = (xz, r) => {
+    const sets = new Map();
+    for (let i = 0; i < xz.length; i += 2) {
+      const key = tileKey(Math.floor(xz[i] / tileSize), Math.floor(xz[i + 1] / tileSize));
+      if (!sets.has(key)) sets.set(key, []);
+      sets.get(key).push(xz[i], xz[i + 1], r);
+    }
+    return sets;
+  };
+  // The lamps' places leave the room round them that a trunk must (tools/lib/lamps.mjs).
+  const lamps = byTile(posts, LAMP.foot);
+  // The mast poles stand as the tiles come: street-signs.js gives all there are, [x, z, ...], and those that leave room
+  // are solid. A tile whose poles are the same keeps its list, so that nothing is worked out again for it.
+  let poles = new Map();
+  const setPoles = (xz) => {
+    const next = byTile(xz, POLE);
+    for (const [key, set] of next) if (String(set) === String(poles.get(key))) next.set(key, poles.get(key));
+    poles = next;
+  };
   // The edge of the area, where walkers and cars stop: a wall to the trunks, so none holds anyone against it.
   const m = DRIVE.edgeMargin;
   const edge = Float32Array.of(
@@ -40,7 +65,7 @@ export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, height
   const cache = new WeakMap();  // tile data -> { version, near, walls, ranged, solid, cells }
   const trunksOfTile = (t) => {
     let c = cache.get(t);
-    if (!c) cache.set(t, (c = { version: -1, near: [], walls: [], ranged: [], solid: NONE, cells: new Map() }));
+    if (!c) cache.set(t, (c = { version: -1, near: [], walls: [], ranged: [], solid: NONE, all: NONE, cells: new Map() }));
     let stale = false;
     if (c.version !== version()) {
       c.version = version();
@@ -50,6 +75,8 @@ export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, height
       }
       stale ||= c.walls.length === 0;
     }
+    const mine = poles.get(tileKey(t.tx, t.tz));
+    if (c.poles !== mine) { c.poles = mine; stale = true; }
     for (let n = 0; n < 9; n++) {
       const other = c.near[n];
       if (c.walls[n] !== other?.walls || c.ranged[n] !== other?.ranged) { c.walls[n] = other?.walls; c.ranged[n] = other?.ranged; stale = true; }
@@ -59,20 +86,40 @@ export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, height
   };
 
   const clear = (t, c) => {
-    const own = rawOf(t).circles;
+    const own = rawOf(t).circles, standing = lamps.get(tileKey(t.tx, t.tz)) ?? NONE;
     c.cells.clear();
-    if (!own.length) { c.solid = NONE; return; }
-    const walls = [edge], lines = [], others = [];
-    for (const other of c.near) {
-      if (!other) continue;
-      if (other.walls) walls.push(other.walls);
-      for (const rail of other.ranged ?? []) walls.push(rail.walls); // at any height: a trunk is as solid on a deck
-      const r = rawOf(other);
-      lines.push(r.lines);
-      others.push(r.circles);
+    let trunks = NONE, masts = NONE;
+    if (own.length || c.poles) {
+      const walls = [edge], lines = [], others = [];
+      for (const other of c.near) {
+        if (!other) continue;
+        if (other.walls) walls.push(other.walls);
+        for (const rail of other.ranged ?? []) walls.push(rail.walls); // at any height: a trunk is as solid on a deck
+        const r = rawOf(other);
+        lines.push(r.lines);
+        others.push(r.circles);
+      }
+      if (own.length) trunks = clearTrunks(own, { walls, lines, others });
+      // a pole gives way to every trunk and lamp round about, never they to it
+      if (c.poles) masts = apart(clearTrunks(Float32Array.from(c.poles), { walls, lines }), [...others, ...c.near.map((o) => o && lamps.get(tileKey(o.tx, o.tz)))]);
     }
-    c.solid = clearTrunks(own, { walls, lines, others });
-    for (const [key, list] of fileCircles(c.solid)) c.cells.set(key, list);
+    c.solid = standing.length ? Float32Array.of(...trunks, ...standing) : trunks;
+    c.all = masts.length ? Float32Array.of(...c.solid, ...masts) : c.solid;
+    for (const [key, list] of fileCircles(c.all)) c.cells.set(key, list);
+  };
+
+  // those of `circles` with room to walk between each and every circle of `sets`
+  const apart = (circles, sets) => {
+    const out = [];
+    for (let k = 0; k < circles.length; k += 3) {
+      const [x, z, r] = circles.subarray(k, k + 3);
+      const close = sets.some((s) => {
+        for (let n = 0; n < (s?.length ?? 0); n += 3) if (Math.hypot(s[n] - x, s[n + 1] - z) - s[n + 2] - r < ROOM.wall) return true;
+        return false;
+      });
+      if (!close) out.push(x, z, r);
+    }
+    return Float32Array.from(out);
   };
 
   // A circle set by the cells a walker may meet each circle from.
@@ -135,7 +182,7 @@ export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, height
     return out;
   };
 
-  // The solid trunks that come within `reach` of a point, x, z, r each, into `out`.
+  // The solid trunks and lamps that come within `reach` of a point, x, z, r each, into `out`: what the crowd keeps off.
   const trunksWithin = (x, z, reach, out) => {
     const far = reach + TRUNK.max;
     for (let tx = Math.floor((x - far) / tileSize); tx <= Math.floor((x + far) / tileSize); tx++) {
@@ -228,14 +275,14 @@ export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, height
     const walls = wallsNear(x, z), near = nearTiles(x, z).tiles;
     parts.length = 0;
     for (let i = 0; i < near.length; i++) {
-      parts.push(near[i], walls[i], trunksOfTile(near[i]).solid, near[i].roadSurface, near[i].parked);
+      parts.push(near[i], walls[i], trunksOfTile(near[i]).all, near[i].roadSurface, near[i].parked);
       for (const rail of near[i].ranged ?? []) if (holds(rail, y)) parts.push(rail.walls);
     }
     for (let i = 0; i < kept.length; i++) if (same(kept[i].parts)) return kept[i].grid;
     const wallSets = [], circles = [], boxes = [];
     for (let i = 0; i < near.length; i++) {
       wallSets.push(walls[i]);
-      circles.push(trunksOfTile(near[i]).solid);
+      circles.push(trunksOfTile(near[i]).all);
       if (near[i].parked) boxes.push(near[i].parked);
       for (const rail of near[i].ranged ?? []) if (holds(rail, y)) wallSets.push(rail.walls);
     }
@@ -246,5 +293,5 @@ export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, height
     return grid;
   };
 
-  return { trunksNear, trunksWithin, parkedNear, parkedWithin, solidsNear, roadsNear, roadAt };
+  return { setPoles, trunksNear, trunksWithin, parkedNear, parkedWithin, solidsNear, roadsNear, roadAt };
 }

@@ -34,6 +34,7 @@
 //                               setIntent drives: moveZ throttle, moveX steer, handbrake; use and reset act as E and R
 //                               when they turn on
 //   __sim.parked()              how many parked cars are drawn
+//   __sim.lamps()               { n, triangles } of the street lamps drawn
 //   __sim.people()              { on, count, target, ms, list: [{ x, y, z, yaw, v, state, edge }] }: the people walking;
 //                               ms is what their step costs a frame, state as in shared/people-look.js
 //   __sim.setPeople(on)         takes them out or brings them back; resolves when they are there
@@ -47,13 +48,13 @@
 //   __sim.classChange()         the people start a class change now: they stream from hall door to hall door
 //   __sim.setTraffic(on)        takes them away, or brings them (with ?traffic=0 their files are asked for then)
 // stats().trees is the number of tree instances in the full-detail tiles that are built right now.
-export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked, people, setPeople, traffic, setTraffic, classChange }) {
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked, lamps, people, setPeople, traffic, setTraffic, classChange }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
 
   window.__sim = {
-    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked, people, setPeople, traffic, setTraffic, classChange,
+    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked, lamps, people, setPeople, traffic, setTraffic, classChange,
     stats() {
       const { render: r, memory: m } = renderer.info;
       return {

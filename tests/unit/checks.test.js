@@ -225,6 +225,11 @@ test('check:data fails when a path is put back on the plain lawn', () => {
   fails('check-data.mjs', ['public/data/t/-1_-1.json'], (f) => json(f, (t) => { t.p.push({ k: 'walk', w: 1.8, pts: [1900, 1800, 1920, 1820] }); }), /-1_-1\.json path \d+ is on the plain ground/);
 });
 
+test('check:data fails when a street lamp is put on kept ground', () => {
+  // the same spot as the path above
+  fails('check-data.mjs', ['src/shared/lamp-posts.js'], (f) => writeFileSync(f, readFileSync(f, 'utf8').replace('Float32Array.of(', 'Float32Array.of(-67, -76,')), /street lamp at -67\.00, -76\.00 is on kept ground/);
+});
+
 test('check:data fails on a stray tile file', () => {
   fails('check-data.mjs', ['public/data/t/99_99.json'], (f) => writeFileSync(f, '{}'), /stray file t\/99_99\.json/);
 });
