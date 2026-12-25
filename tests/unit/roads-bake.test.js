@@ -170,6 +170,20 @@ test('College and Main is one polygon', () => {
   assert.equal(here[0].polys.filter((p) => !p.fill).length, 1);
 });
 
+test('Main Street stays on its ground where its two carriageways come together', () => {
+  const { cut, out } = built('college-main');
+  // The two part just above College Avenue and are made level with each other there. That must not tilt the rest of
+  // either: the roads that carry on from them, and their own ends, lie on the ground.
+  for (const way of [622422657, 622422660]) {
+    for (const { line } of out.net.edges.filter((e) => e.way === way)) {
+      for (let i = 0; i < line.n; i++) {
+        const off = line.y[i] - cut.grid.at(line.x[i], line.z[i]);
+        assert.ok(Math.abs(off) < 0.3, `${off.toFixed(2)} m off the ground at ${line.x[i].toFixed(0)},${line.z[i].toFixed(0)}`);
+      }
+    }
+  }
+});
+
 test('no ground over the road or a junction', () => {
   for (const name of ['highland-circle', 'college-main', 'prices-fork-460']) {
     const { out } = built(name);

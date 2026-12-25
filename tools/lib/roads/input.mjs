@@ -1,25 +1,12 @@
 // input.mjs: what the road build is handed from the map, and what the rest of the bake takes back from it. Bake only.
 import { FLAG, WALK_FLAG, netToRoads, offsetPoint, project, roadSurface, walkSection } from '../../../src/shared/road.js';
 import { pointInRings, simplifyDP } from '../../../src/shared/poly.js';
-import memorial, { toLocal, toWorld as memorialAt } from '../../../src/landmarks/war-memorial.js';
 import { buildRoads } from './index.mjs';
 import { keepsPlain } from '../classify.mjs';
+import { protectOf } from './protect.mjs';
 
 const BURRUSS = 'Burruss Hall';
-export const PROTECT = { burruss: 10, memorial: 4 }; // metres round each that the ground never moves
 const SHORTEST_PIECE = 1; // metres of a footway left over beside a walk that are not worth drawing
-
-// The ground that never moves: round Burruss Hall's outline, and under the War Memorial's layout.
-export function protectOf(burruss = []) {
-  const rings = memorial.collision({ heightAt: () => 0 }).map((r) => r.ring ?? r);
-  const local = rings.flatMap((ring) => { const out = []; for (let i = 0; i < ring.length; i += 2) out.push(toLocal(ring[i], ring[i + 1])); return out; });
-  const span = (k) => [Math.min(...local.map((p) => p[k])), Math.max(...local.map((p) => p[k]))];
-  const [a0, a1] = span(0), [b0, b1] = span(1);
-  return [
-    ...burruss.map((ring) => ({ ring, pad: PROTECT.burruss })),
-    { ring: [[a0, b0], [a1, b0], [a1, b1], [a0, b1]].flatMap(([a, b]) => memorialAt(a, b)), pad: PROTECT.memorial },
-  ];
-}
 
 // The 2 m grid between its samples, in metres above the origin. g: the grid's rectangle and size.
 export function gridGround(samples, g, originElevM) {

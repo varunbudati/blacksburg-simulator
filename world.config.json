@@ -18,7 +18,7 @@
     "w54789413", "w54789430", "w54789469", "w54789503", "w54789563", "w54789588", "w54789666", "w54790203",
     "w54790358", "w54790384", "w54790404", "w54791027", "w54792056", "w54792102"
   ],
-  "expect": { "heights": [-140, 245], "buildings": [10000, 12300], "roofs": [9600, 11800], "named": 475, "paths": 11600, "areas": 3900, "trees": [190000, 233000], "overviewPaths": 7200, "overviewAreas": 1900, "osmBuildings": 10000, "tiles": 1078, "crossingNodes": 1000, "roadKm": [600, 950], "fallbacks": 30, "groundOverJunction": 18, "feetOverGround": 270, "steps": { "road": 35, "walk": 14, "junction": 60 }, "skirtsAtLimit": 290, "bareRoad": 35, "roadSteps": 30, "lotSteps": 25 },
+  "expect": { "heights": [-140, 245], "buildings": [10000, 12300], "roofs": [9600, 11800], "named": 475, "paths": 11600, "areas": 3900, "trees": [265000, 295000], "plainTrees": 8, "overviewPaths": 7200, "overviewAreas": 1900, "osmBuildings": 10000, "tiles": 1078, "crossingNodes": 1000, "roadKm": [600, 950], "fallbacks": 30, "groundOverJunction": 18, "feetOverGround": 270, "steps": { "road": 35, "walk": 14, "junction": 60 }, "skirtsAtLimit": 290, "bareRoad": 35, "roadSteps": 30, "lotSteps": 25 },
   "campus": [-600, -660, 330, -660, 400, -300, 520, 0, 520, 250, 440, 500, 440, 900, 500, 1280, -1024, 1280, -1024, -400, -600, -400],
   "noRoof": ["r1074686", "w49151374", "r2417911", "r19275724"],
   "farBoxes": {
@@ -51,6 +51,12 @@
       [275, -103, 21.5, 8.5, 2.8501, 4.75, 30]
     ]
   },
+  "noTrees": [
+    [271.5, 792, 272.5, 783, 279, 770, 295, 765, 297, 769, 289, 792, 286, 813, 267.8, 813, 269, 800]
+  ],
+  "keptLawns": [
+    [-142, -103.5, -90, -142.5, -43, -111.5, -104.5, -63]
+  ],
   "plainGround": [
     [-104.5, -44.5, -77, -81, -66, -91.5, -27, -115, -22, -111, -40, -70, -65, -55, -99, -41]
   ]

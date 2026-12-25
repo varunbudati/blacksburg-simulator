@@ -47,6 +47,21 @@ test('every level has a trunk from the ground, marked as bark', () => {
   }
 });
 
+test('a near trunk is no thicker than 1/60 of the height in radius above its flare', () => {
+  for (const detail of DETAILS) for (const s of SHAPES) {
+    const g = treeShape(s, 0, detail), ring = [];
+    // the first ring of bark above the ground: where the flare ends
+    for (let i = 0; i < g.tint.length; i++) {
+      const y = g.position[3 * i + 1];
+      if (g.tint[i] === 0 && y > 0.02 && y < 0.05) ring.push([g.position[3 * i], g.position[3 * i + 2]]);
+    }
+    const sides = ring.slice(1); // the first corner is there twice
+    const middle = [0, 1].map(k => sides.reduce((sum, p) => sum + p[k], 0) / sides.length);
+    const radius = Math.max(...sides.map(p => Math.hypot(p[0] - middle[0], p[1] - middle[1])));
+    assert.ok(radius > 0.008 && radius <= 1 / 60, `shape ${s}: ${radius}`);
+  }
+});
+
 test('levels share height and width within 8%', () => {
   for (const detail of DETAILS) for (const s of SHAPES) {
     const near = extent(treeShape(s, 0, detail));

@@ -55,7 +55,7 @@ const bboxOf = (f) => {
 };
 
 // Uniform grid of segments, each with the distance within which a point is blocked.
-function segmentIndex(segs) {
+export function segmentIndex(segs) {
   const cells = new Map();
   for (const s of segs) {
     const i0 = Math.floor((Math.min(s.ax, s.bx) - s.r) / INDEX_CELL), i1 = Math.floor((Math.max(s.ax, s.bx) + s.r) / INDEX_CELL);

@@ -128,7 +128,7 @@ The map is made from public data and rules, not surveyed. Where the laser scan c
 
 Road and lane widths, kerbs, markings and bridge heights are estimates from the map's tags and rules, the ground beside a road is reshaped to meet it, and some road edges and junctions have small gaps or steps.
 
-Trees are the ones on the map, moved or left out where they would stand on a road or block a walk, with more scattered through the woods: at most 1,200 in a tile on campus and 400 elsewhere.
+Trees are the ones on the map, moved or left out where they would stand on a road or block a walk; those the January 2018 laser scan shows, with their measured heights; and more scattered through the mapped woods: at most 1,200 in a tile on campus and 400 elsewhere. Where a mapped and a scanned tree are within 5 m, only the mapped one is kept; within 3 m it takes the scanned height. The scan was read mainly round buildings and on campus, so trees elsewhere are often missing, and crown widths are not taken from it.
 
 ### Buildings
 

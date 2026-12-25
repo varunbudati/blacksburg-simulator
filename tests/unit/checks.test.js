@@ -17,7 +17,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const copy = mkdtempSync(join(tmpdir(), 'bs-checks-'));
 after(() => rmSync(copy, { recursive: true, force: true }));
 for (const p of ['tools/lib', 'tools/check-data.mjs', 'tools/check-budget.mjs', 'tools/check-dist.mjs', 'tools/overrides.json',
-  'src/shared', 'world.config.json', 'package.json']
+  'src/shared', 'src/landmarks', 'world.config.json', 'package.json']
   .filter((f) => existsSync(join(root, f)))) cpSync(join(root, p), join(copy, p), { recursive: true });
 smallTown();
 cpSync(join(copy, 'public/data'), join(copy, 'dist/data'), { recursive: true });
@@ -334,6 +334,17 @@ test('check:data fails on a tiny shed as tall as a tree', () => {
 
 // The streets of a tile, narrow enough to have no median: in its road records, or among its paths.
 const streets = (t) => [...t.p, ...(t.r ? roadPaths(t.r) : [])].filter((p) => p.k === 'road' && p.w <= 8);
+
+test('check:data fails when trees are added on ground that is kept plain', () => {
+  const [ring] = JSON.parse(readFileSync(join(copy, 'world.config.json'), 'utf8')).keptLawns;
+  const x = (ring[0] + ring[2] + ring[4] + ring[6]) / 4, z = (ring[1] + ring[3] + ring[5] + ring[7]) / 4;
+  const tx = Math.floor(x / 256), tz = Math.floor(z / 256);
+  const at = [Math.round((x - tx * 256) * 10), Math.round((z - tz * 256) * 10), 9, 0];
+  fails('check-data.mjs', [`public/data/t/${tx}_${tz}.json`, 'public/data/manifest.json'], (tile, manifest) => {
+    json(tile, (t) => { for (let n = 0; n < 9; n++) t.t.push(...at); });
+    json(manifest, (m) => { m.tiles[`${tx}_${tz}`].t += 9; });
+  }, /trees on or near ground that is kept plain, expected at most/);
+});
 
 test('check:data fails on a tree in the middle of a street', () => {
   const key = bakedKeys(JSON.parse(readFileSync(join(copy, 'world.config.json'), 'utf8')))

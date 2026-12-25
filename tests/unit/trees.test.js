@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { buildTileTrees, treesLayer, treeGeometry } from '../../src/world/trees.js';
+import { buildTileTrees, treePlace, treesLayer, treeGeometry } from '../../src/world/trees.js';
 import { palette } from '../../src/world/look.js';
 
 const flat = (x, z) => 0.01 * x + 0.02 * z; // a slope: a tree that ignored the ground would be caught
@@ -131,9 +131,18 @@ test('each mesh bounding sphere holds every instance, so tiles are culled as a u
   }
 });
 
+test('a tall tree is slender: over 14 m the width grows half as fast as the height', () => {
+  const at = (h, kind) => treePlace([700, 900, h, kind], 0, 0, 0);
+  for (const kind of [0, 1]) {
+    const share = at(14, kind).wide / 14;
+    for (const [h, wide] of [[7, 7], [10, 10], [14, 14], [20, 17], [30, 22]]) assert.ok(Math.abs(at(h, kind).wide - wide * share) < 1e-9, `${h} m, kind ${kind}`);
+    assert.ok(Math.abs(at(30, kind).tall / at(14, kind).tall - 30 / 14) < 1e-9);
+  }
+});
+
 // the Realistic look reads the same places (treePlace): Classic's matrices and colours must not move by it
 test('Classic places its trees as before', () => {
-  for (const [tx, tz, count, hash] of [[0, 0, 125, 'c206555b6616d427c2cba2db5f650a314911b2db'], [-3, 2, 55, 'e2cf7449cab6a931fac8dff7f850b9d1f300bf1b']]) {
+  for (const [tx, tz, count, hash] of [[0, 0, 182, 'fce999ad776fa432d340e7eb036580079232d2c9'], [-3, 2, 127, 'b20f7945497abcab143b868b0ed8e2c45a9a0c9e']]) {
     const json = JSON.parse(readFileSync(new URL(`../../public/data/t/${tx}_${tz}.json`, import.meta.url)));
     const g = buildTileTrees({ tx, tz, json }, flat), sha = createHash('sha1');
     for (const m of meshes(g)) for (const a of [m.instanceMatrix.array, m.instanceColor.array]) sha.update(Array.from(a, v => v.toFixed(3)).join());
