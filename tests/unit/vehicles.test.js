@@ -8,6 +8,7 @@ import { CARS, DRIVE } from '../../src/shared/drive.js';
 import { outOfBox } from '../../src/shared/car-walls.js';
 import { createVehicles, allowed, HINT, HINT_TOUCH } from '../../src/vehicles.js';
 import { markSpot } from '../../src/ui/minimap.js';
+import { stillWalkers } from './still-walkers.js';
 
 // Four by one tiles of flat ground at 1 m: x from -256 to 768, z from 0 to 256. A street along z = 100 over tiles
 // -1_0 to 1_0, a deck 6 m up over it between x 40 and 60, and an area no car goes into north of the street.
@@ -31,7 +32,7 @@ const tile = (tx, streets = true) => {
 };
 
 // cars: the pickup on the street at x 0 facing east, the small car at x -100. The walker starts beside the pickup.
-function world({ cars = [['pickup', 0, 102, Math.PI / 2], ['small', -100, 102, Math.PI / 2]], keys = true, at = [0, 104.5], streets = true } = {}) {
+function world({ cars = [['pickup', 0, 102, Math.PI / 2], ['small', -100, 102, Math.PI / 2]], keys = true, at = [0, 104.5], streets = true, people } = {}) {
   const store = makeStore(manifest, farPack());
   for (const tx of [-1, 0, 1, 2]) store.addTile(`${tx}_0`, tile(tx, streets));
   let car = null;
@@ -46,6 +47,7 @@ function world({ cars = [['pickup', 0, 102, Math.PI / 2], ['small', -100, 102, M
   const vehicles = createVehicles({
     store, config: { cars, noDrive: [LAWN], plainGround: [] }, player,
     say: (m) => said.push(m), hasKeys: () => keys, release: () => released++,
+    ...(people && { people }),
   });
   car = vehicles;
   const intent = (over = {}) => ({ moveX: 0, moveZ: 0, run: false, lookYaw: 0, lookPitch: 0, handbrake: false, useCount: 0, resetCount: 0, ...over });
@@ -496,4 +498,70 @@ test('a front wheel that kept ground held straighter turns out again only gradua
   assert.equal(vehicles.wheelAngle(away, 1 / 60), car.steer);
   assert.equal(vehicles.wheelAngle({ ...away, steer: DRIVE.lock }, 1 / 60), DRIVE.lock, 'a wheel nothing held follows the steering');
   assert.equal(vehicles.wheelAngle(car, 1 / 60), held, 'and it comes in at once');
+});
+
+// ---- people
+const walkers = (at) => stillWalkers(at, 1); // the ground of this place is at 1 m
+const off = (car, [x, z]) => {
+  const hx = Math.sin(car.yaw), hz = -Math.cos(car.yaw), rx = x - car.x, rz = z - car.z;
+  return Math.max(Math.abs(rx * hx + rz * hz) - car.length / 2, Math.abs(rz * hx - rx * hz) - car.width / 2);
+};
+
+test('the crowd is asked anew each time, as it comes after the start', () => {
+  let crowd = null;
+  const w = world({ people: () => crowd });
+  w.press('use');
+  crowd = walkers([[12, 102]]);
+  w.run(360, { moveZ: 1 });
+  assert.ok(off(pickup(w), [12, 102]) > 0.45 - 1e-3, `${pickup(w).x}`);
+  assert.ok(pickup(w).x > 6, 'it came up to them');
+  assert.deepEqual(w.said, [], 'nothing is said of a person');
+  crowd = null;
+  w.run(120, { moveZ: 1 });
+  assert.ok(pickup(w).x > 12, 'and goes on once they are gone');
+});
+
+test('held by a person it says nothing and asks for no reset', () => {
+  const w = world({ people: () => walkers([[5, 102]]) });
+  w.press('use');
+  w.run(600, { moveZ: 1 });
+  assert.ok(Math.abs(pickup(w).u) < 0.01);
+  assert.deepEqual(w.said, []);
+});
+
+test('getting out, the driver is not put on or by a walker', () => {
+  const free = world();
+  free.press('use');
+  free.press('use');
+  const { x, z } = free.player.state;
+  const at = [[x + 0.6, z]];
+  const w = world({ people: () => walkers(at) });
+  w.press('use');
+  w.press('use');
+  assert.equal(w.vehicles.mode, 'foot');
+  assert.ok(Math.hypot(w.player.state.x - at[0][0], w.player.state.z - at[0][1]) >= 1 - 1e-6, `${w.player.state.x}, ${w.player.state.z}`);
+});
+
+test('R does not set the car on or by a walker', () => {
+  const free = world();
+  free.press('use');
+  free.press('reset');
+  const spot = { ...pickup(free) };
+  // one in the lane just ahead of where it would have been set: clear of the car and its gap, within 1 m of it
+  const at = [[spot.x + Math.sin(spot.yaw) * 3.5, spot.z - Math.cos(spot.yaw) * 3.5]];
+  const w = world({ people: () => walkers(at) });
+  w.press('use');
+  w.press('reset');
+  assert.ok(off(pickup(w), at[0]) > 1 - 1e-3, `${off(pickup(w), at[0])} m, at ${pickup(w).x}`);
+});
+
+test('a car is not brought onto or by a walker', () => {
+  const free = world();
+  assert.ok(free.vehicles.bring('small', 200, 100, Math.PI / 2));
+  const spot = { ...small(free) };
+  const at = [[spot.x, spot.z]];
+  const w = world({ people: () => walkers(at) });
+  assert.ok(w.vehicles.bring('small', 200, 100, Math.PI / 2));
+  assert.ok(off(small(w), at[0]) > 1 - 1e-3, `${off(small(w), at[0])} m`);
+  assert.equal(w.vehicles.put('small', spot.x, spot.z, spot.yaw), false);
 });

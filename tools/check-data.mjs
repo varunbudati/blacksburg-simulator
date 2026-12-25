@@ -13,6 +13,7 @@ import { PHOTOS, webpSize } from '../src/shared/photofiles.js';
 import { protectOf } from './lib/roads/protect.mjs';
 import { segmentIndex } from './lib/scatter.mjs';
 import { G, config } from './lib/terrain.mjs';
+import { decodeWalk } from '../src/shared/walk-graph.js';
 
 const DATA = fileURLToPath(new URL('../public/data/', import.meta.url));
 const problems = [];
@@ -293,6 +294,19 @@ if (existsSync(`${DATA}overview.json`)) {
   if (areas.length < expect.overviewAreas) fail(`overview.json has ${areas.length} areas, expected at least ${count(expect.overviewAreas)}`);
   checkPaths('overview.json', paths);
 } else fail('overview.json is missing');
+
+// the graph of the walks, where there is one (the unit tests want it): it reads, it is not too big, and none of it is on the plain ground
+if (existsSync(`${DATA}walk.graph.json`)) {
+  const size = statSync(`${DATA}walk.graph.json`).size;
+  if (size >= 1.5 * 1024 * 1024) fail(`walk.graph.json is ${size} bytes, over the 1.5 MB limit`);
+  try {
+    for (const { pts } of decodeWalk(JSON.parse(readFileSync(`${DATA}walk.graph.json`, 'utf8'))).edges) {
+      let on = false;
+      for (let i = 0; i < pts.length; i += 3) on ||= (config.plainGround ?? []).some((ring) => pointInRing(ring, pts[i], pts[i + 2]));
+      if (on) { fail('walk.graph.json has a point on the plain ground'); break; }
+    }
+  } catch (e) { fail(`walk.graph.json cannot be read: ${e.message}`); }
+}
 
 if (existsSync(`${DATA}far.bin`)) {
   const { arrays } = readPack(readFileSync(`${DATA}far.bin`));

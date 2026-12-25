@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { PROFILES, pickProfile, resolveProfile, pixelRatio, nextRenderScale, createScaler } from '../../src/quality.js';
 
 test('profiles', () => {
-  assert.deepEqual(PROFILES.smooth, { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, townPx: 2048, parkedCars: 150, parkedPerTile: 60, antialias: false });
-  assert.deepEqual(PROFILES.detailed, { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, townPx: 4096, parkedCars: 300, parkedPerTile: 120, antialias: true });
+  assert.deepEqual(PROFILES.smooth, { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, townPx: 2048, parkedCars: 150, parkedPerTile: 60, antialias: false, people: 25, near: 4, mid: 8 });
+  assert.deepEqual(PROFILES.detailed, { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, townPx: 4096, parkedCars: 300, parkedPerTile: 120, antialias: true, people: 60, near: 12, mid: 20 });
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 412 }), 'smooth');
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 1024 }), 'detailed');
   assert.equal(pickProfile({ coarsePointer: true, minScreen: 900 }), 'detailed');
@@ -13,6 +13,12 @@ test('profiles', () => {
   assert.equal(resolveProfile('detailed', { coarsePointer: true, minScreen: 412 }), 'detailed');
   assert.equal(resolveProfile('auto', { coarsePointer: false, minScreen: 1440 }), 'detailed');
   assert.equal(resolveProfile('auto', { coarsePointer: true, minScreen: 412 }), 'smooth');
+});
+
+test('quality gives each profile its numbers', () => {
+  const people = ({ people, near, mid }) => ({ people, near, mid });
+  assert.deepEqual(people(PROFILES.detailed), { people: 60, near: 12, mid: 20 });
+  assert.deepEqual(people(PROFILES.smooth), { people: 25, near: 4, mid: 8 });
 });
 
 test('the pixel cap limits the drawing buffer', () => {

@@ -20,8 +20,9 @@ function watch(page) {
 }
 
 // Started, as a player would have it: behind the start panel the cars are held still.
-async function boot(page, look = 'classic') {
-  await page.goto(`./?style=${look}`);
+// Nobody walks in these (?people=0), but in the tests that hold a budget: they give ''.
+async function boot(page, look = 'classic', people = '&people=0') {
+  await page.goto(`./?style=${look}${people}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await page.click('#start');
@@ -93,9 +94,10 @@ const press = (page, key) => page.evaluate(key => {
 // on while tiles load, so two looks can be many metres apart.
 const jump = seen => Math.max(...seen.slice(1).map((s, i) => Math.abs(s.y - seen[i].y) - 0.12 * Math.hypot(s.x - seen[i].x, s.z - seen[i].z)));
 
+// 200 m of it, up to the sharp bend at its end: a driver who aims 11 m ahead cuts that corner over the grass.
 const DRILLFIELD_DRIVE = [
   [76.3, 85.9], [88.1, 75.1], [99.8, 64.3], [111.6, 53.6], [123.2, 42.7], [134.2, 31.1], [145.4, 19.8], [156.6, 8.5],
-  [167.8, -2.9], [178.2, -16.1], [187.2, -28.8], [196.2, -41.4], [210.9, -48.2], [226.1, -48.4], [237, -56.3], [240.1, -68.4],
+  [167.8, -2.9], [178.2, -16.1], [187.2, -28.8], [196.2, -41.4], [210.9, -48.2], [226.1, -48.4],
 ];
 
 test('in a car, Space presses Reload after the graphics context is lost', async ({ page }) => {
@@ -289,7 +291,7 @@ test('a building stops it', async ({ page }) => {
 for (const look of ['classic', 'realistic']) {
   test(`budgets hold while driving downtown, ${look}`, async ({ page }) => {
     const problems = watch(page);
-    await boot(page, look);
+    await boot(page, look, '');
     await sitAt(page, [[610, -337], [597.6, -353]], 'small'); // on Main Street
     await hold(page, { moveZ: 1 }, 240);
     const stats = await page.evaluate(() => { window.__sim.step(2); return window.__sim.stats(); }); // with every tile there

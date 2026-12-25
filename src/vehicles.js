@@ -7,6 +7,7 @@ import { push, outOfBox } from './shared/car-walls.js';
 import { resolveCircle, recoverPoint } from './shared/collide.js';
 import { pointInRing } from './shared/poly.js';
 import { MOVE } from './shared/move.js';
+import { PEOPLE } from './shared/crowd.js';
 import { tileKey, TILE_SIZE } from './shared/tilegrid.js';
 import { createDriveCamera, driveDeps } from './player/drive-camera.js';
 
@@ -31,6 +32,12 @@ const SAME_LEVEL = 2.5; // m: a car higher or lower than this is over or under t
 const WHEEL_BACK = 1;    // rad/s: how fast a front wheel that kept ground held straighter is drawn turning out again
 const NEAR_BODY = 0.02; // m a walker may be into a car or a wall where the two leave no room for him
 const AWAY = 2;         // m a driver who got out can walk straight on in some direction
+const BY = 1;           // m from a walker that no driver is set down, nor a car
+
+// What each car is to people, m: what is drawn of it with the front wheels turned and the body leaning up to 0.2 rad,
+// which is more than CARS says.
+export const CHECKED = { pickup: { length: 5.64, width: 2.46 }, small: { length: 4.48, width: 2.2 } };
+const newCar = (kind, x, y, z, yaw) => Object.assign(createCar(kind, x, y, z, yaw), CHECKED[kind]);
 
 // What the keys may do, by where the player is ('foot' or 'car') and what holds the game: null, 'map', 'travel',
 // 'loading', 'unstarted' or 'error'.
@@ -57,11 +64,24 @@ function edgeDistance(ring, x, z) {
 }
 
 // config: { cars: [[kind, x, z, yaw], ...], noDrive, plainGround }. say(text) shows a message; hasKeys() is false on a
-// device with no keyboard; release() lets every held key go.
-export function createVehicles({ store, config, player, say = () => {}, hasKeys = () => true, release = () => {}, tileSize = TILE_SIZE }) {
+// device with no keyboard; release() lets every held key go; people() gives the crowd (shared/crowd.js), or null while
+// there is none, and is asked each time, as the crowd comes after the start.
+export function createVehicles({ store, config, player, say = () => {}, hasKeys = () => true, release = () => {}, people = () => null, tileSize = TILE_SIZE }) {
   const env = driveEnv(store, { noDrive: config.noDrive, plain: config.plainGround, tileSize });
+  env.person = (pose, from) => people()?.nearCar(pose, from) ?? false;
+  // whether a walker on foot at (x, z) would be by another
+  const byWalker = (x, z, y) => {
+    const at = people()?.circles(x, z, y) ?? [];
+    for (let i = 0; i < at.length; i += 3) if (Math.hypot(at[i] - x, at[i + 1] - z) < BY) return true;
+    return false;
+  };
+  // whether a car set down at (x, z, yaw) would have someone within BY of it
+  const crowded = (kind, x, y, z, yaw) => {
+    const crowd = people(), { length, width } = CHECKED[kind], more = 2 * (BY - PEOPLE.carGap);
+    return !!crowd && crowd.nearCar({ kind, x, y, z, yaw, length: length + more, width: width + more });
+  };
   const lawn = config.noDrive[0];
-  const cars = config.cars.map(([kind, x, z, yaw]) => createCar(kind, x, store.heightAt(x, z), z, yaw));
+  const cars = config.cars.map(([kind, x, z, yaw]) => newCar(kind, x, store.heightAt(x, z), z, yaw));
   // of each car: whether it stands on its ground, the height to look for that from, and the circles it is solid as
   const state = cars.map(() => ({ settled: false, from: Infinity, circles: new Float32Array(9) }));
   const driver = createDriveCamera();
@@ -112,7 +132,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
     car.braking = car.reversing = false;
   };
   const setDown = (i, x, y, z, yaw) => {
-    cars[i] = createCar(cars[i].kind, x, y, z, yaw);
+    cars[i] = newCar(cars[i].kind, x, y, z, yaw);
     state[i].settled = false;
     state[i].from = y + DRIVE.rayUp;
     if (active === null || last !== i) return;
@@ -177,7 +197,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
   const standBeside = (i) => {
     const car = cars[i];
     const clear = (x, z) => {
-      if (store.inside(x, z, car.y)) return false;
+      if (store.inside(x, z, car.y) || byWalker(x, z, car.y)) return false;
       if (cars.some((c, n) => n !== i && Math.abs(c.y - car.y) < SAME_LEVEL && outOf(c, x, z, MOVE.RADIUS + DRIVE.doorClear))) return false;
       if (parkedAt(x, z, MOVE.RADIUS + DRIVE.doorClear, car.y)) return false;
       const [cx, cz] = resolveCircle(x, z, MOVE.RADIUS + DRIVE.doorClear, store.wallsNear(x, z, car.y), store.trunksNear(x, z));
@@ -200,7 +220,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
     // a pocket between the car and walls only where no door has better
     let spot = exitSpot(car, (x, z) => clear(x, z) && open(x, z)) ?? exitSpot(car, clear);
     if (!spot) {
-      const taken = (x, z) => store.inside(x, z, car.y) || outOf(car, x, z, MOVE.RADIUS) !== null || parkedAt(x, z, MOVE.RADIUS, car.y);
+      const taken = (x, z) => store.inside(x, z, car.y) || byWalker(x, z, car.y) || outOf(car, x, z, MOVE.RADIUS) !== null || parkedAt(x, z, MOVE.RADIUS, car.y);
       const [x, z] = recoverPoint(car.x, car.z, MOVE.RADIUS, { inside: taken, wallSets: store.wallsNear(car.x, car.z, car.y) });
       spot = { x, z };
     }
@@ -214,6 +234,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
     const { length, width } = CARS[cars[i].kind];
     if (keep && outOfBox(keep.x, keep.z, MOVE.RADIUS + DRIVE.doorClear, x, z, yaw, length / 2, width / 2)) return false;
     if (env.ringed(x, z, yaw, CARS[cars[i].kind]) || env.over(x, z, yaw, y, CARS[cars[i].kind])) return false;
+    if (crowded(cars[i].kind, x, y, z, yaw)) return false;
     if (facing !== undefined) {
       for (let d = 0; d <= BEHIND; d += 0.5) {
         if (outOfBox(keep.x - Math.sin(facing) * d, keep.z + Math.cos(facing) * d, 0.5, x, z, yaw, length / 2, width / 2)) return false;
@@ -330,7 +351,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
       } else if (now === 'edge') tell(EDGE);
       was = now;
     }
-    const going = throttle !== 0 && Math.abs(car.u) < DRIVE.stuckUnder && !['keep', 'edge', 'unloaded'].includes(car.blocked);
+    const going = throttle !== 0 && Math.abs(car.u) < DRIVE.stuckUnder && !['keep', 'edge', 'unloaded', 'person'].includes(car.blocked);
     stuck = going ? stuck + dt : 0;
     if (!going) warned = false;
     if (stuck >= DRIVE.stuckAfter && !warned) { warned = true; tell(hasKeys() ? STUCK : STUCK_TOUCH); }
@@ -434,10 +455,10 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
     put(kind, x, z, yaw, fromY = Infinity) {
       const i = indexOf(kind);
       if (i < 0) return false;
-      const y = env.ground(x, z, fromY).h, car = createCar(kind, x, y, z, yaw), { offsets, radius } = CARS[kind];
+      const y = env.ground(x, z, fromY).h, car = newCar(kind, x, y, z, yaw), { offsets, radius } = CARS[kind];
       if (!ready(car)) return false;
       if (offsets.some((a) => env.blocked(x + Math.sin(yaw) * a, z - Math.cos(yaw) * a, y, radius) === 'keep')) return false;
-      if (env.over(x, z, yaw, y, CARS[kind])) return false;
+      if (env.over(x, z, yaw, y, CARS[kind]) || crowded(kind, x, y, z, yaw)) return false;
       const sat = active === cars[i];
       cars[i] = car;
       if (sat) active = car;

@@ -23,6 +23,7 @@ import { roadsLayer } from './world/roads.js';
 import { parkedLayer } from './world/parked.js';
 import { keepPoints } from './shared/parking.js';
 import { noCars, noParked } from './no-cars.js';
+import { createWalkers } from './walkers.js';
 import { roadMaterial } from './world/road-material.js';
 import { buildVehicle } from './world/vehicle-mesh.js';
 import { createVehicles, allowed, HINT, HINT_TOUCH } from './vehicles.js';
@@ -178,12 +179,20 @@ async function main() {
   scene.add(sky.mesh, buildFloorDisc(store, realistic?.floorMaterial), avatar.object);
   if (realistic) scene.add(realistic.blob.object);
 
+  // The people on the walks. Their graph is asked for after the start; ?people=0 leaves them out and asks for nothing.
+  const walkers = createWalkers({
+    store, palette, scene, cap: profile.people, near: profile.near, mid: profile.mid,
+    makeMaterial: realistic?.people.material, makeSpot: realistic?.people.spot,
+    on: new URLSearchParams(location.search).get('people') !== '0',
+  });
+
   const wb = store.worldBounds;
   let vehicles; // made below, after the player it carries
   const env = {
     heightAt: store.heightAt,
     // y: a deck's parapet holds only its own height, and a car only one who is level with it
-    resolve: (x, z, r, y, fromX, fromZ) => vehicles.resolve(x, z, r, y, fromX, fromZ),
+    // The people first, so that walls and cars have the last word.
+    resolve: (x, z, r, y, fromX = x, fromZ = z) => vehicles.resolve(...walkers.push(x, z, r, y, fromX, fromZ), r, y, fromX, fromZ),
     inside: store.inside,
     wallsNear: store.wallsNear,
     surfaces: store.surfacesNear,
@@ -197,13 +206,17 @@ async function main() {
   // Where the cars cannot be made, the page starts without them.
   let carMeshes = [];
   try {
-    vehicles = createVehicles({ store, config: worldConfig, player, say: toast, hasKeys, release: () => input.release() });
+    vehicles = createVehicles({ store, config: worldConfig, player, say: toast, hasKeys, release: () => input.release(), people: walkers.crowd });
     carMeshes = vehicles.cars.map(({ kind }) => buildVehicle(kind, palette, realistic?.avatarMaterial));
   } catch (e) {
     console.warn(`driving is not available: ${e.message}`);
     vehicles = noCars(store);
   }
   for (const mesh of carMeshes) scene.add(mesh.object);
+  // what the people are told: who walks, the cars, and where the picture is taken from
+  const told = [null, true, null, camera]; // one list, filled anew
+  const aboutPeople = () => { told[0] = player.state; told[1] = !vehicles.active; told[2] = vehicles.cars; return told; };
+  const resetPeople = () => walkers.reset(...aboutPeople());
   const drawCars = dt => {
     for (let i = 0; i < carMeshes.length; i++) {
       const car = vehicles.drawn(i);
@@ -291,6 +304,7 @@ async function main() {
     const driven = vehicles.active?.kind; // that car is brought to the arrival
     // the name of a place to eat is read on the map screen only
     const failed = () => toast(`Couldn't load ${place.at ? 'that place' : place.name}. Try again in a moment.`, 6000);
+    walkers.hold();
     const go = async () => {
       const parked = place.mine && vehicles.car(place.mine);
       // `at`: a place that says where to stand itself, such as one to eat at
@@ -322,6 +336,7 @@ async function main() {
       await realistic?.settled();
     };
     travelling = go().finally(() => {
+      resetPeople(); // behind the loading screen: they are there on arrival
       travelling = null;
       hideLoading();
       holdInput();
@@ -379,6 +394,8 @@ async function main() {
       return paintOverview(overviewPart(area), palette, scale, area, undefined, { town });
     });
   }).catch(e => console.warn(`the map picture is not available: ${e.message}`));
+  // Filled at once only while nobody is looking; a graph that comes later fills the walks as they go.
+  walkers.load().then(() => { if (booted && !started) resetPeople(); });
   store.fetchFood()
     .then(food => mapscreen.setFood(food))
     .catch(e => console.warn(`the places to eat are not available: ${e.message}`));
@@ -424,6 +441,7 @@ async function main() {
       updateCamera(camera, player.state, player.view, camDeps, rig.mode);
     }
     sky.update(camera.position);
+    walkers.draw(camera);
     parkedCars.update(player.state.x, player.state.z);
     trees.follow?.(player.state.x, player.state.z); // Classic's; the Realistic trees follow in realistic.frame
     if (realistic) {
@@ -472,6 +490,8 @@ async function main() {
       atEdge = edge;
     }
     updateFogBase(store.heightAt(player.state.x, player.state.z), dt);
+    // after the player and the cars have moved; they stand still under the map and during a jump
+    if (!held() && hold !== 'error') walkers.step(dt, ...aboutPeople());
     drawCars(dt);
     showCar(vehicles.prompt, vehicles.mph);
     touch.show(hold === 'error' ? null : vehicles.mode, vehicles.atCar); // the car's controls for fingers
@@ -488,6 +508,7 @@ async function main() {
       switchViews(input.read().toggleCount); // V and the button work behind the start panel too
       vehicles.frame(null, dt, 'unstarted'); // the cars come to stand as their ground arrives
       drawCars(dt);
+      if (booted) walkers.step(dt, ...aboutPeople());
     }
     // This frame's length was spent on what was going on last frame, and maybe on tile work started since.
     const busy = streamer.busy();
@@ -548,6 +569,12 @@ async function main() {
       player.recover();
       parkedCars.keepClear(player.state.x, player.state.z);
       setFogBase(store.heightAt(x, z));
+      resetPeople();
+    },
+    people: () => walkers.info(),
+    setPeople: async on => {
+      await walkers.setOn(!!on);
+      if (on) resetPeople();
     },
     state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible, camera: camera.position.toArray(), swing: avatar.swing() }),
     setIdleLimit: ms => { store.idleLimitMs = ms; },
@@ -587,6 +614,7 @@ async function main() {
   await realistic?.settled();
   vehicles.frame(null, 0, 'unstarted');
   drawCars(0);
+  resetPeople(); // if their graph is here by now
   render(true);
   hideLoading();
   booted = true;

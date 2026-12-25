@@ -84,6 +84,13 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `skin` | `#b39791` | The figure's skin |
 | `cloth` | `#5f666e` | The figure's trousers |
 | `shoe` | `#6e5a46` | The figure's shoes |
+| `people.skin` | `#f0cdb1`, `#e3b593`, `#d09c77`, `#bb8663`, `#a26d4e`, `#87573b`, `#69422d`, `#4d3225` | Skin of the people on the walks |
+| `people.hair` | `#1f1b1a`, `#3b2a20`, `#5e4330`, `#8a6844`, `#bf9f66`, `#98938e` | Their hair |
+| `people.top` | `#2c3a58`, `#2a2a2e`, `#85888d`, `#4a5f46`, `#ad9771`, `#4f6580`, `#861F41`, `#E5751F` | Their tops: navy, black, grey, green, tan, slate blue, plain maroon, plain orange |
+| `people.trousers` | `#4a6189`, `#303238`, `#70747a` | Jeans, dark trousers, joggers |
+| `people.shoes` | `#d6d3cc`, `#4b4c52`, `#59402c` | Two sneakers, and boots |
+| `people.bag` | `#2b2c31`, `#3a4660`, `#6b6046` | Backpacks |
+| `people.eyes` | `#2a2321` | Eyes, up close |
 
 ### Light and fog
 
@@ -125,6 +132,18 @@ A second style, with a look and a light of its own: the generated buildings look
 - **Street fronts downtown.** Along College Avenue and Main Street each front is described by hand in a small data file (`src/realistic/fronts-data/`): its storeys and windows, materials, shop windows and doors, awnings, cornice and height, and for the theatre its marquee and entrance. A front is known by its address and map id. Above the shop storey the generated wall is kept, given the real windows and brought to the real flat top; below it the ground floor is drawn from the pavement up, with doors set back in. The shapes are not solid: walking, driving and the camera meet the same walls as before. Below 2.5 m nothing stands more than 0.25 m out of the wall. There is no lettering, logo or picture of a poster; sign boards are blank. Where no photograph shows a front it is filled in by rule, and its entry says so. Classic keeps its own buildings.
 
 The new shapes go into the same mesh as the walls, so a tile is still one draw call for its buildings. A tile is built once the data of the eight tiles round it has arrived, so that a door knows the roads, neighbours and ground across a tile edge; only the tiles near the player are fetched and kept. If the data near the start or the pictures cannot be loaded, the Classic look is shown with a note. The shadows count against the draw call and triangle budgets in the frames that draw them. Smooth quality leaves out the depth of the windows, the rooms, curtains, porch rails, eave undersides and cornice blocks; its shadows are coarser and reach less far, its trees change to plainer shapes sooner and have no smoothed leaf edges, and its clouds are simpler.
+
+## People
+
+People walk the mapped walks in both styles. They are nobody in particular: no names, no likeness, no words or marks on anything.
+
+- **Figures** are built and posed in code, with a height, a build, skin, hair or a hat or hood, a top, trousers, shoes and sometimes a backpack of their own. Feet do not slide: the walk goes by the distance covered.
+- **Detail** falls with the distance from the camera: a near figure to 15 m, a middle one to 40 m, a far one beyond. Over 2 m at each change both are drawn, each in its own share of the pixels, and a person appears and leaves the same way. Only as many as the quality profile allows are drawn near or middle; the rest take the next level. Nobody is drawn within 0.6 m of the camera.
+- **Classic** draws the middle and far figures only, in its two-tone light and haze. **Realistic** draws all three under its light, so they darken in the shade of buildings and trees, with a soft spot under each, longer away from the sun. They cast nothing into the sun's shadows.
+- **Cost.** At most 4 draw calls (Classic 2) and 30,000 triangles.
+- **Where and how many.** Only on the mapped paths and sidewalks and across their crossings, within 120 m of the player: up to 60 in Detailed quality and 25 in Smooth, fewer where there is little to walk on. They appear and leave far off, out of view, behind a wall or at a door.
+- **Giving way.** They keep right and pass each other and the player. They wait at a kerb until no car is coming and step aside for one, and are solid to a walker, though a wall wins.
+- **In the game.** They stand still while the map is open and during a jump, and are there on arrival. `?people=0` in the address leaves them out and asks for no walk graph; without the graph file the game goes on without people.
 
 ## The area covered
 
@@ -184,6 +203,8 @@ A car is slower off the road. It is stopped by buildings and walls, water, banks
 The edge of kept ground beside a street is a smooth rail. A car that comes against it at a shallow or medium slant loses the part of its speed that points into it and is turned gently along it, so that it rolls on, and the corner of a lay-by leads it round. While it glides, a wheel held into the edge does not turn the car: the nose follows the way the car goes. Nothing is said while a car only glides. A car that heads straight or nearly straight at such ground is braked softly and stopped, and told why. No part of a car ever goes over it off the carriageway: a front wheel is drawn turned no further than keeps its tyre clear.
 
 The car and the view are drawn between the last two substeps of the movement, so they move in every frame whatever the screen's rate. In the Realistic look no leaves or branches are drawn between the camera and a car seen from behind. On a short touch screen the driver's view is aimed 4 degrees higher, so the inside mirror clears the buttons.
+
+No car runs into anyone. It brakes gently to a stand short of a person in its way, forward, backing or turning, and makes no move that would bring anyone's middle within 0.45 m of the car; nothing is said of it, and it goes on once they are out of the way. For this a car counts as a little larger than its body, so as to take in its front wheels when turned and its lean on a kerb or a ramp; on a bank that leans it more than about 11 degrees its roof or wheels can come closer. Getting out, R and choosing a place never put the driver or a car on a person or within 1 m of one.
 
 Choosing a place while driving puts the player there on foot and brings the car to a road within 150 m, if there is one. If the cars cannot be made, the page still starts and is walked.
 

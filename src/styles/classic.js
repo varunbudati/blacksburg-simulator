@@ -33,6 +33,17 @@ export default {
     redBrick: '#9a5540', metal: '#b4b8bc', gold: '#d8b23a',
     accent: '#861F41', accent2: '#E5751F',
     skin: '#b39791', cloth: '#5f666e', shoe: '#6e5a46', // the figure's skin, trousers and shoes, apart from the building roles
+    // the people on the walks, by the codes of shared/people-look.js; nobody in particular, and no marks on anything
+    people: {
+      skin: ['#f0cdb1', '#e3b593', '#d09c77', '#bb8663', '#a26d4e', '#87573b', '#69422d', '#4d3225'],
+      hair: ['#1f1b1a', '#3b2a20', '#5e4330', '#8a6844', '#bf9f66', '#98938e'],
+      // tops: navy, black, grey, forest green, tan, slate blue, plain maroon, plain orange
+      top: ['#2c3a58', '#2a2a2e', '#85888d', '#4a5f46', '#ad9771', '#4f6580', '#861F41', '#E5751F'],
+      trousers: ['#4a6189', '#303238', '#70747a'],          // jeans, dark, joggers
+      shoes: ['#d6d3cc', '#4b4c52', '#59402c'],             // two sneakers, and boots
+      bag: ['#2b2c31', '#3a4660', '#6b6046'],
+      eyes: '#2a2321',
+    },
   },
   light: {
     sunAzimuth: 225,            // degrees clockwise from north: south-west

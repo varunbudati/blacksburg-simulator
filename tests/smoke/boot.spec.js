@@ -18,7 +18,8 @@ function watch(page) {
   return problems;
 }
 
-async function boot(page, url = './?style=classic') { // a first visit on a graphics card is Realistic
+// Nobody walks in these (?people=0), but in the tests that hold a budget.
+async function boot(page, url = './?style=classic&people=0') { // a first visit on a graphics card is Realistic
   await page.goto(url);
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
@@ -50,7 +51,7 @@ test('no picture is drawn behind the loading screen but the first of the game', 
       return real.apply(this, args);
     };
   });
-  await page.goto('./?style=classic');
+  await page.goto('./?style=classic&people=0');
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   expect(await page.evaluate(() => window.__drawn)).toBe(1);
@@ -85,7 +86,7 @@ test('no WebGL 2', async ({ page }) => {
       return type === 'webgl2' ? null : real.call(this, type, ...rest);
     };
   });
-  await page.goto('./');
+  await page.goto('./?people=0');
   const error = page.locator('#error');
   await expect(error).toBeVisible();
   await expect(error).toContainText('WebGL');
@@ -129,7 +130,7 @@ test('pointer lock can be retried', async ({ page }) => {
 test('unknown style', async ({ page }) => {
   const problems = watch(page);
   await page.addInitScript(softwareRenderer); // the address names no look: what the machine is decides
-  await boot(page, './?style=nope');
+  await boot(page, './?style=nope&people=0');
   const choice = await page.evaluate(() => window.__sim.choice());
   expect(choice.style).toBe('classic');
   expect(problems).toEqual([]);
@@ -204,7 +205,7 @@ test('a lost graphics context frees the mouse, and Reload works', async ({ page 
 
 test('a map that cannot be downloaded says so in plain words', async ({ page }) => {
   await page.route('**/data/manifest.json', route => route.fulfill({ status: 404 }));
-  await page.goto('./');
+  await page.goto('./?people=0');
   await expect(page.locator('#error')).toBeVisible();
   await expect(page.locator('#error-text')).toHaveText('The map could not be downloaded. Check your connection and reload.');
   await expect(page.locator('#reload')).toBeVisible();
@@ -213,7 +214,7 @@ test('a map that cannot be downloaded says so in plain words', async ({ page }) 
 
 test('a main script that does not load shows the error panel, and Reload works', async ({ page }) => {
   await page.route('**/assets/*.js', route => route.fulfill({ status: 404 }));
-  await page.goto('./');
+  await page.goto('./?people=0');
   await expect(page.locator('#error')).toBeVisible();
   await expect(page.locator('#error')).toContainText('did not load');
   await expect(page.locator('#loading')).toBeHidden();
@@ -227,7 +228,7 @@ test('a main script that does not load shows the error panel, and Reload works',
 test.describe('with JavaScript off', () => {
   test.use({ javaScriptEnabled: false });
   test('the page says it is needed', async ({ page }) => {
-    await page.goto('./');
+    await page.goto('./?people=0');
     await expect(page.locator('#no-script')).toBeVisible(); // a locator by text skips what is inside <noscript>
     await expect(page.locator('#no-script')).toContainText('This game needs JavaScript.');
   });

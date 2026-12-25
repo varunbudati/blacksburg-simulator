@@ -13,6 +13,7 @@ import { realRoadMaterial } from './road.js';
 import { loadMaterials, realisticMaterial } from './material.js';
 import { landmarkDress } from './dress.js';
 import { setupLight, rlSolid, avatarMaterial } from './light.js';
+import { peopleMaterial, peopleSpot } from './people.js';
 import { createShadow } from './shadow.js';
 import { groundLayer } from './ground.js';
 import { realTrees } from './trees.js';
@@ -135,7 +136,7 @@ export function tileContext(store, book, config, detail, material) {
 // changed; it throws when something cannot be had, and the game goes on as it was.
 //
 // Gives { material, roadMaterial, shadowDirty, dress (for the hand-built landmarks), layer(skipIds) (in place of buildingsLayer),
-// fallback(tileData, skipIds), ground (onError hears of a map of it that cannot be drawn), trees (layers), sky, blob, avatarMaterial, floorMaterial, needs(tx, tz, signal) and onCentre(tx, tz) (the streamer's),
+// fallback(tileData, skipIds), ground (onError hears of a map of it that cannot be drawn), trees (layers), sky, blob, avatarMaterial, people (their material and spot), floorMaterial, needs(tx, tz, signal) and onCentre(tx, tz) (the streamer's),
 // tileReady(tileData), frame(state, camera, busy, force, seen), settled(), shadowStats() }.
 export async function loadRealistic({ base, store, config, profileName, renderer, scene, nearRadius, start, onError }) {
   const detail = profileName === 'smooth' ? 0 : 1;
@@ -193,6 +194,7 @@ export async function loadRealistic({ base, store, config, profileName, renderer
     sky,
     blob,
     avatarMaterial,
+    people: { material: peopleMaterial, spot: peopleSpot }, // for world/people.js
     floorMaterial: floor,
     needs: book.need,
     // what is far from the tiles now wanted is let go of

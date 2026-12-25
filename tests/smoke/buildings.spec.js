@@ -4,8 +4,9 @@ import { test, expect } from '@playwright/test';
 // go build all of it for the price of one frame.
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
-async function boot(page) {
-  await page.goto('./?style=classic'); // a first visit on a graphics card is Realistic
+// Nobody walks in these (?people=0), but in the tests that hold a budget: they give ''.
+async function boot(page, people = '&people=0') {
+  await page.goto(`./?style=classic${people}`); // a first visit on a graphics card is Realistic
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
@@ -28,7 +29,7 @@ test('boxes follow terrain', async ({ page }) => {
 });
 
 test('budget', async ({ page }) => {
-  await boot(page);
+  await boot(page, '');
   await page.evaluate(() => window.__sim.step(2));
   const s = await page.evaluate(() => window.__sim.stats());
   expect(s.calls).toBeLessThanOrEqual(250);
@@ -60,9 +61,9 @@ test('a house stands under its real roof', async ({ page }) => {
 
 // In a window of a quarter of the pixels, and only the frames that are stepped are drawn: without a graphics card a frame
 // of this look takes over a second at full size.
-async function bootRealistic(page, quality) {
+async function bootRealistic(page, quality, people = '&people=0') {
   await page.setViewportSize({ width: 640, height: 360 });
-  await page.goto(`./?style=realistic&quality=${quality}`);
+  await page.goto(`./?style=realistic&quality=${quality}${people}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.setDrawing(false));
   await page.evaluate(() => window.__sim.ready);
@@ -75,7 +76,7 @@ async function bootRealistic(page, quality) {
 for (const quality of ['smooth', 'detailed']) {
   test(`Realistic keeps the budget with its shadow redraw, ${quality}`, async ({ page }) => {
     test.slow();
-    await bootRealistic(page, quality);
+    await bootRealistic(page, quality, '');
     for (const at of [null, [-448, 352]]) {
       const s = await page.evaluate(async at => {
         if (at) { await window.__sim.teleport(...at); await window.__sim.settled(); }
