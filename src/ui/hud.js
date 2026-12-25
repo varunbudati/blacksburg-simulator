@@ -38,8 +38,10 @@ export function showHud({ view, map, minimap }) {
 }
 
 let toastTimer = 0;
-export function toast(message, ms = 4000) {
+// `over`: seen over the map screen too, which otherwise covers it.
+export function toast(message, ms = 4000, over = false) {
   const el = $('toast');
+  el.classList.toggle('over', over);
   el.textContent = message;
   el.hidden = false;
   clearTimeout(toastTimer);

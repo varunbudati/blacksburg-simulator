@@ -2,7 +2,7 @@
 //
 // makeStore(manifest, farPack) builds the store from the parsed manifest and the coarse pack. loadWorld(baseUrl) is the
 // thin wrapper that fetches both and adds fetchTile(key, signal), which the streamer uses to download tile heights, and
-// fetchOverview() and fetchFood() for the map and fetchRoads() for the road graph. A request that stops sending bytes is given up: every failed one carries `download: true`,
+// fetchOverview(), fetchFood() and fetchPhoto() for the map and fetchRoads() for the road graph. A request that stops sending bytes is given up: every failed one carries `download: true`,
 // and one given up for that reason `stalled: true` too.
 import { readPack } from '../shared/binpack.js';
 import { latticeHeight } from '../shared/heightfield.js';
@@ -394,6 +394,7 @@ export function makeStore(manifest, farPack) {
     fetchOverview: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
     fetchRoads: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
     fetchFood: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
+    fetchPhoto: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
   };
 }
 
@@ -481,6 +482,8 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
     if (!json || json.v !== 1 || typeof json.date !== 'string' || !Array.isArray(json.spots)) throw new Error('food.json: bad json');
     return json;
   };
+  // A file of the aerial photo of the map screen (ui/photo.js). Asked for only when the photo is.
+  store.fetchPhoto = file => get(`photo/${file}`, `photo ${file}`);
   // The town's road graph (nodes, edges, lane turns and turn restrictions). main.js asks for it once, for the far roads.
   store.fetchRoads = async () => {
     const json = JSON.parse(new TextDecoder().decode(await get('roads.graph.json', 'roads.graph.json')));

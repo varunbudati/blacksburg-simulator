@@ -45,7 +45,7 @@ Cars are slower off the road, and stop at buildings, trees, other cars, water, s
 
 ## The area and what is not exact
 
-The detailed map is 1,078 square tiles of 256 m: every tile within 300 m of the town boundary. They hold about 11,200 buildings, about 10,400 of them with a roof shape from the laser scan. The hills go on for at least 2 km past the rectangle that holds them, as land only. The website is about 33 MB, of which a first visit loads about 8 MB; the rest arrives as you go.
+The detailed map is 1,078 square tiles of 256 m: every tile within 300 m of the town boundary. They hold about 11,200 buildings, about 10,400 of them with a roof shape from the laser scan. The hills go on for at least 2 km past the rectangle that holds them, as land only. The website is about 38 MB, of which a first visit loads about 8 MB; the rest arrives as you go.
 
 It is a model made from public data, not a survey:
 
@@ -63,6 +63,7 @@ Based on how other open campus simulators are built (see [docs/RESEARCH.md](docs
 
 - [three.js](https://threejs.org/) + [Vite](https://vite.dev/), plain JavaScript
 - Building footprints, paths and land cover from [OpenStreetMap](https://www.openstreetmap.org/), roof shapes and trees from a USGS laser scan, further building heights from the Town of Blacksburg and terrain from USGS 3DEP elevation data, prepared ahead of time by scripts in `tools/`
+- The map screen's satellite view is an aerial photo from USDA NAIP 2023, fetched through USGS and prepared by `tools/photo.py`
 - The Realistic look's wall, ground and leaf pictures are made by scripts in `tools/materials/` from CC0 photographs and our own drawing (see [Building materials, ground and leaves](CONTRIBUTING.md#building-materials-ground-and-leaves))
 - Hosted on GitHub Pages
 - Multiplayer is an idea for later
@@ -89,5 +90,5 @@ AI tools helped with research and project setup. All contributions are reviewed 
 ## License
 
 Code is released under the [MIT License](LICENSE). Map data © OpenStreetMap contributors, available under the
-[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/trees.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json`, `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json), `tests/unit/records/` and the outlines in `world.config.json`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Virginia Tech names, logos and marks belong to
+[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/trees.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json`, `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json), `tests/unit/records/` and the outlines in `world.config.json`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Aerial photo: USDA NAIP 2023, via USGS. Virginia Tech names, logos and marks belong to
 Virginia Tech and are not covered by this license.

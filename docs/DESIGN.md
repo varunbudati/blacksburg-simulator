@@ -208,6 +208,10 @@ Choosing a place, by its pin or its name, takes the player to it. A place outsid
 - **Town:** College Avenue and Main Street, Market Square Park, Blacksburg Library, Smithfield Plantation, Municipal Park and Aquatic Center, Hethwood, Corporate Research Center
 - **Food:** one button for each area (campus, downtown, north, south, west and other) with its count. All are closed when the map opens, and one is open at a time: its names in order, with several in one building under one row, and a picture of the area with a dot for each, and its name where there is room. Choosing one stands the player outside its door, or its nearest street wall, facing it. A line below says the date of the map data. The list is `public/data/food.json`, made by `tools/food.mjs` (`npm run food`, also after the map is baked again); the game works without it.
 
+The **Satellite** button shows an aerial photo in place of the drawn map, on every view and on the pictures of the places to eat, until it is pressed again. The pins, the arrow and the names stay on it. Nothing of it is downloaded before the first press: a view inside the campus square takes `campus.webp` (1 m per pixel), a wider one the whole town's `town.webp`, or `town-small.webp` on a phone. While it is shown, its credit stands under the picture.
+
+The files in `public/data/photo/` come from USDA NAIP, Virginia 2023 (see `CREDITS.md`), and are made by `tools/photo.py`, which needs Python with NumPy and Pillow: it downloads the photo to `tools/cache/photo/` and writes the three pictures. What it paints over is listed in `tools/photo.json`: ground kept plain (the areas of that name in `world.config.json`), and lettering on playing fields, signs, a slope and a runway.
+
 ## Budgets
 
 | Item | Budget |

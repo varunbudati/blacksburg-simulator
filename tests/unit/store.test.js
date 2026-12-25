@@ -568,6 +568,14 @@ test('a query takes under 0.01 ms in a wood as thick as the thickest tile', () =
   for (const [name, ms] of [['trunksNear', time(store.trunksNear)], ['solidsNear', time((x, z) => store.solidsNear(x, z, 0))]]) assert.ok(ms < 0.01, `${name}: ${ms.toFixed(4)} ms`);
 });
 
+test('fetchPhoto asks for the picture file with the data version', async () => {
+  await withNetwork({ ...files(), 'photo/campus.webp': 'picture' }, async asked => {
+    const store = await loadWorld('/');
+    assert.equal(new TextDecoder().decode(await store.fetchPhoto('campus.webp')), 'picture');
+    assert.match(asked.find(a => a.name === 'photo/campus.webp').url, /data\/photo\/campus\.webp\?v=./);
+  });
+});
+
 test('fetchFood asks with the data version, and refuses a file of another shape', async () => {
   const good = { v: 1, date: '2026-12-24', spots: [] };
   await withNetwork({ ...files(), 'food.json': JSON.stringify(good) }, async asked => {

@@ -172,6 +172,19 @@ test("a group's bounds hold its spots and are 300 m or more", () => {
   assert.deepEqual(groupBounds([{ x: 10, z: 20 }], 4 / 3), { minX: -190, maxX: 210, minZ: -130, maxZ: 170 });
 });
 
+test('a picture of spots on a sharper frame is moved inside it, and no dot is lost', () => {
+  const frame = { minX: -1024, maxX: 1024, minZ: -768, maxZ: 1280 };
+  const spots = [{ x: 500, z: -500 }, { x: 900, z: 0 }]; // 600 m square, past the frame's east edge as it comes
+  assert.equal(groupBounds(spots).maxX, 1000);
+  const east = [{ x: 700, z: -500 }, { x: 960, z: 0 }];
+  assert.equal(groupBounds(east).maxX, 1130);
+  assert.deepEqual(groupBounds(east, 1, frame), { minX: 424, maxX: 1024, minZ: -550, maxZ: 50 });
+  // one already inside stays, and so does one with a spot off the frame or at its very edge, or bigger than the frame
+  for (const own of [spots, [{ x: 700, z: -500 }, { x: 1100, z: 0 }], [{ x: 700, z: -500 }, { x: 1020, z: 0 }], [{ x: -1000, z: 0 }, { x: 1000, z: 0 }]]) {
+    assert.deepEqual(groupBounds(own, 1, frame), groupBounds(own));
+  }
+});
+
 const overlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 
 test('labels do not overlap, and a crowded one keeps its dot', () => {
