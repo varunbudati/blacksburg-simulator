@@ -5,8 +5,9 @@ import { softwareRenderer } from './machine.js';
 // go build all of it for the price of one frame.
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
-async function boot(page, url = './') {
-  await page.goto(url);
+// Nobody walks in these (?people=0), but where the address is read back or a budget held: they say `people`.
+async function boot(page, url = './', { people = false } = {}) {
+  await page.goto(people ? url : `${url}${url.includes('?') ? '&' : '?'}people=0`);
   await ready(page);
 }
 
@@ -53,7 +54,7 @@ test('the choice is kept', async ({ page }) => {
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('blacksburg-simulator')))).toEqual({ other: 1, quality: 'smooth' });
   await expect(page.getByRole('button', { name: 'Smooth' })).toHaveAttribute('aria-pressed', 'true');
 
-  await boot(page, './?quality=detailed&style=classic');
+  await boot(page, './?quality=detailed&style=classic', { people: true });
   await choose(page, 'Smooth');
   expect((await choice(page)).quality).toBe('smooth');
   expect(new URL(page.url()).search).toBe('?style=classic');
@@ -61,7 +62,7 @@ test('the choice is kept', async ({ page }) => {
 
 test('the choice goes into the address when storage is refused', async ({ page }) => {
   await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new Error('refused'); }; });
-  await boot(page);
+  await boot(page, './', { people: true });
   await choose(page, 'Smooth');
   expect(new URL(page.url()).search).toBe('?quality=smooth');
   expect(await choice(page)).toMatchObject({ quality: 'smooth', profile: 'smooth' });
@@ -143,7 +144,7 @@ test('the debug ray meets the Realistic buildings, after a jump', async ({ page 
 
 test('Classic can be chosen again', async ({ page }) => {
   await smallWindow(page);
-  await boot(page, './?style=realistic');
+  await boot(page, './?style=realistic', { people: true });
   await choose(page, 'Classic');
   expect((await choice(page)).style).toBe('classic');
   expect(new URL(page.url()).search).toBe('');
@@ -200,7 +201,7 @@ test('a blocked ground sheet gives the Classic picture', async ({ page }) => {
 test('the Realistic look casts shadows inside the frame budget', async ({ page }) => {
   test.slow();
   await smallWindow(page);
-  await boot(page, './?style=realistic');
+  await boot(page, './?style=realistic', { people: true });
   await snap(page);
   const s = await page.evaluate(() => window.__sim.stats());
   expect(s.glError).toBe(0);
@@ -231,7 +232,7 @@ test('a script that never arrives gives Classic', async ({ page }) => {
   const stalled = new Promise(resolve => { asked = resolve; });
   // the Realistic chunk is the page's second script: never answered
   await page.route(/\/assets\/[^/]*\.js$/, route => (/realistic/.test(route.request().url()) ? asked() : route.continue()));
-  await page.goto('./?style=realistic');
+  await page.goto('./?style=realistic&people=0');
   await stalled;
   await page.clock.fastForward(30_000);
   await ready(page);

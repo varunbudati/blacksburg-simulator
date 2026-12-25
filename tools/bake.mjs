@@ -4,14 +4,15 @@ import { buildModel, roadsStage, worldStage } from './lib/world.mjs';
 import { farStage } from './lib/far.mjs';
 import { outlinesStage } from './lib/outlines.mjs';
 import { townStage } from './lib/town.mjs';
+import { walksStage } from './lib/walk.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
 const flag = (name) => args.includes(`--${name}`);
 const stage = opt('stage');
-const STAGES = ['dem', 'terrain', 'osm', 'town', 'roads', 'world', 'far', 'outlines', 'all'];
+const STAGES = ['dem', 'terrain', 'osm', 'town', 'roads', 'world', 'walks', 'far', 'outlines', 'all'];
 if (!STAGES.includes(stage)) {
-  console.error('usage: node tools/bake.mjs --stage=<dem|terrain|osm|town|roads|world|far|outlines|all> [--offline] [--refresh]');
+  console.error('usage: node tools/bake.mjs --stage=<dem|terrain|osm|town|roads|world|walks|far|outlines|all> [--offline] [--refresh]');
   process.exit(2);
 }
 const offline = flag('offline');
@@ -30,6 +31,7 @@ try {
   if (stage === 'town') await townStage({ offline, refresh });
   if (stage === 'roads') roadsStage(); // a report to read: nothing is written
   if (want('world')) worldStage();
+  if (want('world') || stage === 'walks') walksStage(); // from the raw map and the tiles as they are on disk
   if (want('far')) farStage();
   if (stage === 'outlines') outlinesStage(buildModel()); // only the roof tool needs this list
 } catch (err) {

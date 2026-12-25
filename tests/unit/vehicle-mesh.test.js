@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildVehicle, cabinPoints, MAT } from '../../src/world/vehicle-mesh.js';
-import { CARS } from '../../src/shared/drive.js';
+import { CARS, DRIVE } from '../../src/shared/drive.js';
+import { CHECKED } from '../../src/vehicles.js';
+import { createCrowd, PEOPLE } from '../../src/shared/crowd.js';
 import { palette } from '../../src/world/look.js';
 import { avatarMaterial } from '../../src/realistic/light.js';
 import { handCar } from './hand-drive.js';
@@ -350,5 +352,34 @@ test('looking down past the small car\'s rear bench meets the car, not the groun
   for (const [r, y, f] of [[0.8, 0.63, -1.42], [0.8, 0.66, -1.36], [0.8, 0.6, -1.5]]) {
     const hit = toward(v, 'small', [r, y, f]);
     assert.ok(hit && Math.abs(hit.point.x) < 0.82, `through at ${[r, y, f]}: ${hit?.point.toArray()}`);
+  }
+});
+
+// A walker's middle is never inside the checked rectangle grown by carGap, so a drawn part inside the rectangle itself
+// is carGap from it, and carGap less a body's radius is the 0.2 m kept from the body.
+test('no drawn part of either car comes within 0.2 m of a person\'s body, wheels turned and body leaning', () => {
+  assert.ok(PEOPLE.carGap - PEOPLE.body > 0.2 - 1e-9);
+  const LEAN = 0.2; // rad of roll and pitch: kerbs, crowned roads and ramps; a car on a steep bank leans more
+  const v = new THREE.Vector3(), turn = new THREE.Matrix4();
+  for (const kind of KINDS) {
+    const { length, width } = CHECKED[kind];
+    const { aMat, aMove, position } = meshOf(buildVehicle(kind, palette)).geometry.attributes;
+    const leans = [-LEAN, 0, LEAN].flatMap((roll) => [-LEAN, 0, LEAN].map((pitch) => turn.clone().makeRotationFromEuler(new THREE.Euler(pitch, 0, roll, 'YXZ'))));
+    let across = 0, along = 0;
+    for (let i = 0; i < position.count; i++) {
+      if (aMat.getX(i) === MAT.SHADE) continue; // painted on the road
+      // the front wheels about their own middles, to the most they turn
+      for (const a of aMove.getW(i) === 2 ? [-DRIVE.lock, -DRIVE.lock / 2, 0, DRIVE.lock / 2, DRIVE.lock] : [0]) {
+        const rx = position.getX(i) - aMove.getX(i), rz = position.getZ(i) - aMove.getZ(i);
+        const x = a ? aMove.getX(i) + rx * Math.cos(a) - rz * Math.sin(a) : position.getX(i);
+        const z = a ? aMove.getZ(i) + rx * Math.sin(a) + rz * Math.cos(a) : position.getZ(i);
+        for (const lean of leans) {
+          v.set(x, position.getY(i), z).applyMatrix4(lean);
+          across = Math.max(across, Math.abs(v.x));
+          along = Math.max(along, Math.abs(v.z));
+        }
+      }
+    }
+    assert.ok(width / 2 >= across && length / 2 >= along, `${kind}: drawn ${2 * across} x ${2 * along}`);
   }
 });

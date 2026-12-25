@@ -135,6 +135,23 @@ export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, height
     return out;
   };
 
+  // The solid trunks that come within `reach` of a point, x, z, r each, into `out`.
+  const trunksWithin = (x, z, reach, out) => {
+    const far = reach + TRUNK.max;
+    for (let tx = Math.floor((x - far) / tileSize); tx <= Math.floor((x + far) / tileSize); tx++) {
+      for (let tz = Math.floor((z - far) / tileSize); tz <= Math.floor((z + far) / tileSize); tz++) {
+        const t = tiles.get(tileKey(tx, tz));
+        if (!t) continue;
+        const { solid } = trunksOfTile(t);
+        for (let k = 0; k < solid.length; k += 3) {
+          const m = reach + solid[k + 2];
+          if ((solid[k] - x) ** 2 + (solid[k + 1] - z) ** 2 < m * m) out.push(solid[k], solid[k + 1], solid[k + 2]);
+        }
+      }
+    }
+    return out;
+  };
+
   // The solid trunks near a point, as circle sets for resolveCircle: every one within NEAR of the point, and some
   // further off. The list is reused: read it before the next call.
   const nearSets = [];
@@ -229,5 +246,5 @@ export function makeSolids({ tiles, tileSize = TILE_SIZE, worldBounds: b, height
     return grid;
   };
 
-  return { trunksNear, parkedNear, parkedWithin, solidsNear, roadsNear, roadAt };
+  return { trunksNear, trunksWithin, parkedNear, parkedWithin, solidsNear, roadsNear, roadAt };
 }

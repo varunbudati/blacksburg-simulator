@@ -19,8 +19,9 @@ function watch(page) {
 }
 
 // A picture is slow without a graphics card, and no test here looks at one: only the counted frames are drawn.
-async function boot(page) {
-  await page.goto('./?style=classic'); // a first visit on a graphics card is Realistic
+// Nobody walks in these (?people=0), but in the test that holds a budget: it gives ''.
+async function boot(page, people = '&people=0') {
+  await page.goto(`./?style=classic${people}`); // a first visit on a graphics card is Realistic
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => { window.__sim.setDrawing(false); return window.__sim.ready; });
 }
@@ -146,7 +147,7 @@ test('from a street into a car park and out again', async ({ page }) => {
 
 test('budgets hold downtown, at the start and at Hethwood with the shadow redraw, and no tile fails', async ({ page }) => {
   const problems = watch(page);
-  await boot(page);
+  await boot(page, '');
   for (const place of [null, 'downtown', 'hethwood']) {
     const stats = await page.evaluate(async id => {
       if (id) await window.__sim.teleport(id);

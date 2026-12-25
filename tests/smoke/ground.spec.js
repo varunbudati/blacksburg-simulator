@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
 async function boot(page) {
-  await page.goto('./?style=classic'); // a first visit on a graphics card is Realistic
+  await page.goto('./?style=classic&people=0'); // a first visit on a graphics card is Realistic
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);

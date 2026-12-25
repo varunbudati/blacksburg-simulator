@@ -22,13 +22,13 @@ function watch(page) {
   return problems;
 }
 
-// Most of the tests here wait for frames, and without a graphics card a large one is slow: a smaller desktop window, still
-// tall enough for the desktop layout.
+// Most of the tests here wait for frames, and without a graphics card one that is drawn is slow. The map is a page over the
+// game, so the game behind it is not drawn. A smaller desktop window, still tall enough for the desktop layout.
 async function boot(page) {
   if (page.viewportSize().width > 800) await page.setViewportSize({ width: 800, height: 520 });
-  await page.goto('./?style=classic');
+  await page.goto('./?style=classic&people=0');
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
-  await page.evaluate(() => window.__sim.ready);
+  await page.evaluate(() => { window.__sim.setDrawing(false); return window.__sim.ready; });
   await farLand(page);
   await page.evaluate(() => window.__sim.settled());
 }
@@ -46,6 +46,12 @@ async function start(page, isMobile) {
 
 const openMap = (page, isMobile) => (isMobile ? page.tap('#btn-map') : page.keyboard.press('KeyM'));
 const state = page => page.evaluate(() => window.__sim.state());
+// The picture on the map screen, once there is one: a canvas nobody has drawn on is 300 wide.
+const picture = page => page.evaluate(async () => {
+  const canvas = document.getElementById('map-canvas');
+  while (canvas.width === 300) await new Promise(requestAnimationFrame);
+  return canvas.toDataURL();
+});
 const minimap = page => page.evaluate(() => document.getElementById('minimap').toDataURL());
 const project = id => { const p = PLACES.find(q => q.id === id); return projector.toWorld(p.lat, p.lon); };
 const fromPlace = async (page, id) => { const [x, z] = project(id), s = await state(page); return Math.hypot(s.x - x, s.z - z); };
@@ -187,8 +193,7 @@ test('the view button switches between Campus and Town', async ({ page, isMobile
   // Its name holds both of the words it shows, so it can be asked for by either.
   await expect(button).toHaveAccessibleName('Campus and downtown shown. Switch to Town');
   await expect(pins).toHaveCount(viewPins(listed, 'campus', projector).length);
-  const picture = () => page.evaluate(() => document.getElementById('map-canvas').toDataURL());
-  const campus = await picture();
+  const campus = await picture(page);
   await choose(button, isMobile);
   await expect(button).toHaveAccessibleName('Town shown. Switch to Campus and downtown');
   await expect(pins).toHaveCount(viewPins(listed, 'town', projector).length);
@@ -201,7 +206,7 @@ test('the view button switches between Campus and Town', async ({ page, isMobile
   await expect(page.locator('#map-places > ol button')).toHaveCount(listed.length);
   await choose(button, isMobile);
   await expect(button).toHaveAccessibleName('Campus and downtown shown. Switch to Town');
-  await expect.poll(picture).toBe(campus);
+  await expect.poll(() => picture(page)).toBe(campus);
   expect(problems).toEqual([]);
 });
 
@@ -360,7 +365,7 @@ test('a stick held while the map opens and closes does nothing until it is press
 
 test('the map does not open until the first loading is over', async ({ page, isMobile }) => {
   await page.route('**/data/t/**', async route => { await new Promise(r => setTimeout(r, 800)); await route.continue(); });
-  await page.goto('./?style=classic');
+  await page.goto('./?style=classic&people=0');
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.keyboard.press('Enter'); // starts the game behind the loading screen
   await expect(page.locator('#start')).toBeHidden();
@@ -510,7 +515,6 @@ const FOOD = {
 const eat = page => page.route('**/data/food.json*', route => route.fulfill({ json: FOOD }));
 const area = (page, id) => page.locator(`#map-food button[data-area="${id}"]`);
 const row = (page, name) => page.locator('#map-food button', { hasText: name });
-const picture = page => page.evaluate(() => document.getElementById('map-canvas').toDataURL());
 
 async function openFood(page, isMobile) {
   await eat(page);

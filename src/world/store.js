@@ -395,6 +395,7 @@ export function makeStore(manifest, farPack) {
     fetchRoads: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
     fetchFood: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
     fetchPhoto: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
+    fetchWalk: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
   };
 }
 
@@ -488,6 +489,12 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
   store.fetchRoads = async () => {
     const json = JSON.parse(new TextDecoder().decode(await get('roads.graph.json', 'roads.graph.json')));
     if (!json || json.v !== 1 || !Array.isArray(json.n) || !Array.isArray(json.e)) throw new Error('roads.graph.json: bad json');
+    return json;
+  };
+  // The graph of the mapped walks (walk.graph.json, see shared/walk-graph.js), for the people: its parsed JSON.
+  store.fetchWalk = async () => {
+    const json = JSON.parse(new TextDecoder().decode(await get('walk.graph.json', 'walk.graph.json')));
+    if (!json || json.v !== 1 || !Array.isArray(json.n) || !Array.isArray(json.e) || !Array.isArray(json.p)) throw new Error('walk.graph.json: bad json');
     return json;
   };
   // Both files of a tile, with the same ?v= rule; the tile fails if either does. A road record of another version (a page

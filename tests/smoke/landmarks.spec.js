@@ -7,8 +7,9 @@ const farLand = page => page.evaluate(() => window.__sim.step(900));
 // A test that only walks or aims the camera needs no picture: with drawing off only its `step` calls draw.
 const UNDRAWN = { drawing: false };
 
-async function boot(page, query = '?style=classic', { drawing = true } = {}) {
-  await page.goto(`./${query}`);
+// Nobody walks in these (?people=0), but in the tests that hold a budget: they say `people`.
+async function boot(page, query = '?style=classic', { drawing = true, people = false } = {}) {
+  await page.goto(`./${query}${people ? '' : '&people=0'}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   if (!drawing) await page.evaluate(() => window.__sim.setDrawing(false));
   await page.evaluate(() => window.__sim.ready);
@@ -45,7 +46,7 @@ test('Burruss Hall is built, within its budget, and solid', async ({ page }) => 
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await boot(page);
+  await boot(page, undefined, { people: true });
   await toBurruss(page);
   const info = (await page.evaluate(() => window.__sim.landmarks())).find(l => l.id === 'burruss-hall');
   expect(info.present).toBe(true);
@@ -166,7 +167,7 @@ test('the War Memorial is built, within its budget, and the player arrives at th
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await boot(page);
+  await boot(page, undefined, { people: true });
   await toMemorial(page);
   const info = (await page.evaluate(() => window.__sim.landmarks())).find(l => l.id === 'war-memorial');
   expect(info).toMatchObject({ present: true });
@@ -257,7 +258,7 @@ for (const quality of ['smooth', 'detailed']) {
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     await page.setViewportSize({ width: 640, height: 360 });
-    await boot(page, `?style=realistic&quality=${quality}`, UNDRAWN);
+    await boot(page, `?style=realistic&quality=${quality}`, { ...UNDRAWN, people: true });
     expect((await page.evaluate(() => window.__sim.choice())).style).toBe('realistic');
     const smooth = quality === 'smooth';
     for (const [id, cap] of [['burruss-hall', smooth ? 20_000 : 40_000], ['war-memorial', smooth ? 12_000 : 16_000]]) {
@@ -294,7 +295,7 @@ for (const style of ['classic', 'realistic']) for (const quality of ['smooth', '
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     await page.setViewportSize({ width: 640, height: 360 });
-    await boot(page, `?style=${style}&quality=${quality}`, { drawing: style !== 'realistic' });
+    await boot(page, `?style=${style}&quality=${quality}`, { drawing: style !== 'realistic', people: true });
     expect((await page.evaluate(() => window.__sim.choice())).style).toBe(style);
     const within = (stats, where) => {
       expect(stats.calls + (stats.shadowCalls ?? 0), `${where}: draw calls`).toBeLessThanOrEqual(250);

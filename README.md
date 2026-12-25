@@ -15,6 +15,10 @@ It starts with campus and grows to cover the whole town. Walk the Drillfield, he
 
 The map screen lists the town's places to eat under Food, by area, in both looks. Open an area to see its names on the picture and in a list, and choose one to stand outside it: at a door downtown where the building has one drawn, else by the nearest street wall. The list is from OpenStreetMap, carries its date on screen, and is only as complete and current as the map.
 
+## People
+
+People walk the mapped paths and sidewalks of campus and downtown, in both looks. They keep to the right, wait at the kerb for a car, and step aside for you where there is room; where there is none they turn back. You cannot walk through them. A campus view has up to 60 of them (25 in Smooth quality), a house street a handful, and a street with no mapped walk has nobody. Where a path meets a building they fade in and out, with no door. They are nobody in particular: no names, no likeness, no marks. Add `?people=0` to the address to leave them out.
+
 ## Driving
 
 Two cars are parked on campus and downtown: a pickup on Drillfield Drive, behind you when you start, and a small car on College Avenue. Walk up to one and press E (on a touch screen, tap Enter). A dot on the minimap marks each, and "My pickup" on the map screen takes you to the pickup. Parked cars stand along some streets and in car parks; they are solid but cannot be driven.
@@ -34,7 +38,7 @@ On a touch screen the left thumb steers, and Gas, Brake and Hand brake are under
 
 With a game controller (standard layout): the left stick steers, RT is gas, LT brakes and reverses, A is the handbrake, Y gets in or out, Back goes to the road and X changes the view. On foot the left stick walks and the right stick looks. The map is opened by keyboard, mouse or touch.
 
-Cars are slower off the road, and stop at buildings, trees, other cars, water, steep banks and ground kept for walking, such as the Drillfield lawn. They cannot enter the stadium. Nothing in a car breaks. Along a street, a car that meets the edge of ground kept for walking at a slant is turned along it and rolls on; only one that heads straight at it is stopped. One stretch of Drillfield Drive passes in front of Burruss Hall and stays open to cars.
+Cars are slower off the road, and stop at buildings, trees, other cars, water, steep banks and ground kept for walking, such as the Drillfield lawn. They cannot enter the stadium. Nothing in a car breaks. Along a street, a car that meets the edge of ground kept for walking at a slant is turned along it and rolls on; only one that heads straight at it is stopped. One stretch of Drillfield Drive passes in front of Burruss Hall and stays open to cars. A car brakes to a stop short of people and never touches one.
 
 ## Goals
 

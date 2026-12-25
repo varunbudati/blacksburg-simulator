@@ -5,6 +5,7 @@ import { makeGrid, push } from '../../src/shared/car-walls.js';
 import { laneOffset } from '../../src/shared/road.js';
 import { blockedAt, bodyCount, bodyOver } from '../../src/shared/nodrive.js';
 import { handDrive } from './hand-drive.js';
+import { stillWalkers } from './still-walkers.js';
 
 const NORTH = 0, EAST = Math.PI / 2, SOUTH = Math.PI, WEST = -Math.PI / 2;
 const KINDS = ['pickup', 'small'];
@@ -772,5 +773,109 @@ test('its own tracks are no way down a sheer bank', () => {
     let worst = 0;
     run(c, env, GAS, 4, () => { worst = Math.max(worst, -c.pitch); });
     assert.ok(worst < Math.atan(DRIVE.sheer) + 0.03, `${kind}: ${worst} rad nose down`);
+  }
+});
+
+// ---- people. The walkers stand still: the car alone has to keep off them.
+const GAP = 0.45; // m round the car's rectangle that nobody's middle is in (crowd.js)
+const among = (env, at) => { const crowd = stillWalkers(at); return { ...env, person: (pose, from) => crowd.nearCar(pose, from) }; };
+// how far a point is from the car's rectangle, along or across, whichever is more; a car that says no size is a pickup
+const clearance = (c, [x, z]) => {
+  const hx = Math.sin(c.yaw), hz = -Math.cos(c.yaw), rx = x - c.x, rz = z - c.z;
+  return Math.max(Math.abs(rx * hx + rz * hz) - 2.65, Math.abs(rz * hx - rx * hz) - 1);
+};
+const never = (at) => (c) => { for (const p of at) assert.ok(clearance(c, p) > GAP - 1e-3, `a person ${clearance(c, p)} m from the ${c.kind} at ${c.x}, ${c.z}`); };
+
+test('asked about people and told of none, a car goes as it did', () => {
+  const drive = (env) => {
+    const c = car('pickup', 0, 0, 0, NORTH);
+    run(c, env, (x, t) => ({ throttle: t < 4 ? 1 : -1, steer: Math.sin(t), handbrake: t > 2 && t < 2.5 }), 8);
+    return [c.x, c.z, c.yaw, c.u, c.w, c.blocked];
+  };
+  assert.deepEqual(drive({ ...open(), person: () => false }), drive(open()));
+});
+
+test('it stops short of a person ahead, at 5 and at 30 m/s', () => {
+  for (const kind of KINDS) {
+    for (const v of [5, 30]) {
+      const at = [[0, -200]], c = car(kind, 0, 0, v === 5 ? -180 : -40, NORTH, { u: v });
+      run(c, among(open(), at), { throttle: v === 5 ? 0.2 : 1 }, 15, never(at));
+      assert.equal(c.u, 0, `${kind} at ${v}`);
+      assert.ok(clearance(c, at[0]) < 3, `${kind} at ${v}: ${clearance(c, at[0])} m short`);
+      assert.equal(c.blocked, 'person');
+    }
+  }
+});
+
+test('for a person 130 m ahead at 30 m/s it slows at about 4 m/s2, never at once', () => {
+  const at = [[0, -130]], c = car('pickup', 0, 0, 0, NORTH, { u: 30 });
+  let was = 30, hardest = 0, first = null;
+  run(c, among(open(), at), GAS, 15, (x, t) => {
+    hardest = Math.max(hardest, (was - x.u) * 60);
+    if (first === null && x.u < was - 0.01) first = -x.z;
+    was = x.u;
+    never(at)(x);
+  });
+  assert.ok(hardest < DRIVE.softBrake + 0.1, `${hardest} m/s2`);
+  assert.ok(first < 25, `it began to slow after ${first} m`);
+  assert.equal(c.u, 0);
+});
+
+test('reversing and turning, it stops short too', () => {
+  for (const kind of KINDS) {
+    const behind = [[0, 15]], c = car(kind, 0, 0, 0, NORTH);
+    run(c, among(open(), behind), BACK, 10, never(behind));
+    assert.ok(c.u === 0 && c.z > 8, `${kind}: u ${c.u}, z ${c.z}`);
+    // on a full turn, people at places round the circle it would drive, forward and backward
+    for (const throttle of [0.5, -0.5]) {
+      for (let a = 0; a < 16; a++) {
+        const at = [[7 * Math.sin((a * Math.PI) / 8) + 4, 7 * Math.cos((a * Math.PI) / 8)]];
+        const x = car(kind, 0, 0, 0, NORTH), env = among(open(), at);
+        if (env.person(x)) continue;
+        run(x, env, { throttle, steer: 1 }, 12, never(at));
+      }
+    }
+  }
+});
+
+test('a handbrake slide does not reach a person', () => {
+  for (const kind of KINDS) {
+    let tried = 0;
+    for (let x = -2; x <= 14; x += 1.6) {
+      for (let z = -30; z <= -6; z += 2.4) {
+        const at = [[x, z]], c = car(kind, 0, 0, 0, NORTH, { u: 18 }), env = among(open(), at);
+        if (env.person(c)) continue;
+        tried++;
+        run(c, env, (q, t) => ({ throttle: t < 0.3 ? 1 : 0, steer: 1, handbrake: t > 0.3 }), 6, never(at));
+      }
+    }
+    assert.ok(tried > 100);
+  }
+});
+
+test('by one person already, it still never reaches another', () => {
+  for (const kind of KINDS) {
+    // one beside it within the gap, one ahead
+    const at = [[1.3, 0], [0, -4]], c = car(kind, 0, 0, 0, NORTH), env = among(open(), at);
+    assert.ok(env.person(c), `${kind}: somebody beside it`);
+    run(c, env, GAS, 4, never([at[1]]));
+    assert.equal(c.blocked, 'person');
+    // and from beside the one it is by it may still drive off
+    const back = car(kind, 0, 0, 0, NORTH);
+    run(back, env, BACK, 3);
+    assert.ok(back.z > 1, `${kind}: ${back.z} m back`);
+  }
+});
+
+test('already on the edge of kept ground, it still stops for a person', () => {
+  // the ground east of x = 0.8 is kept: the car runs along its edge with every circle on it already, where the look
+  // ahead for blocked ground has nothing to say
+  const env = { ...open(), blocked: (x, z, y, r) => (x + r > 0.8 ? 'keep' : null) };
+  for (const v of [8, 30]) {
+    const at = [[0, v === 8 ? -40 : -130]], c = car('pickup', 0, 0, 0, NORTH, { u: v });
+    let hardest = 0, was = v;
+    run(c, among(env, at), GAS, 15, (x) => { hardest = Math.max(hardest, (was - x.u) * 60); was = x.u; never(at)(x); });
+    assert.ok(hardest < DRIVE.softBrake + 0.1, `${hardest} m/s2 from ${v}`);
+    assert.ok(c.u === 0 && c.z < at[0][1] + 8, `${c.u} m/s at ${c.z}`);
   }
 });

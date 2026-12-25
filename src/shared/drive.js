@@ -115,6 +115,8 @@ export function createCar(kind, x, y, z, yaw) {
 //                                           that is kept from cars: the circles leave its corners out
 //     overBy(x, z, yaw, y, size) -> number  optional, with over: how much of it is, for a car that is over already
 //     beside(x, z, y, r) -> bool            optional: whether there is carriageway at (x, z) or r from it
+//     person(pose) -> bool                  optional: whether a person is by a car at pose { x, z, yaw, kind, gy, y,
+//                                           length, width }: no move takes a car from clear of everyone to by someone
 //   }
 export function stepCar(car, input, dt, env) {
   const throttle = unit(input?.throttle), steer = unit(input?.steer), handbrake = !!input?.handbrake;
@@ -327,7 +329,7 @@ function substep(car, throttle, steerInput, handbrake, env) {
       u = Math.sign(u) * Math.max(Math.abs(u) - DRIVE.brake * h, Math.min(Math.abs(u), DRIVE.leadSpeed));
       w = 0;
       reason = null;
-    } else if (reason && (eased(car, x0, z0, yaw0, env) || backed(car, x0, z0, yaw0, env, dir, grid, skip, most))) {
+    } else if (reason && reason !== 'person' && (eased(car, x0, z0, yaw0, env) || backed(car, x0, z0, yaw0, env, dir, grid, skip, most))) {
       u -= u * Math.min(h, 1);
       reason = null;
     }
@@ -644,19 +646,14 @@ function lookAhead(car, dir, env) {
   const v = Math.max(car.u * dir, 0), stop = (v * v) / (2 * DRIVE.softBrake) + DRIVE.softLead;
   const far = Math.max(stop, v * DRIVE.loadingTime), k = curvature(car, v);
   const near = Math.min(Math.ceil(stop / 2), 12);
+  // before the line below: a car whose end stands on blocked ground still stops for people
+  if (personAhead(car, dir, stop, k, env)) return 'person';
   if (env.blocked(car.x + Math.sin(car.yaw) * a, car.z - Math.cos(car.yaw) * a, car.gy, spec.radius)) return null;
   let at; // whether the car heads straight at kept ground, once asked
   for (let i = 1; i <= near + 4; i++) {
     const d = i <= near ? (stop * i) / near : stop + ((far - stop) * (i - near)) / 4;
     if (i > near && far <= stop) break;
-    const s = d * dir, turned = Math.max(-QUARTER, Math.min(QUARTER, k * s)), yaw = car.yaw + turned;
-    let x, z;
-    if (Math.abs(turned) < 1e-6) { x = car.x + Math.sin(car.yaw) * s; z = car.z - Math.cos(car.yaw) * s; }
-    else { // on the arc; past a quarter turn it is taken no further round
-      const R = s / turned;
-      x = car.x + (Math.cos(car.yaw) - Math.cos(yaw)) * R;
-      z = car.z - (Math.sin(yaw) - Math.sin(car.yaw)) * R;
-    }
+    const s = d * dir, { x, z, yaw } = onArc(car, k, s);
     // the middle of the end only: a circle of the car's width would brake it on every bend of a road beside such ground
     const px = x + Math.sin(yaw) * a, pz = z - Math.cos(yaw) * a;
     const reason = env.blocked(px, pz, car.gy, 0);
@@ -674,6 +671,31 @@ function lookAhead(car, dir, env) {
 }
 const QUARTER = Math.PI / 2;
 
+// The car s metres along the arc of curvature k from where it is, in a pose that the next call writes over.
+function onArc(car, k, s) {
+  const turned = Math.max(-QUARTER, Math.min(QUARTER, k * s)), yaw = car.yaw + turned;
+  // past a quarter turn it is taken no further round
+  if (Math.abs(turned) < 1e-6) return poseOf(car, car.x + Math.sin(car.yaw) * s, car.z - Math.cos(car.yaw) * s, yaw);
+  const R = s / turned;
+  return poseOf(car, car.x + (Math.cos(car.yaw) - Math.cos(yaw)) * R, car.z - (Math.sin(yaw) - Math.sin(car.yaw)) * R, yaw);
+}
+const AT = {};
+function poseOf(car, x, z, yaw) {
+  AT.kind = car.kind; AT.length = car.length; AT.width = car.width; AT.y = car.y; AT.gy = car.gy;
+  AT.x = x; AT.z = z; AT.yaw = yaw;
+  return AT;
+}
+
+// Whether someone is by the car's way within `stop` metres. The places tried are no more than the car's length apart, far
+// closer than those for blocked ground: at speed those would step over a person.
+function personAhead(car, dir, stop, k, env) {
+  // from where it is: someone it is by already holds it only if it would come nearer them, so that it can leave
+  if (!env.person) return false;
+  const n = Math.ceil(stop / CARS[car.kind].length);
+  for (let i = 1; i <= n; i++) if (env.person(onArc(car, k, ((stop * i) / n) * dir), car)) return true;
+  return false;
+}
+
 // The reason a circle, or the body, that was clear before the step stands on blocked ground after it, or null.
 function entered(car, x0, z0, yaw0, env) {
   const spec = CARS[car.kind], { offsets, radius } = spec;
@@ -687,6 +709,7 @@ function entered(car, x0, z0, yaw0, env) {
     if (!env.over(x0, z0, yaw0, car.gy, spec)) return 'keep';
     if (env.overBy?.(car.x, car.z, car.yaw, car.gy, spec) > env.overBy(x0, z0, yaw0, car.gy, spec)) return 'keep';
   }
+  if (env.person?.(car, poseOf(car, x0, z0, yaw0))) return 'person';
   return null;
 }
 

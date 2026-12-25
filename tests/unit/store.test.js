@@ -495,6 +495,14 @@ test('the trunks near a point are those of its own and the next tile, and follow
   assert.deepEqual(circlesOf(store.trunksNear(60, 60)), []);
 });
 
+test('the trunks within a reach of a point come as one list, from every tile that holds one', () => {
+  const store = makeStore(manifest, farPack());
+  store.addTile('0_0', solidTile(0, 0, { trees: [[1, 100], [60, 60], [200, 200]] }));
+  store.addTile('-1_0', solidTile(-1, 0, { trees: [[-20, 100]] }));
+  const out = store.trunksWithin(1, 100, 32, []);
+  assert.deepEqual(circlesOf([out]).sort(), ['-20,100', '1,100']);
+});
+
 test('no trunk is solid at the edge of the area, where it would hold a walker against it', () => {
   const store = makeStore(manifest, farPack());
   store.addTile('0_0', solidTile(0, 0, { trees: [[247.5, 100], [246, 120]] }));
