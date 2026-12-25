@@ -1,0 +1,18 @@
+{
+  "source": "Street photographs, looked at only. Places along a street are estimates, good to some metres.",
+  "stretches": [
+    { "street": "Main Street, south-west side, north-west of College Avenue", "from": [614.6, -320], "to": [655.6, -272.2], "spacing": 18 },
+    { "street": "Main Street, south-west side, College Avenue to Roanoke Street", "from": [666, -260], "to": [716.1, -201.6], "spacing": 16 },
+    { "street": "Main Street, north-east side, 220 to 200", "from": [620.7, -331.9], "to": [665, -280.2], "spacing": 21, "back": true },
+    { "street": "Main Street, north-east side, past the post office", "from": [675.4, -268.1], "to": [694, -246.4], "spacing": 19, "back": true },
+    { "street": "Main Street, north-east side, 114 to Roanoke Street", "from": [702.1, -237], "to": [728.1, -206.6], "spacing": 19 },
+    { "street": "North Main Street, up the hill on the lawn side, lower part", "from": [594.4, -335.6], "to": [573.1, -364.7], "spacing": 18 },
+    { "street": "North Main Street, up the hill on the lawn side, round the bend", "from": [564.5, -376], "to": [546.7, -413.3], "spacing": 20 },
+    { "street": "North Main Street service street, 302 to 322", "from": [611.6, -372.5], "to": [584, -407], "spacing": 15 },
+    { "street": "College Avenue, south-east side, Main Street to Draper Road", "from": [596.1, -332.3], "to": [527.3, -277.5], "spacing": 21 },
+    { "street": "College Avenue, south-east side, Draper Road to 217", "from": [515.6, -268.1], "to": [489.8, -247.5], "spacing": 22 },
+    { "street": "College Avenue, north-west side", "from": [594.1, -341.2], "to": [533.2, -292.6], "spacing": 25 },
+    { "street": "South Main Street, south-west side", "from": [788.4, -117.3], "to": [822.9, -77.1], "spacing": 25 },
+    { "street": "South Main Street, north-east side, before 205", "from": [825.8, -92.8], "to": [843.4, -72.3], "spacing": 14 }
+  ]
+}

@@ -26,6 +26,7 @@ import { noCars, noParked } from './no-cars.js';
 import { createWalkers } from './walkers.js';
 import { createMoving } from './traffic.js';
 import { trafficLayer } from './world/traffic-layer.js';
+import { createStreetLamps } from './world/street-lamps.js';
 import { roadMaterial } from './world/road-material.js';
 import { buildVehicle } from './world/vehicle-mesh.js';
 import { createVehicles, allowed, HINT, HINT_TOUCH } from './vehicles.js';
@@ -268,9 +269,14 @@ async function main() {
     parkedCars = noParked();
   }
   scene.add(parkedCars.object);
+  const lamps = createStreetLamps({
+    palette, makeMaterial: realistic?.avatarMaterial,
+    ground: (x, z) => groundAt(x, z, store.heightAt(x, z) + 1, store.heightAt, store.surfacesNear(x, z)),
+  });
+  scene.add(lamps.object);
   // parked cars last: they read the walls, floors and road surfaces of the layers before them
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(texture => renderer.initTexture(texture)), buildings, trees, landmarks, roads, parkedCars, trafficRoads],
+    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(texture => renderer.initTexture(texture)), buildings, trees, landmarks, roads, lamps.layer, parkedCars, trafficRoads],
     needs: realistic?.needs, onCentre: realistic?.onCentre,
     onTileReady: tileData => {
       realistic?.tileReady(tileData);
@@ -465,6 +471,7 @@ async function main() {
     walkers.draw(camera);
     moving.draw(camera);
     parkedCars.update(player.state.x, player.state.z);
+    lamps.update(camera.position.x, camera.position.z);
     trees.follow?.(player.state.x, player.state.z); // Classic's; the Realistic trees follow in realistic.frame
     if (realistic) {
       realistic.blob.object.visible = avatar.object.visible;
@@ -565,6 +572,7 @@ async function main() {
     },
     tileLod: key => streamer.tileLod(key),
     parked: () => parkedCars.count(),
+    lamps: () => ({ n: lamps.shown(), triangles: lamps.shownTriangles() }),
     landmarks: () => landmarks.list(),
     topAt: (x, z) => {
       const meshes = [];

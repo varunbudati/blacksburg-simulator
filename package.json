@@ -17,7 +17,8 @@
     "check:budget": "node tools/check-budget.mjs",
     "bake": "node tools/bake.mjs",
     "check:data": "node tools/check-data.mjs",
-    "food": "node tools/food.mjs"
+    "food": "node tools/food.mjs",
+    "lamps": "node tools/lamps.mjs"
   },
   "dependencies": {
     "three": "0.187.0"

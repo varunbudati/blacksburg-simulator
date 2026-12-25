@@ -80,6 +80,9 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `carShade` | `#14161a` | The soft shade painted under a car |
 | `parkedPaint` | `#e6e7e3` `#8d9398` `#2a2d31` `#bcc2c7` `#2f578a` `#a63a32` | Parked cars: white, grey, black, silver, blue, red |
 | `trafficPaint` | `#e6e7e3` `#8d9398` `#2a2d31` `#bcc2c7` `#2f578a` `#a63a32` `#46745a` | Moving cars: white, grey, black, silver, blue, red, green |
+| `lampPost` | `#2d2f33` | Downtown street lamps: the post, foot and finial |
+| `lampGlobe` | `#e4e6e1` | Their frosted globes |
+| `lampCap` | `#999e9f` | Their ribbed caps |
 | `busBody` | `#e8dfc2` | The town bus above its windows' foot |
 | `busSkirt` | `#4a4e54` | The town bus below it |
 | `darkGlass` | `#2b3844` | Windows of moving cars and the bus |
@@ -236,7 +239,11 @@ Parked cars stand along streets that are widened for parking and in car parks. T
 
 A signal crossing has a mast arm on each approach: a pole at the far right corner and an arm back over the lanes, with a head a lane and at least two, red on top, the bottom 4.6 m over the road, on a dark backplate with a yellow edge behind, where each lamp has a round cover. A lane that only turns left has a fourth lamp, a green arrow, where its group has a protected left. A hand and a walking figure on the pole speak to walkers. A stop sign (an octagon 0.75 m across) or a give way sign (a triangle 0.9 m a side) stands where the map has one or a small road meets a bigger one, 1 m before the line, right of the road, its bottom 2.1 m up. A bus stop is a plain post with the picture of a bus on its plate. The only lettering is STOP and YIELD, built of strokes. Two signal crossings that one road of 40 m or less joins go by one clock, and the light of an arm too short to wait on does not hold a car that comes to it through the lit crossing before.
 
-A post never stands on a carriageway, on ground kept plain, in a building or a trunk, or where it would leave a walk too narrow to pass; where there is no such place, there is none. They come and go with the tiles, are drawn within 200 m, at most 10,000 triangles, in two draw calls. The lamps are computed from the time alone.
+A post never stands on a carriageway, on ground kept plain, in a building or a trunk, or where it would leave a walk too narrow to pass; where there is no such place, there is none. They come and go with the tiles, are drawn within 200 m, at most 10,000 triangles, in two draw calls. The lamps are computed from the time alone. The mast poles stop you and your car where there is room round them; the people walking are not told of them.
+
+## Street lamps
+
+Stretches of both pavements of College Avenue, Main Street and South Main Street downtown, the walk up the hill and the service street by it have lamps, the same in both looks: a black tapered post on a stepped foot, a pale frosted acorn globe under a ribbed cap and a small finial, 4 m in all. It is always day, so no lamp glows. Where each stands is a list in `src/shared/lamp-posts.js`, placed by rule from how the streets look in photographs, not surveyed. A lamp stops you and your car as a trunk does, and the people walking keep off it. It stands behind the kerb, never on a carriageway, on ground kept plain or for walking, before the doors of the described shop fronts or where it would leave a walk too narrow to pass. They come and go with the tiles, are whole to 40 m, simple from there to 250 m and not drawn beyond, at most 10,000 triangles in two draw calls, and in the Realistic look one more for their shadows.
 
 ## The map
 

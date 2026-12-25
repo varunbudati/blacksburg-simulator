@@ -14,6 +14,7 @@ import { protectOf } from './lib/roads/protect.mjs';
 import { segmentIndex } from './lib/scatter.mjs';
 import { G, config } from './lib/terrain.mjs';
 import { decodeWalk } from '../src/shared/walk-graph.js';
+import { LAMPS } from '../src/shared/lamp-posts.js';
 
 const DATA = fileURLToPath(new URL('../public/data/', import.meta.url));
 const problems = [];
@@ -406,6 +407,12 @@ for (const [name, want] of Object.entries(PHOTOS)) {
 if (photoBytes > PHOTO_LIMIT) fail(`the photo files have ${count(photoBytes)} bytes, the most is ${count(PHOTO_LIMIT)}`);
 const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).', 'Building heights: Town of Blacksburg (CC0)'];
 if (JSON.stringify(manifest.credits) !== JSON.stringify(CREDITS)) fail(`manifest.json credits are ${JSON.stringify(manifest.credits)}`);
+
+// no street lamp (npm run lamps) stands on ground that is kept
+for (let i = 0; i < LAMPS.length; i += 2) {
+  const x = LAMPS[i], z = LAMPS[i + 1];
+  if ([...config.noDrive, ...config.plainGround].some((ring) => pointInRing(ring, x, z))) fail(`a street lamp at ${x.toFixed(2)}, ${z.toFixed(2)} is on kept ground`);
+}
 
 const origin = tiles.get('0_0')?.[0];
 if (origin !== 0) fail(`height at the origin is ${origin} cm, expected 0`);

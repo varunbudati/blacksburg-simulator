@@ -116,7 +116,10 @@ export function createMoving({ store, layer, graph, cap, radius, buses = 0, pale
     }
   }
 
-  const shown = () => { if (on) scene.add(mesh.object, signs.object); else scene.remove(mesh.object, signs.object); };
+  const shown = () => {
+    if (on) scene.add(mesh.object, signs.object); else scene.remove(mesh.object, signs.object);
+    store.setPoles?.(on ? signs.poles() : []); // what is not drawn is not in the way
+  };
 
   // the signal crossings nearest the player, and what their two groups show now
   const nearest = () => json_.j.map((c, j) => {
@@ -141,7 +144,7 @@ export function createMoving({ store, layer, graph, cap, radius, buses = 0, pale
       crossings = createCrossings(json, plans, (n) => [g.n[4 * n] / 10, g.n[4 * n + 1] / 10]);
       traffic = createTraffic({ roads, junctions: createJunctions(json), graph: g, traffic: json, seed: SEED, cap, radius, plans, buses });
       mesh = buildTrafficMesh(palette, makeMaterial, traffic.cars.length);
-      signs = createStreetSigns({ graph: g, traffic: json, palette, makeMaterial, keep, has: store.has, heightAt: store.heightAt });
+      signs = createStreetSigns({ graph: g, traffic: json, palette, makeMaterial, keep, has: store.has, heightAt: store.heightAt, onStand: (poles) => on && store.setPoles?.(poles) });
       layer.watch(tile, (key) => { roads.dropPieces(key); traffic.dropTile(key); signs.dropTile(key); });
       if (on) shown();
     }).catch((e) => warn(`traffic is not available: ${e.message}`));

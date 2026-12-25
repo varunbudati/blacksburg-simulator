@@ -21,6 +21,8 @@ const PIER_IN = 1.7, PIER_OUT = 2.4, HEAD_AT = 2.05; // from the middle of the f
 const CENTRE_TOP = 9.3, CENTRE_O = 0.085, PIER_O = 0.1;
 const SILL = 4.65, WINDOW_W = 0.87, WINDOW_HIGH = 2.25, APART = 1.15;
 
+export const DOORWAY = RECESS_W; // m: the deep doorway, in the middle of the front
+
 export default function theatre(S, B, dress, entry, { detail }) {
   const { len, mid, cut, T, foot } = S, c = len / 2;
   const paint = (key, layer = LAYER.plaster) => ({ col: rgb(style.fronts[key]), layer });
