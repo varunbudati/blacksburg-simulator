@@ -339,6 +339,8 @@ async function main() {
   const mapscreen = createMapScreen({
     places: listedPlaces(PLACES, projector, store.worldBounds), projector, bounds: store.worldBounds, palette,
     mine: MY_PICKUP, showMine: () => vehicles.cars.length > 0,
+    loadPhoto: file => store.fetchPhoto(file).then(bytes => createImageBitmap(new Blob([bytes], { type: 'image/webp' }))),
+    smallPhoto: profileName === 'smooth', say: (message, ms) => toast(message, ms, true),
     whereAmI: () => ({ x: player.state.x, z: player.state.z, yaw: player.view.yaw }),
     choose: (place, byMouse) => {
       if (travelling) return;

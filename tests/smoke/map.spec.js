@@ -684,6 +684,177 @@ test('the map works with no food file', async ({ page, isMobile }) => {
   await expect(page.locator('#map-food')).toHaveText('');
 });
 
+// ---- The satellite photo ---------------------------------------------------------------------------------------------
+
+const CREDIT = 'Aerial photo: USDA NAIP 2023, via USGS';
+
+// The names of the photo files asked for, as they are asked for.
+function photos(page) {
+  const asked = [];
+  page.on('request', r => { const m = r.url().match(/\/data\/photo\/([^?]+)/); if (m) asked.push(m[1]); });
+  return asked;
+}
+
+async function mapOpen(page, isMobile) {
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+}
+
+test('the photo is asked for at the first press and no sooner, and a second press gives the drawn map back', async ({ page, isMobile }) => {
+  const problems = watch(page), asked = photos(page);
+  await mapOpen(page, isMobile);
+  const button = page.locator('#map-photo'), credit = page.locator('#map-photo-credit');
+  await expect(button).toHaveText('Satellite');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(credit).toBeHidden();
+  const drawn = await picture(page);
+  expect(asked).toEqual([]);
+
+  await choose(button, isMobile);
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(credit).toHaveText(CREDIT);
+  await expect(credit).toBeVisible();
+  expect(await picture(page)).not.toBe(drawn);
+  expect(asked).toEqual(['campus.webp']);
+  await expect(page.locator('#credit')).toHaveText('© OpenStreetMap contributors');
+
+  await choose(button, isMobile);
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(credit).toBeHidden();
+  expect(await picture(page)).toBe(drawn);
+
+  // and from the keyboard, with the file already here
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(credit).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  expect(asked).toEqual(['campus.webp']);
+  expect(problems).toEqual([]);
+});
+
+test('the choice of the photo holds over closing, the views and the areas of places to eat', async ({ page, isMobile }) => {
+  const asked = photos(page), town = isMobile ? 'town-small.webp' : 'town.webp';
+  await mapOpen(page, isMobile);
+  const button = page.locator('#map-photo'), credit = page.locator('#map-photo-credit');
+  await choose(button, isMobile);
+  await expect(credit).toBeVisible();
+  await choose(page.locator('#map-close'), isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(credit).toBeVisible();
+
+  await choose(page.locator('#map-view'), isMobile);
+  await expect.poll(() => asked).toEqual(['campus.webp', town]);
+  await expect(credit).toBeVisible();
+  const whole = await picture(page);
+
+  await choose(page.locator('button[data-area="downtown"]'), isMobile);
+  await expect(page.locator('#map-body')).toHaveAttribute('data-view', 'food');
+  await expect(credit).toBeVisible();
+  expect(await picture(page)).not.toBe(whole);
+  await choose(page.locator('button[data-area="south"]'), isMobile);
+  await expect(credit).toBeVisible();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  expect(asked).toEqual(['campus.webp', town]); // each file once
+});
+
+test('a photo that cannot be had is told of, the button goes back, and the next press asks again', async ({ page, isMobile }) => {
+  const asked = photos(page);
+  let broken = true;
+  await page.route('**/data/photo/*', route => (broken ? route.abort() : route.continue()));
+  await mapOpen(page, isMobile);
+  const button = page.locator('#map-photo');
+  const drawn = await picture(page);
+  await choose(button, isMobile);
+  await expect(page.locator('#toast')).toHaveText("Couldn't load the satellite photo. Try again in a moment.");
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#map-photo-credit')).toBeHidden();
+  expect(await picture(page)).toBe(drawn);
+  // the message is seen over the map
+  const top = await page.evaluate(() => Number(getComputedStyle(document.getElementById('toast')).zIndex) > Number(getComputedStyle(document.getElementById('map')).zIndex));
+  expect(top).toBe(true);
+
+  broken = false;
+  await choose(button, isMobile);
+  await expect(page.locator('#map-photo-credit')).toBeVisible();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  expect(asked).toEqual(['campus.webp', 'campus.webp']);
+});
+
+test('the photo button, the picture and its credit are seen on a screen held either way', async ({ page, isMobile }) => {
+  await mapOpen(page, isMobile);
+  await choose(page.locator('#map-photo'), isMobile);
+  await expect(page.locator('#map-photo-credit')).toBeVisible();
+  for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(size);
+    for (const id of ['#map-photo', '#map-view', '#map-close', '#map-canvas', '#map-photo-credit']) {
+      await expect(page.locator(id), `${id} at ${size.width}`).toBeInViewport({ ratio: 1 });
+    }
+    // the credit stands under the picture
+    const [canvas, credit] = await Promise.all(['#map-canvas', '#map-photo-credit'].map(id => page.locator(id).boundingBox()));
+    expect(credit.y).toBeGreaterThanOrEqual(canvas.y + canvas.height - 1);
+  }
+});
+
+test('a photo that fails after it is no longer wanted is not told of', async ({ page, isMobile }) => {
+  const held = [];
+  await page.route('**/data/photo/*', route => { held.push(route); });
+  await mapOpen(page, isMobile);
+  const button = page.locator('#map-photo'), toast = page.locator('#toast');
+  const fail = async () => {
+    await expect.poll(() => held.length).toBe(1);
+    const failed = page.waitForEvent('console', m => m.text().startsWith('the satellite photo is not available'));
+    await held.pop().abort();
+    await failed;
+  };
+  // pressed off while it was on its way
+  await choose(button, isMobile);
+  await choose(button, isMobile);
+  await fail();
+  await expect(toast).not.toContainText('satellite');
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  // the map closed while it was on its way: the choice stays for the next opening
+  await choose(button, isMobile);
+  await choose(page.locator('#map-close'), isMobile);
+  await fail();
+  await expect(toast).not.toContainText('satellite');
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('on a narrow upright screen the photo button stands beside the view switch', async ({ page, isMobile }) => {
+  await mapOpen(page, isMobile);
+  // the last with wider letters, as another phone's font may have: the words may take two lines, the row stays one
+  for (const [width, spacing] of [[320, 0], [360, 0], [390, 0], [320, 1]]) {
+    await page.setViewportSize({ width, height: 640 });
+    await page.locator('#map header').evaluate((e, px) => { for (const b of e.querySelectorAll('#map-view, #map-photo')) b.style.letterSpacing = `${px}px`; }, spacing);
+    for (const id of ['#map-photo', '#map-view']) await expect(page.locator(id), `${id} at ${width}`).toBeInViewport({ ratio: 1 });
+    const [view, button] = await Promise.all(['#map-view', '#map-photo'].map(id => page.locator(id).boundingBox()));
+    expect(Math.abs(view.y + view.height / 2 - (button.y + button.height / 2)), `one row at ${width}`).toBeLessThan(2);
+    expect(view.x + view.width, `side by side at ${width}`).toBeLessThanOrEqual(button.x);
+    // and neither of the switch's words runs out of it
+    expect(await page.locator('#map-view').evaluate(e => e.scrollWidth - e.clientWidth), `words at ${width}`).toBeLessThanOrEqual(0);
+  }
+});
+
+test('the photo comes and goes without the picture moving or changing size', async ({ page, isMobile }) => {
+  await mapOpen(page, isMobile);
+  const button = page.locator('#map-photo'), credit = page.locator('#map-photo-credit');
+  for (const size of [{ width: 1280, height: 800 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(size);
+    const before = await page.locator('#map-canvas').boundingBox();
+    await choose(button, isMobile);
+    await expect(credit).toBeVisible();
+    expect(await page.locator('#map-canvas').boundingBox(), `with the photo at ${size.width}`).toEqual(before);
+    await choose(button, isMobile);
+    await expect(credit).toBeHidden();
+  }
+});
+
 test('the view button shows its picture though the list was scrolled down', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'an upright phone only: elsewhere the picture stays beside the list');
   await openFood(page, isMobile);

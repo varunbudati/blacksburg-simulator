@@ -1,5 +1,5 @@
-// Measures the first load of the built site: everything in dist/ except dist/data/t/, plus the
-// .h.bin and .json files of the 25 tiles around the spawn tile.
+// Measures the first load of the built site: everything in dist/ except dist/data/t/ and dist/data/photo/ (the aerial
+// photo, asked for only when its button is pressed), plus the .h.bin and .json files of the 25 tiles around the spawn tile.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,8 +36,10 @@ if (missing.length) {
   for (const f of missing) console.error(`FAIL: missing ${f}`);
   process.exit(1);
 }
+const photoDir = join(dist, 'data', 'photo');
 let total = 0, count = 0, tileBytes = 0;
 for (const f of listFiles(dist)) {
+  if (f.startsWith(photoDir)) continue;
   const inTiles = f.startsWith(tilesDir);
   if (inTiles && !near.has(f)) continue;
   const size = statSync(f).size;

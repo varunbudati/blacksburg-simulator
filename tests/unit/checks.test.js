@@ -53,6 +53,7 @@ function smallTown() {
     ...manifest, tileRange, farRange: tileRange, tiles: Object.fromEntries(keys.map((k) => [k, manifest.tiles[k]])),
   });
   cpSync(join(root, 'public/data/food.json'), join(copy, 'public/data/food.json'));
+  cpSync(join(root, 'public/data/photo'), join(copy, 'public/data/photo'), { recursive: true });
   const overview = read('public/data/overview.json');
   write('public/data/overview.json', { ...overview, b: overview.b.slice(0, ids.length) });
   if (existsSync(join(root, 'public/data/roads.graph.json'))) cpSync(join(root, 'public/data/roads.graph.json'), join(copy, 'public/data/roads.graph.json'));
@@ -137,6 +138,26 @@ test('check:data fails when the food list is short, misshapen or gone', () => {
   fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.spots.length = 20; }), /food\.json has 20 places/);
   fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.spots[3][1] = 'shoe shop'; }), /food\.json place 3/);
   fails('check-data.mjs', [FOOD], (f) => rmSync(f), /food\.json is missing/);
+});
+
+test('check:data fails when a photo file is gone, of another size or too heavy', () => {
+  const CAMPUS = 'public/data/photo/campus.webp', SMALL = 'public/data/photo/town-small.webp';
+  fails('check-data.mjs', [CAMPUS], (f) => rmSync(f), /photo\/campus\.webp is missing/);
+  fails('check-data.mjs', [CAMPUS, SMALL], (campus, small) => writeFileSync(campus, readFileSync(small)), /photo\/campus\.webp is 1815 x 2048, expected 2048 x 2048/);
+  fails('check-data.mjs', [SMALL], (f) => writeFileSync(f, Buffer.concat([readFileSync(f), Buffer.alloc(1 << 20)])), /photo\/town-small\.webp has [0-9,]+ bytes/);
+});
+
+test('check:budget does not count the photo, which is asked for only at a press', () => {
+  const heavy = join(copy, 'dist/data/photo/heavy.webp'), other = join(copy, 'dist/heavy.webp');
+  mkdirSync(join(copy, 'dist/data/photo'), { recursive: true });
+  writeFileSync(heavy, Buffer.alloc(16 << 20));
+  try {
+    const r = run('check-budget.mjs');
+    assert.equal(r.status, 0, r.stderr);
+  } finally {
+    rmSync(heavy);
+  }
+  fails('check-budget.mjs', ['dist/heavy.webp'], () => writeFileSync(other, Buffer.alloc(16 << 20)), /over the 15 MB budget/);
 });
 
 test('check:data fails when the tiles lose their paths and areas', () => {

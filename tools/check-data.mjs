@@ -9,6 +9,7 @@ import { bakedKeys, farRange } from './lib/area.mjs';
 import { tileKey } from '../src/shared/tilegrid.js';
 import { SURFACE, decodeRoads, roadPaths } from '../src/shared/road.js';
 import { coverRoads, measureRoads } from './lib/roads/check.mjs';
+import { PHOTOS, webpSize } from '../src/shared/photofiles.js';
 import { protectOf } from './lib/roads/protect.mjs';
 import { segmentIndex } from './lib/scatter.mjs';
 import { G, config } from './lib/terrain.mjs';
@@ -377,6 +378,18 @@ if (existsSync(`${DATA}food.json`)) {
   if (bad >= 0) fail(`food.json place ${bad} is not [name, kind, area, where, x, z, ax, az, yaw, group]`);
 } else fail('food.json is missing: run `npm run food`');
 if (!manifest.osmBase) fail('manifest.json has no osmBase');
+// the aerial photo of the map screen (tools/photo.py): each file there, of its size in pixels, and not too heavy
+const PHOTO_LIMIT = 6 * 1024 * 1024;
+let photoBytes = 0;
+for (const [name, want] of Object.entries(PHOTOS)) {
+  if (!existsSync(`${DATA}photo/${name}`)) { fail(`photo/${name} is missing: run tools/photo.py`); continue; }
+  const bytes = readFileSync(`${DATA}photo/${name}`);
+  photoBytes += bytes.length;
+  const size = webpSize(bytes);
+  if (size?.[0] !== want.width || size[1] !== want.height) fail(`photo/${name} is ${size?.join(' x ') ?? 'not a WebP picture'}, expected ${want.width} x ${want.height}`);
+  if (bytes.length > want.bytes) fail(`photo/${name} has ${count(bytes.length)} bytes, the most is ${count(want.bytes)}`);
+}
+if (photoBytes > PHOTO_LIMIT) fail(`the photo files have ${count(photoBytes)} bytes, the most is ${count(PHOTO_LIMIT)}`);
 const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).', 'Building heights: Town of Blacksburg (CC0)'];
 if (JSON.stringify(manifest.credits) !== JSON.stringify(CREDITS)) fail(`manifest.json credits are ${JSON.stringify(manifest.credits)}`);
 
@@ -388,6 +401,7 @@ console.log(`origin height: ${manifest.originElevM} m above sea level (tile 0_0 
 console.log(`minimum: ${min / 100} m relative (${abs(min)} m above sea level)`);
 console.log(`maximum: ${max / 100} m relative (${abs(max)} m above sea level)`);
 console.log(`relief: ${((max - min) / 100).toFixed(2)} m over ${tiles.size} tiles`);
+console.log(`aerial photo: ${Object.keys(PHOTOS).length} files, ${(photoBytes / 1048576).toFixed(2)} MB`);
 console.log(`map data (OpenStreetMap base ${manifest.osmBase}):`);
 console.log(`  buildings ${allBuildings}, named ${namedCount}, path pieces ${pathCount}, area pieces ${areaCount}, trees ${treeCount}`);
 console.log(`  roofs: ${roofCount} (${roofCounts.scan} from the scan, ${roofCounts.rule} by rule${roofCounts.unlisted ? `, ${roofCounts.unlisted} not in tools/roofs.json` : ''})`);

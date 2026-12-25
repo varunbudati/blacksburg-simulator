@@ -28,6 +28,14 @@ The terrain is baked from the U.S. Geological Survey 3D Elevation Program (3DEP)
 
 Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). https://www.usgs.gov/3d-elevation-program
 
+## Aerial photo
+
+The satellite view of the map screen (`public/data/photo/`) is an aerial photo from the U.S. Department of Agriculture's National Agriculture Imagery Program (NAIP), Virginia 2023, taken at 0.6 m, which is in the U.S. public domain. `tools/photo.py` fetches it from the U.S. Geological Survey's image service and scales it down.
+
+USDA NAIP 2023, via USGS. Map services and data available from U.S. Geological Survey, National Geospatial Program. https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer
+
+The photo is not as it was taken: colours are evened a little, and in places it is painted over with grass or roof from beside them, for ground kept plain and to take out lettering. The places are listed in `tools/photo.json`.
+
 ## Roof heights and shapes, and trees
 
 The roofs are fitted to the U.S. Geological Survey's public laser scan of the area, which is in the U.S. public domain, and the trees of `tools/trees.json` are found in it.

@@ -203,12 +203,19 @@ const LEAST = 300; // metres: the smallest picture of an area's places
 
 // The box of `aspect` (width over depth, 1 or more) that holds the spots with a tenth to spare on each side. Square
 // beside the list, as the first view is, so that the map screen keeps its layout when an area is opened.
-export function groupBounds(spots, aspect = 1) {
+export function groupBounds(spots, aspect = 1, frame) {
   const xs = spots.map(s => s.x), zs = spots.map(s => s.z);
   const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
   const depth = Math.max(LEAST, 1.2 * (z1 - z0), (1.2 * (x1 - x0)) / aspect), width = depth * aspect;
-  const x = (x0 + x1) / 2, z = (z0 + z1) / 2;
-  return { minX: x - width / 2, maxX: x + width / 2, minZ: z - depth / 2, maxZ: z + depth / 2 };
+  let minX = (x0 + x1) / 2 - width / 2, minZ = (z0 + z1) / 2 - depth / 2;
+  // spots well inside `frame` get a picture inside it too, where it fits: past the campus square the photo is soft
+  const x = 0.03 * width, z = 0.03 * depth;
+  if (frame && width <= frame.maxX - frame.minX && depth <= frame.maxZ - frame.minZ
+    && x0 - x >= frame.minX && x1 + x <= frame.maxX && z0 - z >= frame.minZ && z1 + z <= frame.maxZ) {
+    minX = Math.min(Math.max(minX, frame.minX), frame.maxX - width);
+    minZ = Math.min(Math.max(minZ, frame.minZ), frame.maxZ - depth);
+  }
+  return { minX, maxX: minX + width, minZ, maxZ: minZ + depth };
 }
 
 export const DOT = 3; // half the side of the square a dot takes, in CSS pixels
