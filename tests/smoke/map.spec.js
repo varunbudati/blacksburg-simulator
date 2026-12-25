@@ -521,6 +521,7 @@ async function openFood(page, isMobile) {
   await boot(page);
   await start(page, isMobile);
   await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible(); // it opens a frame after the key, and its list is there before
   await expect(page.locator('#map-food h3')).toHaveText('Food');
 }
 
