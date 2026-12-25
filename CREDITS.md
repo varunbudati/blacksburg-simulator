@@ -6,9 +6,13 @@ Map data comes from OpenStreetMap contributors, © OpenStreetMap contributors, a
 
 The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/trees.json` (trees found outside the map's outlines and woods), `tools/town-heights.json` (keyed by the map's ids), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids), `tools/bus.json` (the town bus's streets by name and its stops by the map's ids), `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), the outlines in `world.config.json` and the test pieces in `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json) and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
 
-## Places to eat
+## Places to eat and shops
 
-The places to eat on the map screen, their names, kinds and positions, are from OpenStreetMap, © OpenStreetMap contributors, under the Open Database Licence. `tools/food.mjs` makes `public/data/food.json` from them, which records the date of the map data and is also available under the ODbL. Places reported closed are left out; `tools/food-overrides.json` names each with its source.
+The places to eat and the shops and theaters on the map screen, their names, kinds and positions, are from OpenStreetMap, © OpenStreetMap contributors, under the Open Database Licence. `tools/food.mjs` makes `public/data/food.json` from them, which records the date of the map data and is also available under the ODbL. Places reported closed are left out, and from the shops also chains and places with no recent sign of being open; `tools/food-overrides.json` names each with its source.
+
+## Names on shop fronts
+
+The names on the shop fronts are from OpenStreetMap, © OpenStreetMap contributors, under the Open Database Licence. `tools/signs.mjs` makes `src/realistic/signs-data.js` from them and from `tools/signs.json`, the hand-made list of places; both are also available under the ODbL. The lettering is drawn by the simulator with the fonts of your own computer.
 
 ## Town boundary
 

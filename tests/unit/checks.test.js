@@ -17,7 +17,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const copy = mkdtempSync(join(tmpdir(), 'bs-checks-'));
 after(() => rmSync(copy, { recursive: true, force: true }));
 for (const p of ['tools/lib', 'tools/check-data.mjs', 'tools/check-budget.mjs', 'tools/check-dist.mjs', 'tools/overrides.json',
-  'src/shared', 'src/landmarks', 'world.config.json', 'package.json']
+  'src/shared', 'src/landmarks', 'src/realistic/signs-data.js', 'world.config.json', 'package.json']
   .filter((f) => existsSync(join(root, f)))) cpSync(join(root, p), join(copy, p), { recursive: true });
 smallTown();
 cpSync(join(copy, 'public/data'), join(copy, 'dist/data'), { recursive: true });
@@ -135,9 +135,15 @@ test('the checks pass on undamaged copies', () => {
 
 test('check:data fails when the food list is short, misshapen or gone', () => {
   const FOOD = 'public/data/food.json';
-  fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.spots.length = 20; }), /food\.json has 20 places/);
-  fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.spots[3][1] = 'shoe shop'; }), /food\.json place 3/);
+  fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.spots.length = 20; }), /food\.json has 20 spots/);
+  fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.spots[3][1] = 'shoe shop'; }), /food\.json spots row 3/);
+  fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { delete v.shops; }), /food\.json has 0 shops/);
+  fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.shops[2][1] = 'tobacco'; }), /food\.json shops row 2/);
   fails('check-data.mjs', [FOOD], (f) => rmSync(f), /food\.json is missing/);
+});
+
+test('check:data fails when a name board is not complete', () => {
+  fails('check-data.mjs', ['src/realistic/signs-data.js'], (f) => writeFileSync(f, readFileSync(f, 'utf8').replace(/"w":[0-9.]+/, '"w":0')), /signs-data\.js board 0/);
 });
 
 test('check:data fails when a photo file is gone, of another size or too heavy', () => {

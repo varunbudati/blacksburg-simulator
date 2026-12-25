@@ -687,6 +687,71 @@ test('the map works with no food file', async ({ page, isMobile }) => {
   await expect(page.locator('#map-places > ol button')).toHaveCount(listed.length);
   await expect(page.locator('#map-places button')).toHaveCount(listed.length);
   await expect(page.locator('#map-food')).toHaveText('');
+  await expect(page.locator('#map-shops')).toHaveText('');
+});
+
+// ---- The shops and theaters -------------------------------------------------------------------------------------------
+
+// The made-up food file with a second list.
+const SHOPS = { ...FOOD, shops: [made('Test Cinema', 'campus', 4), ...Array.from({ length: 12 }, (_, i) => made('Test Store ' + two(i + 1), 'downtown', i + 5))] };
+SHOPS.shops = SHOPS.shops.map(([name, , ...rest]) => [name, name === 'Test Cinema' ? 'cinema' : 'books', ...rest]);
+const shopArea = (page, id) => page.locator('#map-shops button[data-area="' + id + '"]');
+const shopRow = (page, name) => page.locator('#map-shops button', { hasText: name });
+
+async function openShops(page, isMobile) {
+  await page.route('**/data/food.json*', route => route.fulfill({ json: SHOPS }));
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map')).toBeVisible();
+  await expect(page.locator('#map-shops h3')).toHaveText('Shops and theaters');
+}
+
+test('the shops have a list of their own, with the picture, one area open at a time', async ({ page, isMobile }) => {
+  const problems = watch(page);
+  await openShops(page, isMobile);
+  await expect(page.locator('#map-shops button:visible')).toHaveText([/^Campus\s*1$/, /^Downtown\s*12$/]);
+  // the date is said once, under both lists
+  await expect(page.locator('#map-places p')).toHaveText(['From OpenStreetMap, 24 December 2026']);
+  await expect(page.locator('#map-shops p')).toHaveCount(1);
+  const campus = await picture(page);
+  await choose(area(page, 'downtown'), isMobile);
+  await choose(shopArea(page, 'downtown'), isMobile);
+  await expect(area(page, 'downtown')).toHaveAttribute('aria-expanded', 'false');
+  await expect(row(page, 'Test Diner 01')).toBeHidden();
+  await expect(shopRow(page, 'Test Store 01')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#map-view')).toHaveAccessibleName('Downtown shops and theaters shown. Switch to Campus and downtown');
+  await expect(page.locator('#map-pins button')).toHaveCount(0);
+  await expect.poll(() => picture(page)).not.toBe(campus);
+  const last = shopRow(page, 'Test Store 12');
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#map-canvas')).toBeInViewport({ ratio: 0.9 });
+  expect(await page.evaluate(() => { const m = document.getElementById('map-body'); return m.scrollWidth - m.clientWidth; })).toBeLessThanOrEqual(0);
+  expect(problems).toEqual([]);
+});
+
+test('choosing a shop lands at its arrival, facing the door', async ({ page, isMobile }) => {
+  await openShops(page, isMobile);
+  await choose(shopArea(page, 'downtown'), isMobile);
+  await choose(shopRow(page, 'Test Store 01'), isMobile);
+  await expect(page.locator('#map')).toBeHidden();
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  const [, , , , , , ax, az] = SHOPS.shops.find(s => s[0] === 'Test Store 01');
+  const s = await state(page);
+  expect(Math.hypot(s.x - ax, s.z - az)).toBeLessThan(0.5);
+});
+
+test('the shops work from the keyboard', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'keys only');
+  await openShops(page, false);
+  await shopArea(page, 'downtown').focus();
+  await page.keyboard.press('Enter');
+  await expect(shopArea(page, 'downtown')).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Tab');
+  await expect(shopRow(page, 'Test Store 01')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(page.locator('#map')).toBeHidden();
 });
 
 // ---- The satellite photo ---------------------------------------------------------------------------------------------
@@ -758,11 +823,11 @@ test('the choice of the photo holds over closing, the views and the areas of pla
   await expect(credit).toBeVisible();
   const whole = await picture(page);
 
-  await choose(page.locator('button[data-area="downtown"]'), isMobile);
+  await choose(page.locator('#map-food button[data-area="downtown"]'), isMobile);
   await expect(page.locator('#map-body')).toHaveAttribute('data-view', 'food');
   await expect(credit).toBeVisible();
   expect(await picture(page)).not.toBe(whole);
-  await choose(page.locator('button[data-area="south"]'), isMobile);
+  await choose(page.locator('#map-food button[data-area="south"]'), isMobile);
   await expect(credit).toBeVisible();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
   expect(asked).toEqual(['campus.webp', town]); // each file once

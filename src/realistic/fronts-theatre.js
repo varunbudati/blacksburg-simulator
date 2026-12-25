@@ -10,7 +10,7 @@
 //            units are then left out). The windows are its own too: the entry's upper groups are not drawn.
 //
 // The front is one run of wall, so s is the same here as along the front. Heights below are over the paving at mid front.
-// Every board is blank: the front is known by its shape, not by words.
+// Every board is built blank: signs.js hangs the names.
 import { panel, rgb, UPPER } from '../world/batch.js';
 import { LAYER } from './rules.js';
 import style from '../styles/realistic.js';
@@ -39,7 +39,9 @@ export default function theatre(S, B, dress, entry, { detail }) {
   marquee(ctx);
   upper(ctx);
   heads(ctx);
-  return { ground: true };
+  // the middle of the marquee's three boards, the one over the doors: { from, to, board: [bottom, top, out from the wall] }
+  const half = MARQUEE.flat / 2, low = mid + MARQUEE.low, high = mid + MARQUEE.high;
+  return { ground: true, board: { from: len / 2 - half + 0.16, to: len / 2 + half - 0.16, board: [low + 0.27, high - 0.2, MARQUEE.out + 0.012] } };
 }
 
 // A flat shape on a plane parallel to the wall, fanned from its first corner: corners are [s, y].

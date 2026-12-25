@@ -164,19 +164,24 @@ export function drawArrow(ctx, x, y, angle, size, palette) {
   ctx.restore();
 }
 
-// ---- The places to eat (food.json), as the map screen shows them -----------------------------------------------------
+// ---- The places to eat and the shops (food.json), as the map screen shows them --------------------------------------
 
 const FOOD_AREAS = [['campus', 'Campus'], ['downtown', 'Downtown'], ['north', 'North'], ['south', 'South'], ['west', 'West'], ['other', 'Other']];
 const byName = (a, b) => a.name.localeCompare(b.name, 'en');
 
-// The list by area: { source, areas: [{ id, name, count, rows, spots, marks }] }. A row is one place, { name, note, place },
-// or a building of several, { name, count, rows }. `spots` are where the places are, for the picture's bounds; `marks`
-// are its dots with their words, a building's first. `place` is what the game travels to.
+// The two lists by area: { source, areas, shops }, each [{ id, name, count, rows, spots, marks }]. A row is one place,
+// { name, note, place }, or a building of several, { name, count, rows }. `spots` are where the places are, for the
+// picture's bounds; `marks` are its dots with their words, a building's first. `place` is what the game travels to.
 export function foodList(food) {
-  const all = food.spots.map(([name, kind, area, where, x, z, ax, az, yaw, group], i) => (
-    { name, kind, area, where, x, z, group, place: { id: `food-${i}`, name, at: { x: ax, z: az, yaw } } }));
+  const date = new Date(food.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return { source: `From OpenStreetMap, ${date}`, areas: byArea(food.spots, 'food'), shops: byArea(food.shops ?? [], 'shop') };
+}
+
+function byArea(rowsOfFile, prefix) {
+  const all = rowsOfFile.map(([name, kind, area, where, x, z, ax, az, yaw, group], i) => (
+    { name, kind, area, where, x, z, group, place: { id: `${prefix}-${i}`, name, at: { x: ax, z: az, yaw } } }));
   const mean = (list, key) => list.reduce((sum, s) => sum + s[key], 0) / list.length;
-  const areas = FOOD_AREAS.map(([id, name]) => {
+  return FOOD_AREAS.map(([id, name]) => {
     const spots = all.filter(s => s.area === id);
     const groups = new Map(), alone = [];
     for (const s of spots) {
@@ -195,8 +200,6 @@ export function foodList(food) {
     ];
     return { id, name, count: spots.length, rows, spots, marks };
   }).filter(a => a.count);
-  const date = new Date(food.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-  return { source: `From OpenStreetMap, ${date}`, areas };
 }
 
 const LEAST = 300; // metres: the smallest picture of an area's places

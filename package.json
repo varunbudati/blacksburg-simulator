@@ -18,6 +18,7 @@
     "bake": "node tools/bake.mjs",
     "check:data": "node tools/check-data.mjs",
     "food": "node tools/food.mjs",
+    "signs": "node tools/signs.mjs",
     "lamps": "node tools/lamps.mjs"
   },
   "dependencies": {

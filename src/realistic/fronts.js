@@ -231,7 +231,10 @@ function door(F, { dress, c, wall, unit }, s0, s1) {
     F.quad(s0 + 0.09, s1 - 0.09, floor + leaf, floor + high, 0.015, dress.glass);
     F.box(s0, s1, floor + leaf, floor + leaf + 0.08, 0, 0.05, trim, 'back');
   }
-  if (unit.plaque) F.box(s0, s1, floor + high + 0.45, floor + high + 0.95, 0, 0.05, paint(unit.plaque), 'back');
+  if (unit.plaque) {
+    c.tablet = [floor + high + 0.45, floor + high + 0.95]; // for the name that hangs over it
+    F.box(s0, s1, ...c.tablet, 0, 0.05, paint(unit.plaque), 'back');
+  }
 }
 
 // A round head over an opening from s0 to s1 that ends at y: the half disc in `fill` and a ring round it.
@@ -851,7 +854,11 @@ function plainBlocks(F, roof, mid, wall, ctx) {
 // Builds one entry's front on the building that is in B from vertex `from` on. paving(x, z) is the walked surface. line
 // is what frontLine gave. Gives the number of triangles added.
 // others are the walls of the building's other fronts with a flat top: they cope those themselves.
-export function addFront(B, from, rec, entry, dress, { paving, detail, line = frontLine(entry, rec), others = [] }) {
+// spaces, where given, gets a row a unit of what tools/signs.mjs needs to hang a name: { unit, from, to (along the
+// front), band: [bottom, top] of its board or null, floor (the paving at its middle), sill (the lowest window over it),
+// face(s) the piece at s, tablet: [bottom, top] of the stone over its door or null }; a hand-built part gives its own
+// board instead: { unit, from, to, board: [bottom, top, out] }.
+export function addFront(B, from, rec, entry, dress, { paving, detail, line = frontLine(entry, rec), others = [], spaces }) {
   if (!line) return 0;
   const before = B.I.length, { pieces, len } = line;
   const faces = pieces.map((p) => face(B, p, paving));
@@ -908,7 +915,7 @@ export function addFront(B, from, rec, entry, dress, { paving, detail, line = fr
   const taken = (hand && theatre(S, B, dress, entry, { detail })) || {};
 
   // the windows' own panels and what stands on them
-  const mids = [];
+  const mids = [], sills = [];
   for (const g of groups) {
     const datum = mid + g.from;
     const sample = windows(g, len, datum, T ?? lowest);
@@ -917,6 +924,10 @@ export function addFront(B, from, rec, entry, dress, { paving, detail, line = fr
     const top = T ?? Math.min(...[0, 0.25, 0.5, 0.75, 1].map((k) => drawn[faces.indexOf(F)].top(a + 0.01 + (b - a - 0.02) * k)));
     const w = windows(g, len, datum, top);
     if (!alone) group(B, F, ctx, g, w, a, b, datum, top);
+    for (const [k, o] of (apart ? own : [w]).entries()) {
+      const start = (apart ? pieces[k].s0 : 0) + o.start;
+      if (o.rows.length) sills.push([start, start + o.count * g.bay, o.rows[0][0]]);
+    }
     for (const s of apart ? own.flatMap((o, i) => o.mids.map((m) => pieces[i].s0 + m)) : w.mids) {
       mids.push(s);
       const G = pieceAt(s);
@@ -948,13 +959,21 @@ export function addFront(B, from, rec, entry, dress, { paving, detail, line = fr
       const joins = { left: laid[k - 1]?.unit.band === unit.band, right: laid[k + 1]?.unit.band === unit.band };
       // beside a passage a unit is drawn in what is left of it, with its door in the widest part
       const runs = between(a, b, open), widest = runs.reduce((best, r) => (!best || r[1] - r[0] > best[1] - best[0] ? r : best), null);
+      c.tablet = null;
       for (const run of runs) {
         const [u, v] = run, ends = { first: k === 0 && u === a, last: k === laid.length - 1 && v === b };
         const beside = { left: u === a ? joins.left : true, right: v === b ? joins.right : true };
         unitFront(B, faces, ctx, run === widest ? unit : { ...unit, door: null }, u, v, ends, beside);
       }
       lintel(faces, ctx, unit, a, b, open);
+      spaces?.push({
+        unit: k, from: a, to: b, band: unit.band ? [cut - 0.45, cut] : null, floor: along((a + b) / 2), face: pieceAt,
+        sill: Math.min(T ?? Infinity, ...sills.filter(([u, v]) => u < b && v > a).map(([, , y]) => y)),
+        tablet: c.tablet,
+      });
     }
+  } else if (taken.board) {
+    spaces?.push({ unit: 0, ...taken.board, face: pieceAt });
   }
 
   // the top: a cornice, and along a flat top its coping

@@ -49,6 +49,8 @@ export default {
     paleGrey: '#c9c8c2', orangeBrick: '#a8603f',
     awnBlack: '#232325', stripe: '#ded9cc', marquee: '#6f6259', board: '#e6e3da', bulb: '#ffe9a8',
   },
+  // the letters of the names on the shop fronts (realistic/signs.js): whichever reads better on the board
+  signs: { dark: '#0e0d0c', light: '#fdfbf4' },
   // the parts of a road that the ground has no colour for: a concrete carriageway, the kerb stones, a bridge's concrete,
   // the loose stone of a gravel way
   // and the paint, which is never pure white or yellow

@@ -1,5 +1,6 @@
 // mapscreen.js: the map, north up, of the campus or of the whole town, with pins and a button for each place. Under them
-// is the list of places to eat, by area; while an area is open the picture shows that area with its names. The
+// are the lists of places to eat and of shops and theaters, by area; while an area is open the picture shows it with its
+// names. The
 // Satellite button puts an aerial photo (photo.js) in place of the drawn map. It is a
 // dialog: focus moves into it and stays there until it closes. All styling is in index.html.
 import { fitTransform, worldToMap, arrowSpot, drawArrow, labelSide, foodList, groupBounds, placeLabels, DOT } from './mapdata.js';
@@ -12,7 +13,7 @@ const ARROW = 9;   // CSS pixels from the arrow's centre to its tip
 const ME = 28;     // the side of the arrow's own canvas, which lies over the pins (index.html gives it the same)
 const GAP = 19;    // on the first view the arrow stays this far from every pin, so both can be read (a pin is 22 px across)
 const WIDE = 20;   // a pin with a word in it reaches this much further to each side
-const DOT_GAP = 14; // among the places to eat the arrow stays this far from every dot
+const DOT_GAP = 14; // on the picture of an area the arrow stays this far from every dot
 const TEXT = 11;   // CSS pixels: the words on the picture of an area
 const FLAT = 4 / 3; // the shape of an area's picture above the list: wider than deep, to leave the list room
 const BACKING = 'rgb(255 255 255 / .86)'; // behind a name that stands on the photo
@@ -39,8 +40,7 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
   let satellite = false; // the photo is asked for; kept for the visit
   const photos = new Map(); // file -> its picture, or null while it is on its way
   const folds = []; // every button that opens a list: [button, list]
-  const foodRoot = document.createElement('div');
-  foodRoot.id = 'map-food';
+  const [foodRoot, shopsRoot] = ['map-food', 'map-shops'].map(id => Object.assign(document.createElement('div'), { id, className: 'map-list' }));
 
   const makePin = ({ place, label }) => {
     const pin = document.createElement('button');
@@ -73,7 +73,7 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
     }
     $('map-places').append(title, list);
   }
-  $('map-places').append(foodRoot);
+  $('map-places').append(foodRoot, shopsRoot);
 
   const element = (tag, text, className = '') => {
     const e = document.createElement(tag);
@@ -147,11 +147,12 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
     area = null;
   }
 
-  function setFood(food) {
-    const { source, areas } = foodList(food);
+  // One list under its heading, an area to a row. `what` is what the view button says is shown.
+  function addList(root, heading, what, areas) {
     if (!areas.length) return;
     const list = element('ul');
     for (const entry of areas) {
+      entry.what = what;
       const { item, button } = rowButton(entry.name, entry.count);
       const rows = listRows(entry.rows);
       button.className = 'area';
@@ -161,7 +162,15 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
       wireTap(button, () => press(button, () => openArea(area === entry ? null : entry, area === entry ? null : button)));
       list.append(item);
     }
-    foodRoot.append(element('h3', 'Food'), list, element('p', source));
+    root.append(element('h3', heading), list);
+  }
+
+  function setFood(food) {
+    const { source, areas, shops } = foodList(food);
+    addList(foodRoot, 'Food', 'food', areas);
+    addList(shopsRoot, 'Shops and theaters', 'shops and theaters', shops);
+    // one line for both, under the last
+    if (areas.length || shops.length) (shops.length ? shopsRoot : foodRoot).append(element('p', source));
   }
 
   // The canvas takes the shape of the view's area, and the pins are placed on it.
@@ -176,7 +185,7 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
     body.dataset.view = view;
     body.style.setProperty('--aspect', width / depth);
     viewButton.dataset.view = view; // which of its two words is marked
-    viewButton.setAttribute('aria-label', view === 'food' ? `${area.name} food shown. Switch to ${NAMES[base]}`
+    viewButton.setAttribute('aria-label', view === 'food' ? `${area.name} ${area.what} shown. Switch to ${NAMES[base]}`
       : `${NAMES[view]} shown. Switch to ${NAMES[view === 'town' ? 'campus' : 'town']}`);
     const percent = fitTransform(v.bounds, 100, (100 * depth) / width, 0);
     v.pins ||= viewPins(places, view, projector).map(entry => {

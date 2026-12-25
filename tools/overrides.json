@@ -1,6 +1,8 @@
 {
   "r2417911_1": { "h": 23.1, "source": "https://archive.vtmag.vt.edu/winter12/campaign-athletics.html" },
   "w54783069": { "h": 4, "source": "A mobile home under a tree, which the scan measured instead: no town record, and the homes beside it are 4 m" },
+  "n4164184753": { "gone": true, "source": "No tree stands before 109 College Avenue in photographs of 2012" },
+  "n4164185408": { "gone": true, "source": "No tree stands before 135 College Avenue in photographs of 2012 and 2015" },
   "r1074689": { "cut": [[216.2, -240.4], [220.0, -243.4]], "part": "r19275724", "name": "Torgersen Bridge", "source": "https://www.openstreetmap.org/relation/19275724" },
   "r2417911_3": { "tile": "1_3", "source": "The four stands of Lane Stadium are drawn by one model, so their records lie in one tile" }
 }

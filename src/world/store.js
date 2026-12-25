@@ -481,7 +481,7 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
   // The places to eat, for the map screen.
   store.fetchFood = async () => {
     const json = JSON.parse(new TextDecoder().decode(await get('food.json', 'food.json')));
-    if (!json || json.v !== 1 || typeof json.date !== 'string' || !Array.isArray(json.spots)) throw new Error('food.json: bad json');
+    if (!json || json.v !== 1 || typeof json.date !== 'string' || !Array.isArray(json.spots) || (json.shops !== undefined && !Array.isArray(json.shops))) throw new Error('food.json: bad json');
     return json;
   };
   // A file of the aerial photo of the map screen (ui/photo.js). Asked for only when the photo is.

@@ -414,7 +414,7 @@ async function main() {
     updateHud();
     mapscreen.setPainter((view, area) => {
       const town = view === 'town';
-      // an area with places to eat may be kilometres across: its picture is kept to the town picture's smaller size
+      // an area of a list may be kilometres across: its picture is kept to the town picture's smaller size
       const scale = town ? townScale(area, profile.townPx) : Math.min(profile.mapPx, townScale(area, PROFILES.smooth.townPx));
       return paintOverview(overviewPart(area), palette, scale, area, undefined, { town });
     });
@@ -425,7 +425,7 @@ async function main() {
   moving.load().then(() => { if (booted && !started) resetAll(); });
   store.fetchFood()
     .then(food => mapscreen.setFood(food))
-    .catch(e => console.warn(`the places to eat are not available: ${e.message}`));
+    .catch(e => console.warn(`the places to eat and the shops are not available: ${e.message}`));
 
   const scaler = createScaler();
   let renderScale = 1, wasBusy = true;
@@ -572,6 +572,7 @@ async function main() {
     },
     tileLod: key => streamer.tileLod(key),
     parked: () => parkedCars.count(),
+    signs: () => realistic?.signs() ?? [],
     lamps: () => ({ n: lamps.shown(), triangles: lamps.shownTriangles() }),
     landmarks: () => landmarks.list(),
     topAt: (x, z) => {
