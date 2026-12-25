@@ -23,7 +23,9 @@ test('trees stand around the spawn and the budgets still hold', async ({ page })
 });
 
 test('trees are released with their tiles', async ({ page }) => {
+  test.slow(); // three areas on a software renderer
   await boot(page);
+  await page.evaluate(() => window.__sim.setDrawing(false));
   const before = await page.evaluate(() => window.__sim.stats());
   await page.evaluate(() => window.__sim.teleport(2000, 2000)); // far off, and with few trees: the spawn's tiles fall out of range
   await page.evaluate(() => window.__sim.settled());

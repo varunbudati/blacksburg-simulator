@@ -24,6 +24,8 @@
   [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #d6e4ea; color: #2b2326; font: 15px/1.45 system-ui, sans-serif; }
   #game { display: block; width: 100%; height: 100%; outline: none; }
+  body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #credits, #error { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
   #game, #touch { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
   #touch { position: fixed; inset: 0; z-index: 5; overflow: hidden; pointer-events: none; }
   #touch .stick { position: absolute; left: -56px; top: -56px; width: 112px; height: 112px; box-sizing: border-box; border: 2px solid rgb(255 255 255 / .8); border-radius: 50%; background: rgb(43 35 38 / .25); }
@@ -52,6 +54,8 @@
   #reload { justify-self: center; padding: 10px 24px; border: 0; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
   #toast { position: fixed; z-index: 25; left: 50%; top: max(16px, env(safe-area-inset-top)); transform: translateX(-50%); max-width: 90vw; padding: 8px 14px; border-radius: 8px; background: rgb(43 35 38 / .85); color: #fff; font-size: 13px; pointer-events: none; }
   #area-loading { position: fixed; z-index: 24; left: 50%; bottom: 20%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgb(43 35 38 / .85); color: #fff; font-size: 13px; pointer-events: none; }
+  #prompt { position: fixed; z-index: 24; left: 50%; bottom: 14%; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px; background: rgb(43 35 38 / .85); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+  #speed { position: fixed; z-index: 6; left: calc(max(12px, env(safe-area-inset-left)) + 82px); top: calc(max(12px, env(safe-area-inset-top)) + 170px); transform: translateX(-50%); white-space: nowrap; padding: 4px 10px; border-radius: 8px; background: rgb(43 35 38 / .7); color: #fff; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
   #start .link { justify-self: center; padding: 2px 6px; border: 0; background: none; color: #fff; font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
   #no-script { z-index: 30; background: #f3eee6; }
   #credits { position: fixed; z-index: 35; inset: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); display: grid; place-content: center; background: rgb(43 35 38 / .5); }
@@ -67,9 +71,39 @@
   #btn-camera:focus-visible, #btn-map:focus-visible { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 5px #861F41; }
   #btn-map { top: calc(max(12px, env(safe-area-inset-top)) + 46px); }
   #minimap { position: fixed; z-index: 6; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); width: 160px; height: 160px; border: 2px solid rgb(255 255 255 / .85); border-radius: 50%; box-shadow: 0 2px 10px rgb(0 0 0 / .35); pointer-events: none; }
+  /* The car's controls for fingers (player/touch-drive.js). The pedals stand above the map credit and clear of the home
+     bar; every target is at least 64 px and 8 px from the next. */
+  #touch-car { --left: max(12px, env(safe-area-inset-left)); --right: max(12px, env(safe-area-inset-right)); --top: max(12px, env(safe-area-inset-top)); --bottom: calc(env(safe-area-inset-bottom) + 32px);
+    position: fixed; inset: 0; z-index: 6; pointer-events: none; }
+  #touch-car button { position: absolute; box-sizing: border-box; padding: 4px; border: 2px solid rgb(255 255 255 / .85); border-radius: 18px; background: rgb(43 35 38 / .62); color: #fff; font: inherit; font-size: 15px; font-weight: 600; pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  #touch-car button.held { background: #861F41; border-color: #E5751F; }
+  #t-brake { right: var(--right); bottom: var(--bottom); width: 104px; height: 88px; }
+  #t-gas { right: var(--right); bottom: calc(var(--bottom) + 100px); width: 104px; height: 88px; }
+  #t-handbrake { right: calc(var(--right) + 116px); bottom: var(--bottom); width: 76px; height: 64px; font-size: 12px !important; }
+  #t-enter { right: var(--right); bottom: var(--bottom); width: 104px; height: 72px; }
+  #t-exit { right: calc(var(--right) + 84px); top: var(--top); width: 76px; height: 64px; }
+  #t-reset { right: calc(var(--right) + 84px); top: calc(var(--top) + 72px); width: 76px; height: 64px; }
+  /* Where the steering thumb goes, until it is down. */
+  #t-steer { position: absolute; left: calc(var(--left) + 12px); bottom: calc(var(--bottom) + 20px); display: flex; justify-content: space-between; align-items: center; box-sizing: border-box; width: min(144px, 100vw - 236px); height: 64px; padding: 0 18px; border: 2px solid rgb(255 255 255 / .6); border-radius: 999px; background: rgb(43 35 38 / .3); color: #fff; font-size: 22px; }
+  #t-steer.taken { visibility: hidden; }
+  /* In the car the view and Map buttons join Exit and Reset in a block of four, and messages move down, off them. */
+  body.driving-touch #btn-camera, body.driving-touch #btn-map { box-sizing: border-box; width: 76px; height: 64px; padding: 4px; border-radius: 18px; line-height: 1.2; }
+  body.driving-touch #btn-map { top: calc(max(12px, env(safe-area-inset-top)) + 72px); }
+  /* The view button is too narrow here for its own words. */
+  body.driving-touch #btn-camera { font-size: 0; }
+  body.driving-touch #btn-camera::after { content: 'Camera'; font-size: 13px; }
+  @media (pointer: coarse) {
+    #toast { top: calc(max(12px, env(safe-area-inset-top)) + 212px); width: max-content; max-width: min(90vw, 460px); box-sizing: border-box; }
+  }
   /* A phone turned sideways. */
   @media (max-height: 500px) {
     #minimap { width: 110px; height: 110px; }
+    /* one row of four at the top, and messages between the minimap and the buttons */
+    #t-exit { right: calc(max(12px, env(safe-area-inset-right)) + 252px); top: max(12px, env(safe-area-inset-top)); }
+    #t-reset { right: calc(max(12px, env(safe-area-inset-right)) + 84px); top: max(12px, env(safe-area-inset-top)); }
+    body.driving-touch #btn-camera { right: calc(max(12px, env(safe-area-inset-right)) + 168px); }
+    body.driving-touch #btn-map { top: max(12px, env(safe-area-inset-top)); }
+    #speed { left: calc(max(12px, env(safe-area-inset-left)) + 57px); top: calc(max(12px, env(safe-area-inset-top)) + 120px); }
     #start .panel { gap: 7px; padding: 14px 24px; max-width: 540px; }
     #start h1 { font-size: 24px; }
     #start .go { padding: 8px 24px; font-size: 16px; }
@@ -96,6 +130,7 @@
     #map-view span { flex: 1; text-align: center; }
   }
   #map h2 { margin: 0; font-size: 18px; }
+  #map-mine { padding: 7px 14px; border: 1px solid #861F41; border-radius: 999px; background: #fff; color: #861F41; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
   #map-close { padding: 8px 16px; border: 0; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
   #map .view { position: relative; align-self: start; }
   #map-canvas { display: block; width: 100%; border-radius: 8px; }
@@ -110,18 +145,28 @@
   #map-places button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid rgb(0 0 0 / .15); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; touch-action: pan-y; }
   #map-places span { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #861F41; color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; }
   #map button:focus-visible { outline: 3px solid #E5751F; outline-offset: 1px; }
+  @media (pointer: coarse) and (max-height: 500px) { #toast { top: calc(max(12px, env(safe-area-inset-top)) + 88px); max-width: min(100vw - 320px, 460px); } }
   #credit { position: fixed; z-index: 40; right: env(safe-area-inset-right); bottom: env(safe-area-inset-bottom); padding: 3px 8px; border-radius: 6px 0 0 0; background: rgb(255 255 255 / .75); color: #2b2326; font-size: 11px; pointer-events: none; }
 </style>
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
 <div id="touch"></div>
+<div id="touch-car">
+  <div id="t-steer" aria-hidden="true" hidden><span>&#9664;</span><span>&#9654;</span></div>
+  <button id="t-gas" type="button" hidden>Gas</button>
+  <button id="t-brake" type="button" hidden>Brake</button>
+  <button id="t-handbrake" type="button" hidden>Hand brake</button>
+  <button id="t-enter" type="button" hidden>Enter</button>
+  <button id="t-exit" type="button" hidden>Exit</button>
+  <button id="t-reset" type="button" hidden>Reset</button>
+</div>
 
 <div id="start" class="screen">
   <div class="panel">
     <h1>Blacksburg Simulator</h1>
     <div class="go"><span class="mouse-only">Click to start</span><span class="touch-only">Tap to play</span></div>
-    <p class="small"><span class="mouse-only">W A S D or the arrow keys to walk, Shift to run, the mouse to look around, V to switch views. M opens the map.</span><span class="touch-only">Left thumb to walk, pushed further to run. Right thumb to look around. The Map button jumps to places.</span></p>
+    <p class="small"><span class="mouse-only">W A S D or the arrow keys to walk, Shift to run, the mouse to look around, V to switch views. M opens the map. In a car: E to get in or out, R to go back to the road, Space for the handbrake. A game controller works too.</span><span class="touch-only">Left thumb to walk, pushed further to run. Right thumb to look around. The Map button jumps to places. Near a car, tap Enter. In a car: left thumb to steer, Gas and Brake under the right.</span></p>
     <div id="look" role="group" aria-label="Look">
       <span>Look</span>
       <button type="button" value="classic">Classic</button>
@@ -170,11 +215,16 @@
 <button id="btn-camera" type="button" aria-pressed="false" hidden>First-person view (V)</button>
 <button id="btn-map" type="button" aria-haspopup="dialog" hidden>Map<span class="mouse-only"> (M)</span></button>
 <canvas id="minimap" aria-hidden="true" hidden></canvas>
+<div id="hud-car" hidden>
+  <div id="prompt" role="status" hidden></div>
+  <div id="speed" hidden></div>
+</div>
 <div id="map" tabindex="-1" hidden>
   <div class="panel" role="dialog" aria-modal="true" aria-label="Map">
     <header>
       <h2>Map</h2>
       <button id="map-view" type="button" data-view="campus"><span>Campus and downtown</span><span>Town</span></button>
+      <button id="map-mine" type="button" hidden>My pickup</button>
       <button id="map-close" type="button">Close</button>
     </header>
     <div id="map-body">

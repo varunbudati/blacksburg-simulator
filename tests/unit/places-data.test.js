@@ -6,6 +6,8 @@ import { readPack } from '../../src/shared/binpack.js';
 import { makeStore } from '../../src/world/store.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
 import { buildTileWalls, segmentHit } from '../../src/shared/collide.js';
+import { ROOM, TRUNK, walkLines } from '../../src/shared/trunks.js';
+import { CELL, makeGrid } from '../../src/shared/car-walls.js';
 import { MOVE } from '../../src/shared/move.js';
 import { CAMERA } from '../../src/player/camera.js';
 import { pointInRings } from '../../src/shared/poly.js';
@@ -135,6 +137,73 @@ function wallDistance(x, z) {
   return best;
 }
 
+// True where a walker cannot stand for a trunk.
+const inTrunk = (x, z) => store.trunksNear(x, z).some((s) => {
+  for (let i = 0; i < s.length; i += 3) if (Math.hypot(x - s[i], z - s[i + 1]) < s[i + 2] + MOVE.RADIUS) return true;
+  return false;
+});
+
+// The segments of some sets as a grid, and the shortest distance from a point to one of them, Infinity past 2 m.
+function segmentsNear(sets) {
+  const { walls, wallCells } = makeGrid(sets);
+  return (x, z) => {
+    let best = Infinity;
+    for (let i = Math.floor((x - 2) / CELL); i <= Math.floor((x + 2) / CELL); i++) {
+      for (let j = Math.floor((z - 2) / CELL); j <= Math.floor((z + 2) / CELL); j++) {
+        for (const n of wallCells.get(i * 100003 + j) ?? []) {
+          const ax = walls[4 * n], az = walls[4 * n + 1], dx = walls[4 * n + 2] - ax, dz = walls[4 * n + 3] - az, l2 = dx * dx + dz * dz;
+          const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+          best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+        }
+      }
+    }
+    return best <= 2 ? best : Infinity;
+  };
+}
+
+// Taking discs that touch neither a wall nor each other out of open ground never parts it, so this is what keeps every
+// door, passage and walk reachable; the middle of every walk is left clear besides.
+test('every solid trunk leaves room to walk round it, and the middle of every mapped walk', () => {
+  const bad = [], solid = [];
+  let trees = 0;
+  for (const f of shippedTiles()) {
+    const [tx, tz] = parseKey(f.slice(0, -5)), t = store.tile(f.slice(0, -5));
+    if (!t.json.t.length) continue;
+    trees += t.json.t.length / 4;
+    const wall = segmentsNear(store.wallsNear(tx * 256 + 128, tz * 256 + 128)), walk = segmentsNear([walkLines(t.json, tx, tz)]);
+    for (let i = 0; i < t.json.t.length; i += 4) {
+      const x = tx * 256 + t.json.t[i] / 10, z = tz * 256 + t.json.t[i + 1] / 10;
+      let own = null;
+      for (const s of store.trunksNear(x, z)) for (let k = 0; k < s.length; k += 3) if (Math.hypot(s[k] - x, s[k + 1] - z) < 0.01) own = [s[k], s[k + 1], s[k + 2]];
+      if (!own) continue;
+      solid.push(...own);
+      const [cx, cz, r] = own;
+      if (wall(cx, cz) - r < ROOM.wall - 1e-3) bad.push(`${f}: a wall by ${cx},${cz}`);
+      if (walk(cx, cz) - r < ROOM.line - 1e-3) bad.push(`${f}: a walk by ${cx},${cz}`);
+    }
+  }
+  assert.ok(solid.length / 3 > trees / 2, `${solid.length / 3} of ${trees} trees are solid`);
+  // every solid trunk against every other one near it, of whatever tile
+  const { circles, circleCells } = makeGrid([], [solid]);
+  const reach = 2 * TRUNK.max + ROOM.wall;
+  for (let k = 0; k < circles.length; k += 3) {
+    const x = circles[k], z = circles[k + 1], r = circles[k + 2];
+    for (let i = Math.floor((x - reach) / CELL); i <= Math.floor((x + reach) / CELL); i++) {
+      for (let j = Math.floor((z - reach) / CELL); j <= Math.floor((z + reach) / CELL); j++) {
+        for (const n of circleCells.get(i * 100003 + j) ?? []) {
+          const d = Math.hypot(circles[3 * n] - x, circles[3 * n + 1] - z);
+          if (d > 0.01 && d - circles[3 * n + 2] - r < ROOM.wall - 1e-3) bad.push(`two trunks at ${x},${z}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(bad.slice(0, 10), []);
+});
+
+test('no arrival is within a trunk', () => {
+  assert.deepEqual(PLACES.filter((p) => { const a = arrive(p.id); return inTrunk(a.x, a.z); }).map((p) => p.id), []);
+});
+
 // A walk on a 1 m grid from the point: how far from it the walk gets, up to `goal`.
 function reach(x0, z0, goal) {
   const seen = new Set(['0,0']), queue = [[0, 0]];
@@ -147,7 +216,7 @@ function reach(x0, z0, goal) {
       const ni = i + di, nj = j + dj, k = `${ni},${nj}`;
       if (seen.has(k)) continue;
       const x = x0 + ni, z = z0 + nj;
-      if (store.inside(x, z) || wallDistance(x, z) < MOVE.RADIUS || segmentHit(x0 + i, z0 + j, x, z, store.wallsNear(x, z)) !== null) continue;
+      if (store.inside(x, z) || wallDistance(x, z) < MOVE.RADIUS || inTrunk(x, z) || segmentHit(x0 + i, z0 + j, x, z, store.wallsNear(x, z)) !== null) continue;
       seen.add(k);
       queue.push([ni, nj]);
     }

@@ -14,10 +14,11 @@ const NAMES = { campus: 'Campus and downtown', town: 'Town' }; // the words on t
 
 // `bounds` is the whole walkable area, which the town view shows. `places` are those inside it. `whereAmI()` gives
 // { x, z, yaw }. `choose(place, byMouse)` is called for a pin or a button, and `onChange(open, byMouse)` after the screen
-// opens or closes.
-export function createMapScreen({ places, projector, bounds, palette, whereAmI, choose, onChange }) {
+// opens or closes. `mine`, a place of the player's own, has a button beside Close while `showMine()` holds.
+export function createMapScreen({ places, projector, bounds, palette, whereAmI, choose, onChange, mine, showMine = () => false }) {
   const root = $('map'), body = $('map-body'), canvas = $('map-canvas'), meCanvas = $('map-me'), closeButton = $('map-close');
-  const viewButton = $('map-view');
+  const viewButton = $('map-view'), mineButton = $('map-mine');
+  if (mine) wireTap(mineButton, byMouse => choose(mine, byMouse));
   let ctx = null, meCtx = null; // the contexts are made at the first opening: no canvas work before that
   let paint = null; // (view, bounds) -> canvas, once the overview has arrived
   const views = { campus: { bounds: CAMPUS_BOUNDS }, town: { bounds } }; // each keeps its picture and its pins
@@ -114,6 +115,7 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
     if (isOpen()) return;
     const me = whereAmI();
     show(startView(me.x, me.z));
+    mineButton.hidden = !(mine && showMine());
     root.hidden = false;
     root.scrollTop = 0;
     body.scrollTop = 0;
@@ -135,7 +137,7 @@ export function createMapScreen({ places, projector, bounds, palette, whereAmI, 
     if (e.code === 'Escape') { e.preventDefault(); close(); return; }
     if (e.code !== 'Tab') return;
     e.preventDefault(); // Tab goes round the view button, the close button and the list
-    const stops = [...root.querySelectorAll('button:not([tabindex="-1"])')];
+    const stops = [...root.querySelectorAll('button:not([tabindex="-1"]):not([hidden])')];
     const at = stops.indexOf(document.activeElement);
     const next = at < 0 ? 0 : (at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length;
     stops[next].focus();

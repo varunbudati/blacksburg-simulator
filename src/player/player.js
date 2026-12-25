@@ -24,8 +24,14 @@ export function createPlayer({ env, x = 0, z = 0, faceYaw = 0 }) {
     setView,
     // Stand on the ground again, after the height under the player changed (a tile arrived).
     refit() { state = { ...state, y: ground(state.x, state.z, state.y) }; },
-    // Put the player at a point, on the highest ground there, with no speed. `yaw`, when given, turns the figure.
-    place(x, z, yaw = state.yaw) { state = { ...state, x, z, y: ground(x, z, Infinity), yaw, vx: 0, vz: 0 }; },
+    // Put the player at a point with no speed, on the highest ground there, or, with `fromY`, on the ground a person at
+    // that height comes to: under a deck stays under it. `yaw`, when given, turns the figure.
+    place(x, z, yaw = state.yaw, fromY = Infinity) { state = { ...state, x, z, y: ground(x, z, fromY), yaw, vx: 0, vz: 0 }; },
+    // Be carried: where the car { x, y, z, yaw } is, looking the way it faces.
+    ride(car) {
+      state = { ...state, x: car.x, y: car.y, z: car.z, yaw: car.yaw, vx: 0, vz: 0, phase: REST_PHASE, step: 0, settle: null, settleT: 0, from: null, held: 0 };
+      setView(car.yaw, 0);
+    },
     // Stop where the player is, with no glide.
     halt() { state = { ...state, vx: 0, vz: 0 }; },
     // If the player stands inside a building or water (a teleport, or walls that arrived around them), move them to the
@@ -60,5 +66,8 @@ export function mergeIntent(base, override) {
   out.lookPitch = base.lookPitch + (override.lookPitch || 0);
   out.toggleCamera = !!(base.toggleCamera || override.toggleCamera);
   out.openMap = !!(base.openMap || override.openMap);
+  out.handbrake = !!(base.handbrake || override.handbrake);
+  out.use = !!override.use;     // held: whoever reads them acts when they turn on
+  out.reset = !!override.reset;
   return out;
 }

@@ -7,9 +7,10 @@ const MAX_PIXEL_RATIO = 2;
 // paintPx is the side of a tile's ground-paint canvas in pixels, without its bleed.
 // mapPx is the map picture's pixels per metre, for the minimap and the map screen's campus view.
 // townPx is the longest side of the whole-town picture in pixels.
+// parkedCars is the most parked cars drawn, and parkedPerTile the most a tile has.
 export const PROFILES = {
-  smooth: { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, townPx: 2048, antialias: false },
-  detailed: { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, townPx: 4096, antialias: true },
+  smooth: { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, townPx: 2048, parkedCars: 150, parkedPerTile: 60, antialias: false },
+  detailed: { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, townPx: 4096, parkedCars: 300, parkedPerTile: 120, antialias: true },
 };
 
 // Settings the world reads. main.js copies the profile's values here before the world is built.

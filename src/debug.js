@@ -26,18 +26,26 @@
 //   __sim.inside(x, z)          true inside a building footprint (not a passage) or water
 //   __sim.pointInside(id)       a point inside that building's footprint, outside its passages; null if its tile is not loaded
 //   __sim.passages(id)          that building's passages as [{ ax, az, bx, bz, w }]; null if its tile is not loaded
+//   __sim.car()                 { mode ('foot' or 'car'), kind, x, y, z, yaw, u, w, paved, blocked }: the car sat in, or
+//                               the one last sat in; u is m/s forward, w to the right, blocked what last held it back
+//   __sim.putCar(kind, x, z, yaw, fromY)   sets a car ('pickup' or 'small') down at rest, on the ground at or under
+//                               fromY; false where its tile is not ready or no car goes
+//   __sim.enter(kind)           sits the player in that car, from anywhere; false where its tile is not ready
+//                               setIntent drives: moveZ throttle, moveX steer, handbrake; use and reset act as E and R
+//                               when they turn on
+//   __sim.parked()              how many parked cars are drawn
 //   __sim.landmarks()           [{ id, present, triangles, drawCalls }] for every hand-built landmark
 //   __sim.topAt(x, z)           height of the highest thing a building's mesh has at a point; null where there is none
 //   __sim.bench(n)              ms per frame over n GPU-synced frames, with draw calls and triangles
 //   __sim.snap()                renders a frame and returns it as a PNG data URL
 // stats().trees is the number of tree instances in the full-detail tiles that are built right now.
-export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt }) {
+export function installDebug({ renderer, ready, state, setIntent, look, choice, step, render, tileStats, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked }) {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const sync = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // blocks until the GPU has finished
 
   window.__sim = {
-    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt,
+    ready, state, setIntent, look, choice, step, settled, teleport, heightAt, surfaceAt, coverAt, tileLod, inside, pointInside, passages, landmarks, setIdleLimit, setDrawing, topAt, car, putCar, enter, parked,
     stats() {
       const { render: r, memory: m } = renderer.info;
       return {

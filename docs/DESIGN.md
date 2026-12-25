@@ -65,6 +65,20 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `horizon` | `#d6e4ea` | Pale haze at the horizon |
 | `horizonSun` | `#f3e6c8` | Warm glow toward the sun |
 | `sun` | `#fff1cf` | Sun disc and halo |
+| `pickupPaint` | `#386690` | The pickup's paint |
+| `smallPaint` | `#a3c4ae` | The small car's paint |
+| `carTrim` | `#33373c` | Bumpers, wheel arches, seals and door lines |
+| `tyre` | `#232528` | Tyres and the steering wheel |
+| `rim` | `#c3c8cc` | Wheel rims and bright bars |
+| `carGlass` | `#5d7a8c` | Car windows |
+| `carCabin` | `#50545b` | Inside a car |
+| `carSeat` | `#857d72` | Seats and the dash |
+| `lampHead` | `#f2efdc` | Headlamps |
+| `lampTail` | `#a3242a` | Tail lamps |
+| `lampBrake` | `#ff4636` | Tail lamps while braking |
+| `lampReverse` | `#f4f6f0` | Tail lamps while reversing |
+| `carShade` | `#14161a` | The soft shade painted under a car |
+| `parkedPaint` | `#e6e7e3` `#8d9398` `#2a2d31` `#bcc2c7` `#2f578a` `#a63a32` | Parked cars: white, grey, black, silver, blue, red |
 | `accent` | `#861F41` | Maroon: character and interface |
 | `accent2` | `#E5751F` | Orange: character and interface |
 | `skin` | `#b39791` | The figure's skin |
@@ -91,6 +105,8 @@ Facade switches: windows, floor lines and a base course are all on.
 
 Shade keeps the hue of the surface it falls on, and is never brighter than about 60% of the lit side. Distance haze takes the colour of the sky at the horizon, so ground and buildings melt into it without a seam.
 
+**The cars** are a pickup and a small hatchback of no maker's shape, with no badge or plate, built in code (`src/world/vehicle-mesh.js`). Each is one draw call: the wheels roll and steer, the tail lamps brighten on braking and turn white in reverse, the seats show through the windows, and a soft shade is painted under the car, which casts no shadow. In the Realistic look the same colours take its light, and paint and glass mirror its sky.
+
 ## The Realistic style
 
 A second style, with a look and a light of its own: the generated buildings look like real ones under an afternoon sun that casts shadows, with textured ground, leafy trees and a clouded sky. It draws the same map data as Classic, and the hand-built landmarks are made of real materials, with more shape. It is the first choice on a machine that can run it (see above); Classic stays a choice.
@@ -115,6 +131,8 @@ The detailed map is the Town of Blacksburg and 300 m past its limits, cut into s
 ### Far land
 
 A wider rectangle, 2 km more on each side, holds only coarse land: heights every 16 m, painted with woods and water. A tile inside the walkable rectangle but farther than 300 m from the town is that plain ground too: it has no files, and nothing is asked for. Where a detailed tile meets plain ground, its edge is brought onto the straight line between the 16 m points, so the two meet.
+
+The main roads, motorway to tertiary, are drawn on the distant land as flat ribbons inside the same block meshes, so they cost no extra draw call. Their widths and the height of their bridges come from the road graph.
 
 Every tile that is not shown in detail is drawn from this coarse grid. Near the player it uses every point, so the ground walked on is the ground drawn. Further off, a tile with files uses every second point and a plain one every fourth, and fewer still where the ground is of one kind and its height would nowhere be off by as much as a pixel. A tile has a skirt on a side only where what lies beside it is drawn differently. The tiles are merged into blocks of 8 x 8, one draw call each, and the blocks are built a few tiles a frame, the nearest first.
 
@@ -153,7 +171,23 @@ Streets are built during the bake from the map's ways and stored in the tiles, s
 
 The ground is reshaped to meet the roads, except right round Burruss Hall and the War Memorial. Where a road ends higher than the car park it leads into, a short slope of asphalt joins them. Roads, sidewalks and bridges can be walked on. The start, and a place chosen on the map, put the player off the carriageway and clear of kerbs where there is room.
 
-The bake also writes a graph of the road network (`roads.graph.json`) for driving and traffic. The game does not load it yet.
+The bake also writes a graph of the road network (`roads.graph.json`). The game loads it at start for the width of distant roads and the height of their bridges; if it cannot be had, the game starts without the far roads.
+
+## Driving
+
+There are two cars of the player's own: the pickup on Drillfield Drive, behind the start, and the small car on College Avenue. A walker beside one presses E to get in. In a car, E gets out (a rolling car is braked to a stop first), R puts the car back on the road, Space is the handbrake and V changes between the view from behind and the view from the driver's seat.
+
+A car is slower off the road. It is stopped by buildings and walls, water, banks too steep to climb (a short steep bank down to a road or car park is driven down), tree trunks, parked cars, the other car, the edge of the map and ground kept for walking, such as the Drillfield lawn. It cannot enter the stadium. A road that runs into kept ground stays open, but no car is set down there. One stretch of Drillfield Drive passes in front of Burruss Hall and stays open to cars. Nothing is damaged. Tree trunks and cars are solid to a walker too.
+
+The edge of kept ground beside a street is a smooth rail. A car that comes against it at a shallow or medium slant loses the part of its speed that points into it and is turned gently along it, so that it rolls on, and the corner of a lay-by leads it round. While it glides, a wheel held into the edge does not turn the car: the nose follows the way the car goes. Nothing is said while a car only glides. A car that heads straight or nearly straight at such ground is braked softly and stopped, and told why. No part of a car ever goes over it off the carriageway: a front wheel is drawn turned no further than keeps its tyre clear.
+
+The car and the view are drawn between the last two substeps of the movement, so they move in every frame whatever the screen's rate. In the Realistic look no leaves or branches are drawn between the camera and a car seen from behind. On a short touch screen the driver's view is aimed 4 degrees higher, so the inside mirror clears the buttons.
+
+Choosing a place while driving puts the player there on foot and brings the car to a road within 150 m, if there is one. If the cars cannot be made, the page still starts and is walked.
+
+### Parked cars
+
+Parked cars stand along streets that are widened for parking and in car parks. They are solid and cannot be entered. There are four shapes in six colours, five draw calls in all. At most 300 are drawn in Detailed quality and 150 in Smooth, with at most 120 and 60 to a tile.
 
 ## The map
 
@@ -163,6 +197,8 @@ The map screen has two views, north up, and one button that changes between them
 
 - **Campus and downtown**, with a pin for every place inside it. It opens on this view when the player is inside it.
 - **Town**, the whole walkable area, painted when it is first shown. One "Campus" pin stands for everything the first view shows.
+
+A dot on the minimap marks each of the player's two cars that the player is not sitting in, and "My pickup" on the map screen goes to the pickup.
 
 Choosing a place, by its pin or its name, takes the player to it. A place outside the walkable rectangle is left out. The list has two headings:
 
@@ -183,8 +219,19 @@ Choosing a place, by its pin or its name, takes the player to it. A place outsid
 | Lane Stadium | 20,000 triangles in Classic and Smooth, 40,000 in the Realistic look's Detailed, one draw call |
 | Torgersen Bridge, Newman Library | 10,000 triangles each in Classic and Smooth, 16,000 in the Realistic look's Detailed, one draw call |
 | Squires Student Center | 8,000 triangles in Classic and Smooth, 12,000 in the Realistic look's Detailed, one draw call |
+| Draw calls in any frame, driving included, shadow redraw and all | 250 or fewer |
+| Triangles in any frame, driving included, shadow redraw and all | 1.2 million or fewer |
 | Frame time at the start view on a mid-range laptop | 12 ms or less |
 | Phones | playable on a recent phone |
+
+The most seen in any frame of one drive along Main Street from near (640, -300) to near (420, -600), in a 1280 x 720 window (each column's own most, so not all from one frame):
+
+| Look and quality | Draw calls with the shadow redraw | Triangles with the shadow redraw | Parked cars drawn |
+|---|---|---|---|
+| Classic, Detailed | 120 | 856,868 | 300 |
+| Classic, Smooth | 84 | 559,809 | 150 |
+| Realistic, Detailed | 109 | 993,119 | 300 |
+| Realistic, Smooth | 85 | 602,486 | 150 |
 
 ## Controls
 
@@ -200,6 +247,10 @@ The player is seen from behind (third person) or through their eyes (first perso
 | Mouse | Look around (the pointer is captured; if the browser refuses, drag to look instead) |
 | V, or the view button | Switch between third and first person |
 | M | Open or close the map |
+| E | Get into a car beside you, or out of it |
+| In a car: W, S, A, D or the arrow keys | Drive, brake and reverse, steer |
+| In a car: Space | Handbrake |
+| In a car: R | Back to the road |
 | Map button | Open the map |
 | Click a pin or a place's name on the map | Go there |
 | Close button, or Escape | Close the map or the credits panel |
@@ -212,9 +263,28 @@ The player is seen from behind (third person) or through their eyes (first perso
 | Thumb on the left of the screen | A stick appears under it: push to walk, push further to run |
 | Drag anywhere else | Look around |
 | View button | Switch between third and first person |
+| Enter button, by a car | Get in |
+| In a car: thumb on the left | Steer |
+| In a car: Gas, Brake, Hand brake | Drive; brake and then reverse; handbrake |
+| In a car: Exit, Camera, Reset | Get out, change the view, go back to the road |
 | Map button | Open the map |
 | Tap a pin or a place's name on the map | Go there |
 | Close button | Close the map or the credits panel |
+
+### Game controller
+
+Standard layout. The map stays with the keyboard, mouse and touch.
+
+| Input | Action |
+|---|---|
+| Left stick | Walk; in a car, steer |
+| Right stick | Look around |
+| RT | Gas |
+| LT | Brake, then reverse |
+| A | Handbrake |
+| Y | Get in or out of a car |
+| Back | Back to the road |
+| X | Change the view |
 
 ## Rules
 

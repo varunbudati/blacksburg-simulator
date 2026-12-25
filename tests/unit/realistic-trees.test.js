@@ -251,3 +251,15 @@ test('a town wood stays within 300,000 tree triangles, thinned only far off', ()
     assert.ok(changed < before.size / 50, `${profile}: ${changed} of ${before.size} trees went`);
   }
 });
+
+test('the way through the crowns to a car is set for every level, and taken away', () => {
+  const { scene, trees } = make();
+  trees.layer.build({ tx: 0, tz: 0, json: { t: ONE } });
+  const materials = [];
+  scene.traverse((o) => { if (o.name?.startsWith('tree:') && !o.name.startsWith('tree:cast')) materials.push(o.material); });
+  assert.equal(materials.length, SHAPES.length * LEVELS.length);
+  trees.seeTo({ x: 1, y: 2, z: 3 });
+  for (const m of materials) assert.deepEqual(m.uniforms.uSee.value.toArray(), [1, 3, 3, 3]);
+  trees.seeTo(null);
+  for (const m of materials) assert.equal(m.uniforms.uSee.value.w, 0);
+});

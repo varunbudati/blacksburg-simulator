@@ -88,7 +88,7 @@ const read = (page, yaw) => page.evaluate(({ samples, yaw, colours }) => {
 }, { samples: SAMPLES, yaw, colours: { building: style.palette.building, grass: style.palette.grass } });
 
 // The land of a whole town takes many frames to build, and without a graphics card a frame is slow.
-test.describe.configure({ timeout: 180_000 });
+test.describe.configure({ timeout: 300_000 });
 
 test('minimap draws', async ({ page, isMobile }) => {
   await boot(page);

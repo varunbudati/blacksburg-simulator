@@ -4,7 +4,7 @@
 //   state   { x, y, z, yaw, vx, vz, phase, step, settle, settleT, from, held }  (the last five are the walk animation and
 //           optional on input: 0, null, 0, null, 0 = standing)
 //   intent  { moveX, moveZ, ... }  moveX and moveZ run -1 to 1, with right and forward positive
-//   env     { heightAt(x, z), resolve(x, z, r, y) -> [x, z], worldBounds, inside(x, z, y)?, surfaces(x, z)? }
+//   env     { heightAt(x, z), resolve(x, z, r, y, fromX, fromZ) -> [x, z] (from: where the piece of the move begins), worldBounds, inside(x, z, y)?, surfaces(x, z)? }
 //           `surfaces`, when given, lists the walkable decks, ramps and roads near a point: see groundAt. They change `y`
 //           only. `y` is the height of the feet: a parapet or a shore stops a walker at one height and not another.
 //           `inside`, when given, is true where the player may not stand: a piece of the move that would end there from
@@ -104,7 +104,7 @@ export function stepPlayer(state, intent, viewYaw, dt, env) {
   let x = state.x, z = state.z, stopX = false, stopZ = false;
   let was = env.inside ? env.inside(x, z, state.y) : false;
   for (let i = 0; i < pieces; i++) {
-    let [nx, nz] = env.resolve(x + dx / pieces, z + dz / pieces, RADIUS, state.y);
+    let [nx, nz] = env.resolve(x + dx / pieces, z + dz / pieces, RADIUS, state.y, x, z);
     const cx = Math.min(Math.max(nx, b.minX), b.maxX), cz = Math.min(Math.max(nz, b.minZ), b.maxZ);
     const clampX = cx !== nx, clampZ = cz !== nz;
     nx = cx; nz = cz;

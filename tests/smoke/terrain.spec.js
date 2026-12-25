@@ -69,6 +69,7 @@ test('stands on the ground', async ({ page }) => {
 
 test('does not leak', async ({ page }) => {
   await boot(page);
+  await page.evaluate(() => window.__sim.setDrawing(false)); // each stop is drawn once, by step
   const hop = async (x, z) => {
     await page.evaluate(([a, b]) => window.__sim.teleport(a, b), [x, z]);
     await settled(page);

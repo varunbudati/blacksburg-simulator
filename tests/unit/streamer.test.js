@@ -293,6 +293,66 @@ test('a tile that fails without its roads too is reported with both errors', asy
   } finally { console.error = errors; }
 });
 
+const box = { name: 'box', build: () => new THREE.Object3D(), dispose() {} };
+
+// A long flat strip of tiles, to drive along.
+function strip() {
+  const tileRange = { tx0: 0, tz0: 0, tx1: 15, tz1: 4 };
+  const nx = 16 * 16 + 1, nz = 5 * 16 + 1;
+  const store = makeStore({ ...manifest, tileRange }, { meta: { nx, nz, x0: 0, z0: 0, farStep: 16 }, arrays: { h: new Int16Array(nx * nz) } });
+  return store;
+}
+
+test('the centre leads by at most a tile and equals the player on foot', () => {
+  const store = strip();
+  store.fetchTile = () => new Promise(() => {});
+  const centres = [];
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers: [box], onCentre: (tx, tz) => centres.push([tx, tz]) });
+  const at = 5 * 256 + 200, mid = 2 * 256 + 10;
+  streamer.update(at, mid);
+  assert.deepEqual(centres.at(-1), [5, 2], 'on foot: the player');
+  streamer.update(at, mid, at + 90, mid);
+  assert.deepEqual(centres.at(-1), [6, 2]);
+  streamer.update(at, mid, at + 5000, mid - 5000);
+  assert.deepEqual(centres.at(-1), [6, 1], 'at most one tile each way');
+  assert.equal(streamer.tileState(at, mid), 'loading', 'the car\'s own tile is still wanted');
+  assert.ok(streamer.stats().loadingTiles > 0);
+  streamer.update(at, mid);
+  assert.deepEqual(centres.at(-1), [5, 2]);
+});
+
+// 30 m/s along the strip, each download taking `latency` seconds of the drive. Returns how many frames the car spent on a
+// tile that was not there.
+async function drive(lead, latency) {
+  const store = strip();
+  let frame = 0;
+  const pending = [];
+  store.fetchTile = () => new Promise(resolve => pending.push({ at: frame + latency * 60, resolve }));
+  const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers: [box] });
+  const z = 2 * 256 + 128, v = 30;
+  let x = 128, waited = 0;
+  const step = async () => {
+    for (let i = 0; i < pending.length; i++) {
+      if (pending[i].at <= frame) pending.splice(i--, 1)[0].resolve({ heights: new Int16Array(65 * 65), json: null });
+    }
+    await new Promise(r => setImmediate(r));
+    streamer.update(x, z, x + v * lead, z);
+    frame++;
+  };
+  while (streamer.tileState(x, z) !== 'ready' || streamer.stats().loadingTiles) await step();
+  for (; x < 14 * 256; x += v / 60) {
+    await step();
+    if (streamer.tileState(x, z) !== 'ready') waited++;
+  }
+  return waited;
+}
+
+test('at 30 m/s a car never meets an unloaded tile though downloads are slow', async () => {
+  // 6 s a file, two at a time, three files a column: the car gets there first without the lead, and not with it
+  assert.ok(await drive(0, 6) > 0, 'without the lead the car waits');
+  assert.equal(await drive(3, 6), 0);
+});
+
 test('a failed tile says what went wrong when it was built, and nothing for a download', async () => {
   const errors = console.error; console.error = () => {};
   try {

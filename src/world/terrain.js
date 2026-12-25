@@ -28,6 +28,7 @@ export const terrainMaterial = () => (material ||= solidMaterial());
 export const setTerrainMaterial = m => { material = m; };
 let farColours = null;
 export const setFarColours = colours => { farColours = colours; };
+export const getFarColours = () => farColours;
 
 export const floorY = store => store.lowestY - DISC_DEPTH;
 

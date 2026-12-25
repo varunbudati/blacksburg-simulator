@@ -7,6 +7,7 @@ import { buildTileWalls, resolveCircle } from '../../src/shared/collide.js';
 import { stepPlayer, MOVE } from '../../src/shared/move.js';
 import { createPlayer } from '../../src/player/player.js';
 import { pointInRings } from '../../src/shared/poly.js';
+import { push } from '../../src/shared/car-walls.js';
 
 // A small synthetic world: tiles 256 m, tileRange tx -1..0, tz -1..0 (so x and z from -256 to 256).
 // Far grid: 33 x 33 at 16 m, origin (-256, -256). Heights in centimetres follow a plane: 100 + 3 * i + 5 * j.
@@ -460,4 +461,109 @@ test('loadWorld reads a far.bin of format 3', async () => {
   await withNetwork({ ...files(), 'far.bin': farBin({ v: 3 }) }, async () => {
     assert.equal((await loadWorld('/')).far.nx, FAR_N);
   });
+});
+
+// ---- What moves bumps into: trunks, rails, steps and roads ------------------------------------------------------------
+
+// A tile of 0_0 or -1_0 with trees at world points [x, z] of 10 m (0.35 m trunks), and paths [kind, x0, z0, x1, z1].
+function solidTile(tx, tz, { trees = [], paths = [], walls = [] } = {}) {
+  const [ox, oz] = [tx * 256, tz * 256];
+  const json = {
+    a: [], p: paths.map(([k, ...pts]) => ({ k, w: 2, pts: pts.map((v, i) => (v - (i % 2 ? oz : ox)) * 10) })),
+    t: trees.flatMap(([x, z]) => [(x - ox) * 10, (z - oz) * 10, 10, 0]),
+  };
+  return { ...tileData(tx, tz, 0), json, walls: Float32Array.from(walls) };
+}
+
+const circlesOf = (sets) => sets.flatMap((s) => Array.from({ length: s.length / 3 }, (_, i) => `${s[3 * i]},${s[3 * i + 1]}`)).sort();
+
+test('the trunks near a point are those of its own and the next tile, and follow tiles and walls', () => {
+  const store = makeStore(manifest, farPack());
+  assert.deepEqual(store.trunksNear(10, 100), []);
+  store.addTile('0_0', solidTile(0, 0, { trees: [[1, 100], [60, 60]] }));
+  assert.deepEqual(circlesOf(store.trunksNear(1.5, 100)), ['1,100']);
+  assert.deepEqual(circlesOf(store.trunksNear(-0.5, 100)), ['1,100'], 'from the next tile, not loaded');
+  assert.deepEqual(circlesOf(store.trunksNear(30, 100)), [], 'far from every trunk');
+  // the next tile brings a wall right beside the trunk: it stops being solid, and is again when the tile leaves
+  store.addTile('-1_0', solidTile(-1, 0, { walls: [0.2, 90, 0.2, 110], trees: [[-3, 100]] }));
+  assert.deepEqual(circlesOf(store.trunksNear(1.5, 100)), []);
+  assert.deepEqual(circlesOf(store.trunksNear(-3, 100)), ['-3,100']);
+  store.removeTile('-1_0');
+  assert.deepEqual(circlesOf(store.trunksNear(1.5, 100)), ['1,100']);
+  // walls that arrive on a tile already there
+  store.tile('0_0').walls = Float32Array.of(61, 50, 61, 70);
+  assert.deepEqual(circlesOf(store.trunksNear(60, 60)), []);
+});
+
+test('no trunk is solid at the edge of the area, where it would hold a walker against it', () => {
+  const store = makeStore(manifest, farPack());
+  store.addTile('0_0', solidTile(0, 0, { trees: [[247.5, 100], [246, 120]] }));
+  assert.deepEqual(circlesOf(store.trunksNear(247, 100)), []);
+  assert.deepEqual(circlesOf(store.trunksNear(246, 120)), ['246,120']);
+});
+
+test('steps are walls to cars only, and not where they cross a carriageway', () => {
+  const store = makeStore(manifest, farPack());
+  const t = solidTile(0, 0, { paths: [['steps', 100, 100, 120, 100]] });
+  t.roadSurface = { box: { minX: 108, maxX: 112, minZ: 90, maxZ: 110 }, heightAt: () => 0, at: (x) => (x > 108 && x < 112 ? { h: 0, kind: 'road' } : null) };
+  store.addTile('0_0', t);
+  assert.equal(store.wallsNear(105, 100).reduce((n, w) => n + w.length, 0), 0, 'no wall for a walker');
+  const grid = store.solidsNear(105, 100, 0);
+  assert.ok(Math.abs(push(grid, 105, 101.5, 1)[1] - 102.2) < 1e-4, 'held off the side, 1.2 m from the middle');
+  assert.ok(Math.abs(push(grid, 115, 98.5, 1)[1] - 97.8) < 1e-4);
+  assert.deepEqual(push(grid, 110, 101.5, 1), [110, 101.5], 'the carriageway is open');
+  assert.ok(push(grid, 99.5, 100, 1)[0] < 99.01, 'and its end is closed');
+});
+
+test('solids follow a tile arriving and leaving, rails at their height, and are kept in between', () => {
+  const store = makeStore(manifest, farPack());
+  const a = solidTile(0, 0, { walls: [10, 90, 10, 110], trees: [[50, 50]] });
+  a.ranged = [{ walls: Float32Array.of(30, 90, 30, 110), y0: 5, y1: 7 }];
+  store.addTile('0_0', a);
+  const grid = store.solidsNear(20, 100, 0);
+  assert.equal(store.solidsNear(21, 101, 0.5), grid, 'the same grid while nothing changes');
+  assert.equal(push(grid, 9.5, 100, 1)[0], 9);
+  assert.equal(push(grid, 29.5, 100, 1)[0], 29.5, 'a rail 5 m up does not hold down here');
+  assert.ok(Math.abs(push(grid, 51, 50, 1)[0] - 51.28) < 1e-5, 'a trunk');
+  assert.equal(push(store.solidsNear(20, 100, 4.1), 29.5, 100, 1)[0], 29, 'a car just under it cannot go under it: it holds');
+  const up = store.solidsNear(20, 100, 6);
+  assert.equal(push(up, 29.5, 100, 1)[0], 29);
+  assert.equal(store.solidsNear(20, 100, 0), grid, 'a car on the deck and one under it each keep their own');
+  store.addTile('-1_0', solidTile(-1, 0, { walls: [-20, 90, -20, 110] }));
+  assert.equal(push(store.solidsNear(20, 100, 0), -19.5, 100, 1)[0], -19);
+  store.removeTile('-1_0');
+  assert.equal(push(store.solidsNear(20, 100, 0), -19.5, 100, 1)[0], -19.5);
+});
+
+test('the roads near a point: their pieces, and the highest surface at or under a height', () => {
+  const store = makeStore(manifest, farPack());
+  assert.deepEqual(store.roadsNear(0, 0), []);
+  assert.equal(store.roadAt(0, 0), null);
+  const surface = (h, id) => ({ box: { minX: -10, maxX: 10, minZ: -10, maxZ: 10 }, heightAt: () => h, at: (x, z, maxY = Infinity) => (h <= maxY ? { h, kind: 'road', edge: id, s: 0 } : null) });
+  store.addTile('0_0', { ...solidTile(0, 0), roads: { edges: [{ id: 1 }] }, roadSurface: surface(6, 1) });
+  store.addTile('-1_0', { ...solidTile(-1, 0), roads: { edges: [{ id: 2 }] }, roadSurface: surface(0, 2) });
+  assert.deepEqual(store.roadsNear(5, 5).map((e) => e.id).sort(), [1, 2]);
+  assert.equal(store.roadAt(5, 5).h, 6);
+  assert.equal(store.roadAt(5, 5, 3).edge, 2);
+  assert.equal(store.roadAt(50, 5), null);
+});
+
+test('a query takes under 0.01 ms in a wood as thick as the thickest tile', () => {
+  const store = makeStore(manifest, farPack());
+  const trees = Array.from({ length: 650 }, (_, i) => [5 + (i % 26) * 9.5, 5 + Math.floor(i / 26) * 9.5]);
+  for (const [tx, tz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) store.addTile(`${tx}_${tz}`, solidTile(tx, tz, { trees: trees.map(([x, z]) => [x + tx * 256, z + tz * 256]) }));
+  const at = (i) => [40 + (i % 100) * 0.7, 40 + (i % 90) * 0.8];
+  // The cost, not the load of the computer: the best of several short runs, one of which other work leaves alone.
+  const time = (fn) => {
+    for (let i = 0; i < 2000; i++) fn(...at(i));
+    let best = Infinity;
+    for (let run = 0; run < 20; run++) {
+      const start = performance.now();
+      for (let i = 0; i < 1000; i++) fn(...at(i));
+      best = Math.min(best, (performance.now() - start) / 1000);
+    }
+    return best;
+  };
+  assert.ok(store.solidsNear(40, 40, 0).circles.length > 1500, 'the wood is there');
+  for (const [name, ms] of [['trunksNear', time(store.trunksNear)], ['solidsNear', time((x, z) => store.solidsNear(x, z, 0))]]) assert.ok(ms < 0.01, `${name}: ${ms.toFixed(4)} ms`);
 });

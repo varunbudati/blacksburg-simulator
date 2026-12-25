@@ -9,6 +9,7 @@ import { latticeHeight } from '../shared/heightfield.js';
 import { pointInRings, pointInside } from '../shared/poly.js';
 import { ceilingAt, BAND_REACH } from '../shared/tiledata.js';
 import { MOVE } from '../shared/move.js';
+import { makeSolids } from './solids.js';
 import { tileOf, tileKey, parseKey, inRange, tileOrigin, TILE_SIZE } from '../shared/tilegrid.js';
 import { RAIL, knownRoads } from '../shared/road.js';
 
@@ -272,6 +273,24 @@ export function makeStore(manifest, farPack) {
     return hit?.kind === 'deck' && !(hit.h < y - MOVE.STEP_UP);
   };
 
+  // Whether the point is within the box of these rings: outside it nothing is inside them, and most rings of nine tiles
+  // are nowhere near. Cars ask `inside` many times a frame.
+  const ringBoxes = new WeakMap();
+  const inBox = (rings, x, z) => {
+    let b = ringBoxes.get(rings);
+    if (!b) {
+      b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const f of rings) {
+        for (let i = 0; i < f.length; i += 2) {
+          b[0] = Math.min(b[0], f[i]); b[1] = Math.min(b[1], f[i + 1]);
+          b[2] = Math.max(b[2], f[i]); b[3] = Math.max(b[3], f[i + 1]);
+        }
+      }
+      ringBoxes.set(rings, b);
+    }
+    return x >= b[0] && z >= b[1] && x <= b[2] && z <= b[3];
+  };
+
   // True inside a building footprint (not in a passage band) of the 3 x 3 tiles, or inside the outer ring of a water area
   // of the tile that holds the point, unless on a deck over it. A water island counts: nothing connects it to the shore.
   const inside = (x, z, y) => {
@@ -279,7 +298,7 @@ export function makeStore(manifest, farPack) {
     const own = tiles.get(tileKey(tx, tz));
     if (own && own.json && own.json.a) {
       const lx = (x - tx * tileSize) * 10, lz = (z - tz * tileSize) * 10;
-      for (const area of own.json.a) if (area.k === 'water' && pointInRings([area.r[0]], lx, lz) && !onDeck(own, x, z, y)) return true;
+      for (const area of own.json.a) if (area.k === 'water' && inBox(area.r, lx, lz) && pointInRings([area.r[0]], lx, lz) && !onDeck(own, x, z, y)) return true;
     }
     const a = nearTiles(x, z);
     for (let i = 0; i < a.tiles.length; i++) {
@@ -287,7 +306,7 @@ export function makeStore(manifest, farPack) {
       if (!recs) continue;
       for (let k = 0; k < recs.length; k++) {
         const rec = solid(recs[k]);
-        if (pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null)) return true;
+        if (inBox(rec.rings, x, z) && pointInRings(rec.rings, x, z) && !(rec.gaps.length && ceilingAt(rec.gaps, x, z) !== null)) return true;
       }
     }
     return false;
@@ -358,12 +377,17 @@ export function makeStore(manifest, farPack) {
     return best;
   };
 
+  // What moves bumps into: see solids.js.
+  const solids = makeSolids({ tiles, tileSize, worldBounds, heightAt, nearTiles, wallsNear, version: () => version });
+
   return {
+    ...solids,
     manifest, worldBounds, farRange, has, coverAt, wallsNear, boomWallsNear, lowNear, surfacesNear, inside, inOutline, footprintAt, ceilingAt: ceilingAtPoint, pointInside: pointInsideRecord, record,
     lowestY: lowest / 100,            // the lowest coarse height, in metres
     heightAt, farHeightAt, groundFrom,
     far: { h: far, nx, nz, x0, z0, step: farStep, cover, boxes: farPack.arrays.boxes, tileStart: farPack.arrays.tileStart },
     tile: key => tiles.get(key),
+    tilesNear: (x, z) => nearTiles(x, z).tiles, // the loaded ones of the 3 x 3 round a point; the list is reused
     addTile: (key, data) => { tiles.set(key, data); version++; },
     removeTile: key => { tiles.delete(key); version++; },
     fetchTile: () => Promise.reject(new Error('this store has no network')), // replaced by loadWorld
@@ -450,8 +474,7 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
     if (!json || !Array.isArray(json.b) || !Array.isArray(json.p) || !Array.isArray(json.a)) throw new Error('overview.json: bad json');
     return json;
   };
-  // The town's road graph (nodes, edges, lane turns and turn restrictions), for what drives on the roads. Nothing asks
-  // for it yet: driving will, so that nobody downloads it before there is something to drive.
+  // The town's road graph (nodes, edges, lane turns and turn restrictions). main.js asks for it once, for the far roads.
   store.fetchRoads = async () => {
     const json = JSON.parse(new TextDecoder().decode(await get('roads.graph.json', 'roads.graph.json')));
     if (!json || json.v !== 1 || !Array.isArray(json.n) || !Array.isArray(json.e)) throw new Error('roads.graph.json: bad json');

@@ -277,7 +277,8 @@ test('starts by tap', async ({ page }) => {
   await page.tap('#start .panel h1');
   await expect(page.locator('#start')).toBeHidden();
   expect(await page.evaluate(() => window.__lockCalls)).toBe(0);
-  await expect(page.locator('#toast')).toBeHidden();
+  // no word about the mouse: what there is to read is where the pickup is, worded for a phone
+  await expect(page.locator('#toast')).toContainText('Walk up and tap Enter.');
 });
 
 test('a finger drag scrolls the start panel on a short screen', async ({ page }) => {
@@ -300,4 +301,151 @@ test('a finger drag scrolls the start panel on a short screen', async ({ page })
   expect(await onScreen()).toBe(true);
   await expect(page.locator('#start')).toBeVisible(); // scrolling is not a tap
   await expect(page.locator('#credit')).toBeVisible();
+});
+
+// ---- driving by touch
+
+const car = page => page.evaluate(() => window.__sim.car());
+// The middle of an element.
+async function middle(page, id) {
+  const b = await page.locator(`#${id}`).boundingBox();
+  return [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)];
+}
+// Updates without a picture.
+const run = (page, n) => page.evaluate(k => window.__sim.step(k, false), n);
+// Start the game, stand by the pickup's left door and tap Enter. The game's own drawing is off from here: without a graphics
+// card a frame takes long, and the car drives on through each of them.
+async function getIn(page) {
+  await page.tap('#start .go');
+  await page.evaluate(() => window.__sim.setDrawing(false));
+  const c = await car(page);
+  await page.evaluate(([x, z]) => window.__sim.teleport(x, z), [c.x - 2 * Math.cos(c.yaw), c.z - 2 * Math.sin(c.yaw)]);
+  await page.evaluate(() => window.__sim.settled());
+  await run(page, 2);
+  await expect(page.locator('#t-enter')).toBeVisible();
+  await expect(page.locator('#t-gas')).toBeHidden();
+  await page.tap('#t-enter');
+  await run(page, 2);
+  expect((await car(page)).mode).toBe('car');
+  await expect(page.locator('#t-gas')).toBeVisible();
+}
+const speed = async page => (await car(page)).u;
+
+test('Gas and steer at once with two fingers, and a lifted or lost finger lets go', async ({ page }) => {
+  const problems = watch(page);
+  await boot(page);
+  await getIn(page);
+  const touch = await fingers(page);
+  const [w, h] = await size(page);
+  const x = Math.round(w * 0.2), y = Math.round(h * 0.8), gas = await middle(page, 't-gas');
+  const start = await car(page);
+  await touch.down(1, x, y);
+  await touch.move(1, x + 30, y - 60); // the thumb drifts up: only its sideways part steers
+  await touch.down(2, ...gas);
+  await run(page, 90);
+  const driven = await car(page);
+  expect(driven.u).toBeGreaterThan(3);
+  expect(driven.yaw - start.yaw).toBeGreaterThan(0.1);
+  await touch.lift(1); // the steering centres, the gas stays
+  await expect(page.locator('#t-gas')).toHaveClass('held');
+  const straight = await page.evaluate(({ x, z, yaw }) => { // from where it stood: by now it may be on the grass, or at a wall
+    const sim = window.__sim, set = sim.putCar('pickup', x, z, yaw) && sim.enter('pickup');
+    sim.step(60, false);
+    return { set, ...sim.car() };
+  }, start);
+  expect(straight.set).toBe(true);
+  expect(straight.u).toBeGreaterThan(3);
+  expect(Math.abs(straight.yaw - start.yaw)).toBeLessThan(0.02);
+  await touch.lift(2);
+  const free = await speed(page);
+  await run(page, 30);
+  expect(await speed(page)).toBeLessThan(free);
+  // a call that comes in, and each other way of losing a finger
+  for (const lose of [() => touch.cancel(), () => page.evaluate(() => window.dispatchEvent(new Event('blur'))), () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]) {
+    await touch.down(2, ...gas);
+    await expect(page.locator('#t-gas')).toHaveClass('held');
+    await lose();
+    await expect(page.locator('#t-gas')).not.toHaveClass('held');
+    const before = await speed(page);
+    await run(page, 30);
+    expect(await speed(page)).toBeLessThanOrEqual(before);
+    await touch.cancel().catch(() => {}); // the finger leaves the glass, if the browser still counts it
+  }
+  await page.tap('#t-exit');
+  await run(page, 240); // it brakes first if it rolls
+  expect((await car(page)).mode).toBe('foot');
+  await expect(page.locator('#t-gas')).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test('the map and turning the phone let go of the pedals', async ({ page }) => {
+  await boot(page);
+  await getIn(page);
+  const touch = await fingers(page);
+  await touch.down(1, ...await middle(page, 't-gas'));
+  await expect(page.locator('#t-gas')).toHaveClass('held');
+  await touch.down(2, ...await middle(page, 'btn-map'));
+  await touch.lift(2);
+  await run(page, 2);
+  await expect(page.locator('#map')).toBeVisible();
+  await expect(page.locator('#t-gas')).toBeHidden();
+  await expect(page.locator('#map-mine')).toBeVisible();
+  await touch.end();
+  await page.tap('#map-close');
+  await run(page, 30);
+  await expect(page.locator('#t-gas')).not.toHaveClass('held');
+  expect(await speed(page)).toBeCloseTo(0, 1);
+  await touch.down(1, ...await middle(page, 't-gas'));
+  await expect(page.locator('#t-gas')).toHaveClass('held');
+  await page.setViewportSize({ width: 915, height: 412 });
+  await expect(page.locator('#t-gas')).not.toHaveClass('held');
+});
+
+test('the car controls are large, apart and on the screen, and a long press does nothing', async ({ page }) => {
+  await boot(page);
+  await getIn(page);
+  for (const [width, height] of [[390, 844], [844, 390], [360, 640], [1024, 1366]]) {
+    await page.setViewportSize({ width, height });
+    await run(page, 2);
+    const boxes = {};
+    for (const id of ['t-gas', 't-brake', 't-handbrake', 't-exit', 't-reset', 'btn-camera', 'btn-map']) boxes[id] = await page.locator(`#${id}`).boundingBox();
+    const at = `${width} x ${height}`;
+    for (const [a, p] of Object.entries(boxes)) {
+      expect(Math.min(p.width, p.height), `${a} at ${at}`).toBeGreaterThanOrEqual(64);
+      expect(p.x >= 0 && p.y >= 0 && p.x + p.width <= width && p.y + p.height <= height, `${a} on screen at ${at}`).toBe(true);
+      for (const [b, q] of Object.entries(boxes)) {
+        if (a >= b) continue;
+        const gap = Math.max(p.x - q.x - q.width, q.x - p.x - p.width, p.y - q.y - q.height, q.y - p.y - p.height);
+        expect(gap, `${a} and ${b} at ${at}`).toBeGreaterThanOrEqual(8);
+      }
+    }
+  }
+  const left = await page.evaluate(() => {
+    const b = document.getElementById('t-gas');
+    const allowed = ['touchstart', 'contextmenu'].filter(type => b.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })));
+    return { allowed, select: getComputedStyle(b).userSelect, page: getComputedStyle(document.body).userSelect };
+  });
+  expect(left).toEqual({ allowed: [], select: 'none', page: 'none' });
+});
+
+test('a game controller drives', async ({ page }) => {
+  await page.addInitScript(() => {
+    const pad = { connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    window.__pad = pad;
+    navigator.getGamepads = () => [pad];
+  });
+  await boot(page);
+  await page.tap('#start .go');
+  await page.evaluate(() => window.__sim.setDrawing(false));
+  const c = await car(page);
+  await page.evaluate(([x, z]) => window.__sim.teleport(x, z), [c.x - 2 * Math.cos(c.yaw), c.z - 2 * Math.sin(c.yaw)]);
+  await page.evaluate(() => window.__sim.settled());
+  const button = (i, v) => page.evaluate(([i, v]) => { window.__pad.buttons[i] = { pressed: v > 0.5, value: v }; }, [i, v]);
+  await button(3, 1); // Y: get in
+  await run(page, 10);
+  expect((await car(page)).mode).toBe('car');
+  await button(3, 0);
+  await button(7, 1); // the right trigger
+  await run(page, 90);
+  expect(await speed(page)).toBeGreaterThan(3);
 });

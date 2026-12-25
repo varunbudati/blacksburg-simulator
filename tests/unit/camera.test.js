@@ -174,3 +174,46 @@ test('low wall: a passage ceiling wins over it', () => {
   cameraPose(pose, state, lookingUp, { ...withWall(wall(-1, 1, 1.2, 1.7, 1.1)), ceilingAt: () => 1.5 });
   assert.ok(Math.abs(pose.y - 1.2) < 1e-9, `y ${pose.y}`);
 });
+
+// A car 1.9 m high, lengthwise behind a player who looks north: its near end `gap` metres behind him.
+const carBehind = (gap, x = 0) => ({ x, z: gap + 2.6, yaw: 0, halfLength: 2.6, halfWidth: 1, roof: 1.9 });
+const withCars = (...cars) => ({ ...flat, cars: () => cars });
+// the height of the line from the camera to the pivot, `z` metres behind the pivot
+const sight = (z) => MOVE.EYE + ((pose.y - MOVE.EYE) * z) / pose.z;
+
+test('the boom stops in front of a car behind the player', () => {
+  for (const gap of [2.5, 3, 4]) {
+    cameraPose(pose, state, { yaw: 0, pitch: 0 }, withCars(carBehind(gap)));
+    assert.ok(pose.z <= gap - CAMERA.WALL_GAP + 1e-9, `gap ${gap}: camera ${pose.z} m back`);
+    assert.ok(Math.abs(pose.y - MOVE.EYE) < 1e-9, `gap ${gap}: at ${pose.y}`);
+  }
+});
+
+test('with his back to a car the camera is over it and sees him past its roof', () => {
+  for (const gap of [0.35, 0.8, 1.5]) {
+    cameraPose(pose, state, { yaw: 0, pitch: 0 }, withCars(carBehind(gap)));
+    assert.ok(pose.z >= 1.5 && pose.z <= 1.6 + 1e-9, `gap ${gap}: camera ${pose.z} m back`);
+    assert.ok(pose.y > 1.9 + CAMERA.MIN_CLEARANCE - 1e-9, `gap ${gap}: over the roof, not at ${pose.y}`);
+    assert.ok(sight(gap) > 1.9, `gap ${gap}: the line to the head is ${sight(gap)} m up at the car`);
+    assert.ok(pose.y <= state.y + CAMERA.CAR_TOP + 1e-9, `gap ${gap}: at ${pose.y}`);
+  }
+});
+
+test('the camera comes over a car by degrees, and a ceiling holds it down', () => {
+  let last = null;
+  for (let gap = 0.35; gap <= 6; gap += 0.01) {
+    cameraPose(pose, state, { yaw: 0, pitch: 0 }, withCars(carBehind(gap)));
+    if (last) assert.ok(Math.hypot(pose.y - last[0], pose.z - last[1]) < 0.15, `a jump at gap ${gap}`);
+    last = [pose.y, pose.z];
+  }
+  cameraPose(pose, state, { yaw: 0, pitch: 0 }, { ...withCars(carBehind(0.5)), ceilingAt: () => 2.8 });
+  assert.ok(pose.y <= 2.8 - CAMERA.MIN_CLEARANCE + 1e-9, `${pose.y}`);
+});
+
+test('a car beside the boom, or under a view from high up, is left alone', () => {
+  cameraPose(pose, state, { yaw: 0, pitch: 0 }, withCars(carBehind(2, 1.5)));
+  assert.ok(Math.abs(pose.z - CAMERA.DISTANCE) < 1e-9 && Math.abs(pose.y - MOVE.EYE) < 1e-9, `${pose.y}, ${pose.z}`);
+  const low = { ...carBehind(2.5), roof: 0.5 };
+  cameraPose(pose, state, { yaw: 0, pitch: -0.9 }, withCars(low));
+  assert.ok(Math.abs(Math.hypot(pose.y - MOVE.EYE, pose.z) - CAMERA.DISTANCE) < 1e-9, `${pose.y}, ${pose.z}`);
+});
