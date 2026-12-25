@@ -28,6 +28,7 @@ It is a model made from public data, not a survey:
 - The hand-built places are estimates too: their colours, the faces no open photograph shows and much of the small detail are invented. The stadium's stands cannot be climbed, and all four of its corners are open, though some may not be in real life. The reading room in the bridge has windows but no inside.
 - Some roofs are chosen by rule, a plain flat or pitched one, where the scan cannot make one out.
 - The laser scan was flown in January 2018. A newer building takes its height from the map or the town's list, or else a rule, and has a flat or rule-made roof, and a building that is newer than the map download is missing.
+- The same scan shows where trees stood in January 2018. Trees cut since still stand, newer ones are missing, a tree far from any building is often missing, and a few finds may be something else.
 - Outside the detailed tiles the ground is plain: its shape, woods and water, with no roads, buildings or standing trees.
 
 ## How it is built
@@ -35,7 +36,7 @@ It is a model made from public data, not a survey:
 Based on how other open campus simulators are built (see [docs/RESEARCH.md](docs/RESEARCH.md)):
 
 - [three.js](https://threejs.org/) + [Vite](https://vite.dev/), plain JavaScript
-- Building footprints, paths and land cover from [OpenStreetMap](https://www.openstreetmap.org/), roof shapes from a USGS laser scan, further building heights from the Town of Blacksburg and terrain from USGS 3DEP elevation data, prepared ahead of time by scripts in `tools/`
+- Building footprints, paths and land cover from [OpenStreetMap](https://www.openstreetmap.org/), roof shapes and trees from a USGS laser scan, further building heights from the Town of Blacksburg and terrain from USGS 3DEP elevation data, prepared ahead of time by scripts in `tools/`
 - The Realistic look's wall, ground and leaf pictures are made by scripts in `tools/materials/` from CC0 photographs and our own drawing (see [Building materials, ground and leaves](CONTRIBUTING.md#building-materials-ground-and-leaves))
 - Hosted on GitHub Pages
 - Multiplayer is an idea for later
@@ -62,5 +63,5 @@ AI tools helped with research and project setup. All contributions are reviewed 
 ## License
 
 Code is released under the [MIT License](LICENSE). Map data © OpenStreetMap contributors, available under the
-[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json`, `tests/fixtures/roads/` and `tests/unit/records/`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Virginia Tech names, logos and marks belong to
+[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/trees.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json`, `tests/fixtures/roads/` and `tests/unit/records/`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Virginia Tech names, logos and marks belong to
 Virginia Tech and are not covered by this license.

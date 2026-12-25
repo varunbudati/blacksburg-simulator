@@ -82,6 +82,7 @@ change them when the area changes.
 | `town` | no | `tools/town-heights.json`, which is committed | Town of Blacksburg buildings, about 8 MB |
 | `outlines` | no | the building outlines for the roof tool | none |
 | roofs (`tools/roofs/make.py`) | no | `tools/roofs.json`, which is committed; see [Roof shapes](#roof-shapes) | laser scan, about 2 GB |
+| trees (`tools/trees/make.py`) | no | `tools/trees.json`, which is committed; see [Trees](#trees) | laser scan, the same folder as the roofs |
 | `roads` | no | builds the roads and prints a report; writes nothing | none |
 | `world` | yes | the tiles with their roads and final ground heights, the road graph and the overview map | none |
 | `far` | yes | the coarse land and `manifest.json` | none |
@@ -127,6 +128,28 @@ the roofs in `tools/roofs.json`. `--only=w123,w456` remakes just those buildings
 close each newly fitted roof is to the scan. The ids of buildings that failed are printed at the end; under `--only` or
 `--refit` such a building keeps the roof from the scan it had. To test the tool, run `python -m unittest` in
 `tools/roofs/`.
+
+## Trees
+
+`tools/trees.json` holds the trees the same laser scan shows outside buildings and mapped woods: place, height, whether
+the scan is sure of it and whether it looks needle-leaved. It is committed, and the bake places them, so you only need
+this part to change how trees are found. The tool needs what the roof tool needs, and the same first command:
+
+```
+node tools/bake.mjs --stage=outlines --offline
+python -m pip install -r tools/roofs/requirements.txt
+python tools/trees/make.py --report report.json
+python tools/trees/test_trees.py
+```
+
+It uses the roof tool's scan folder and downloads only what is not there; a run takes about 15 minutes. Finds inside a
+`noTrees` ring of `world.config.json` are structures, not trees, and are not written. Nor are finds on ground kept plain
+or within 6 m of it, except one that gives a mapped tree farther off its height.
+
+The bake then drops a scanned tree within 5 m of a mapped one (within 3 m the mapped one takes its height, unless it
+stands on ground kept plain or within 6 m of it). It also drops one in water, a pitch, a mapped wood or a building, on
+the War Memorial, or on ground kept plain (`plainGround` and `keptLawns` in `world.config.json`) or within 6 m of it. In
+a car park or paving it keeps one only where the scan is sure, and it moves one just inside a street or walk off it.
 
 ## Building materials, ground and leaves
 

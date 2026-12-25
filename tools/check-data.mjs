@@ -9,6 +9,8 @@ import { bakedKeys, farRange } from './lib/area.mjs';
 import { tileKey } from '../src/shared/tilegrid.js';
 import { SURFACE, decodeRoads, roadPaths } from '../src/shared/road.js';
 import { coverRoads, measureRoads } from './lib/roads/check.mjs';
+import { protectOf } from './lib/roads/protect.mjs';
+import { segmentIndex } from './lib/scatter.mjs';
 import { G, config } from './lib/terrain.mjs';
 
 const DATA = fileURLToPath(new URL('../public/data/', import.meta.url));
@@ -161,6 +163,11 @@ const roofCounts = { scan: 0, rule: 0, unlisted: 0 };
 const areaBuilt = [];
 const boxesFromJson = [];
 const near = (a, b, e) => Math.abs(a - b) <= e;
+// Ground that is kept plain: the bake adds no scanned tree on it or within 6 m, so only the map's own trees are there.
+const plainRings = [...(config.plainGround ?? []), ...(config.keptLawns ?? []), ...protectOf().map((p) => p.ring)];
+const byPlain = segmentIndex(plainRings.flatMap((r) => Array.from({ length: r.length / 2 }, (_, i) => (
+  { ax: r[i * 2], az: r[i * 2 + 1], bx: r[(i * 2 + 2) % r.length], bz: r[(i * 2 + 3) % r.length], r: 6 }))));
+let plainTrees = 0;
 for (const k of keys) {
   const f = `${DATA}t/${k}.json`;
   if (!existsSync(f)) { fail(`missing ${k}.json`); continue; }
@@ -175,9 +182,15 @@ for (const k of keys) {
   if (!['v,b,p,a,t', 'v,b,p,a,t,r'].includes(Object.keys(t).join())) fail(`${k}.json keys are not v,b,p,a,t and then r where it has roads`);
   if (t.t.length % 4) fail(`${k}.json tree list is not a multiple of 4`);
   treeCount += t.t.length / 4;
-  if (t.t.length / 4 > 1200) fail(`${k}.json has ${t.t.length / 4} trees, over the 1,200 limit`);
+  const { cap, full } = config.treeCap; // mapped, scanned and scattered trees together
+  const most = tx >= full.tx0 && tx <= full.tx1 && tz >= full.tz0 && tz <= full.tz1 ? 1200 : cap;
+  if (t.t.length / 4 > most) fail(`${k}.json has ${t.t.length / 4} trees, over the ${count(most)} limit`);
   for (let i = 0; i < t.t.length; i += 4) {
     if (!(t.t[i] >= 0 && t.t[i] <= 2559 && t.t[i + 1] >= 0 && t.t[i + 1] <= 2559)) { fail(`${k}.json tree at ${t.t[i]}, ${t.t[i + 1]} is outside 0..2559`); break; }
+  }
+  for (let i = 0; i < t.t.length; i += 4) {
+    const x = tx * config.tileSize + t.t[i] / 10, z = tz * config.tileSize + t.t[i + 1] / 10;
+    if (byPlain(x, z) || plainRings.some((r) => pointInRing(r, x, z))) plainTrees++;
   }
   // no trunk stands in the carriageway of a town street: 0.75 m in from the edge of a road of up to 8 m
   const streets = [...t.p, ...(t.r ? roadPaths(t.r) : [])].filter((p) => p.k === 'road' && p.w <= 8);
@@ -268,7 +281,8 @@ if (!bridge || (bridge.g?.length ?? 0) < 2) fail(`r19275724 (Torgersen Bridge) h
 if (pathCount < expect.paths) fail(`${pathCount} path pieces, expected at least ${count(expect.paths)}`);
 if (areaCount < expect.areas) fail(`${areaCount} area pieces, expected at least ${count(expect.areas)}`);
 const [fewestTrees, mostTrees] = expect.trees;
-if (treeCount < fewestTrees || treeCount > mostTrees) fail(`${treeCount} trees, expected ${count(fewestTrees)} to ${count(mostTrees)} (mapped trees plus scattered woods)`);
+if (treeCount < fewestTrees || treeCount > mostTrees) fail(`${treeCount} trees, expected ${count(fewestTrees)} to ${count(mostTrees)} (mapped trees, trees from the laser scan and scattered woods)`);
+if (plainTrees > expect.plainTrees) fail(`${plainTrees} trees on or near ground that is kept plain, expected at most ${expect.plainTrees} (the map's own)`);
 
 if (existsSync(`${DATA}overview.json`)) {
   const ov = JSON.parse(readFileSync(`${DATA}overview.json`, 'utf8'));

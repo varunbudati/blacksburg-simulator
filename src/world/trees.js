@@ -107,6 +107,10 @@ function crownColour({ kind, warm, pick, bright }) {
   return tmpColour.multiplyScalar(bright);
 }
 
+// Over FULL metres a tree grows in width by only SLIM of what it grows in height: tall ones stand close and are slender.
+const FULL = 14, SLIM = 0.5;
+const widthAt = h => Math.min(h, FULL) + Math.max(h - FULL, 0) * SLIM;
+
 // What stands at entry i (the index of its first number) of a tile's `t` list, the tile's corner at (ox, oz): its place,
 // height h, the width and height it is drawn at, its turn and kind, and three of the rolls that make it itself: how
 // bright it is (0.9 to 1.1), and which colour and which shape to pick (each 0 to 1). Every look places trees by this.
@@ -114,7 +118,7 @@ export function treePlace(list, i, ox, oz) {
   const xdm = list[i], zdm = list[i + 1], h = list[i + 2], kind = list[i + 3] === CONIFER ? CONIFER : BROADLEAF;
   return {
     x: ox + xdm / 10, z: oz + zdm / 10, h, kind, xdm, zdm,
-    wide: h * (kind === CONIFER ? 0.8 + hash(xdm, zdm, 1) * 0.3 : 0.85 + hash(xdm, zdm, 1) * 0.3),
+    wide: widthAt(h) * (kind === CONIFER ? 0.8 + hash(xdm, zdm, 1) * 0.3 : 0.85 + hash(xdm, zdm, 1) * 0.3),
     tall: h * (0.92 + hash(xdm, zdm, 6) * 0.16),
     turn: hash(xdm, zdm, 2) * Math.PI * 2,
     warm: kind === BROADLEAF && hash(xdm, zdm, 3) < WARM_SHARE,

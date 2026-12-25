@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { pointInRing } from '../src/shared/poly.js';
 import { decodeRoads } from '../src/shared/road.js';
 import { tileKey } from '../src/shared/tilegrid.js';
-import { protectOf } from './lib/roads/input.mjs';
+import { protectOf } from './lib/roads/protect.mjs';
 import { differences } from './lib/compare.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));

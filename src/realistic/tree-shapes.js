@@ -13,9 +13,9 @@ const TRUNK_SIDES = [[6, 8], [5, 5], [4, 4]];
 // Broadleaf: round, a narrow oval, and a wide one high on its trunk. `base` is where the crown begins, `rx` how far out
 // it reaches. Conifers: a full one like a spruce, and a high, open one like a white pine.
 const BROAD = [
-  { base: 0.24, rx: 0.31, lumps: 10, cell: LEAF.round, seed: 11 },
-  { base: 0.18, rx: 0.25, lumps: 10, fat: 1.14, cell: LEAF.pointed, seed: 23 },
-  { base: 0.30, rx: 0.31, lumps: 11, cell: LEAF.pointed, seed: 37 },
+  { base: 0.18, rx: 0.31, lumps: 10, cell: LEAF.round, seed: 11 },
+  { base: 0.15, rx: 0.25, lumps: 10, fat: 1.14, cell: LEAF.pointed, seed: 23 },
+  { base: 0.22, rx: 0.31, lumps: 11, cell: LEAF.pointed, seed: 37 },
 ];
 const PINE = [
   { base: 0.14, rx: 0.30, tiers: 12, per: 6, taper: 0.85, rise: -0.34, seed: 71 },
@@ -169,7 +169,7 @@ function broadleaf(shape, level, detail) {
   // -- wood: the trunk forks where the crown begins; a leader goes on up and a limb goes into each clump
   const bend = rolls(kind.seed + 5);
   const lean = () => (bend() - 0.5) * 0.035;
-  const forkY = base * 0.98, topY = cy + ry * 0.3, fat = 0.022;
+  const forkY = base * 0.98, topY = cy + ry * 0.3, fat = 0.015;
   const trunk = [[0, -0.02, 0], [lean() * 0.3, 0.035, lean() * 0.3], [lean(), forkY, lean()], [lean(), (forkY + topY) / 2, lean()], [lean(), topY, lean()]];
   const radii = [fat * 1.55, fat, fat * 0.78, fat * 0.45, fat * 0.14];
   const shade = y => y < base ? clamp(0.7 + y * 4, 0.7, 1) : 0.65;
@@ -270,7 +270,7 @@ function conifer(shape, level, detail) {
 
   const dim = y => y < kind.base ? 1 : 0.5;
   const trunk = [[0, -0.02, 0], [0, 0.04, 0], [0, 0.5, 0], [0, 0.96, 0]], kept = [[0, 1, 2, 3], [0, 2, 3], [0, 3]][level];
-  m.tube(kept.map(i => trunk[i]), kept.map(i => [0.03, 0.022, 0.012, 0.002][i]), TRUNK_SIDES[level][detail], dim);
+  m.tube(kept.map(i => trunk[i]), kept.map(i => [0.02, 0.015, 0.008, 0.0015][i]), TRUNK_SIDES[level][detail], dim);
   if (level === 0) {
     for (let i = 0; i < all.length; i += detail ? 3 : 6) {
       const b = all[i];

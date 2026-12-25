@@ -14,12 +14,14 @@ import { publicTags } from './names.mjs';
 import { assignHoles, stitchRings } from './rings.mjs';
 import { emitTiles, writeTiles } from './tiles.mjs';
 import { dmRing, hasRoof, outlineKey, outlineRings } from './outlines.mjs';
-import { assembleTrees } from './treelist.mjs';
+import { assembleTrees, scanHeights } from './treelist.mjs';
 import { cutLine, gridGround, roadInput, roadReport, shapeRoads } from './roads/input.mjs';
+import { protectOf } from './roads/protect.mjs';
 
 const OVERRIDES = `${ROOT}tools/overrides.json`;
 const ROOFS = `${ROOT}tools/roofs.json`; // made by tools/roofs/; the bake works without it
 const ROADS = `${ROOT}tools/roads.json`; // what the map does not say about its roads
+const TREES = `${ROOT}tools/trees.json`; // made by tools/trees/; the bake works without it
 export const TOWN_HEIGHTS = `${ROOT}tools/town-heights.json`; // made by town.mjs; the bake works without it
 const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 const SIZE = config.tileSize;
@@ -236,6 +238,18 @@ export function splitByOverride(c, rings, override) {
 // The tile a record is filed in: the one the centre of its outline is in, unless an override says `tile` (the stands of
 // Lane Stadium are drawn by one model, so their four records lie in one tile).
 export const recordTile = (outer, override) => (override?.tile ? override.tile.split('_').map(Number) : tileOf(...ringCentroid(outer)));
+
+
+// The trees of tools/trees.json in world metres. A line holds x and z in decimetres from its tile's corner, the height
+// in decimetres and flags: 1 the scan is sure of it, 2 needle-leaved.
+export function scanTrees(file, size = SIZE) {
+  return Object.entries(file.tiles).flatMap(([key, v]) => {
+    const [tx, tz] = key.split('_').map(Number);
+    const out = [];
+    for (let i = 0; i < v.length; i += 4) out.push({ x: tx * size + v[i] / 10, z: tz * size + v[i + 1] / 10, h: v[i + 2] / 10, sure: !!(v[i + 3] & 1), needle: !!(v[i + 3] & 2) });
+    return out;
+  });
+}
 
 // -- the model ------------------------------------------------------------------------------
 
@@ -469,11 +483,18 @@ export function buildModel() {
     const [tx, tz] = key.split('_').map(Number);
     return tx >= full.tx0 && tx <= full.tx1 && tz >= full.tz0 && tz <= full.tz1 ? 1200 : cap;
   };
+  const scan = existsSync(TREES) ? scanTrees(JSON.parse(readFileSync(TREES, 'utf8'))) : [];
+  const areasOf = (kinds) => ground.filter((a) => kinds.includes(a.k)).map((a) => a.rings);
+  // ground kept plain, and the War Memorial's layout, which is built by hand and has no outline
+  const plain = [...(config.plainGround ?? []), ...(config.keptLawns ?? []), ...protectOf().map((p) => p.ring)];
   const { trees, stats: treeStats } = assembleTrees({
-    mapped: roads.standTrees(mapped, records.map((r) => r.rings)), tileRange: config.tileRange, keys: baked, size: SIZE, cap: config.treeCap ? capOf : 1200,
+    mapped: roads.standTrees(scanHeights(mapped, scan, plain), records.map((r) => r.rings)), scan,
+    plain,
+    tileRange: config.tileRange, keys: baked, size: SIZE, cap: config.treeCap ? capOf : 1200,
     woods: ground.filter((a) => a.k === 'wood').map((a) => ({ rings: a.rings, leaf: a.leaf })),
     buildings: records.map((r) => r.rings),
-    blockAreas: ground.filter((a) => ['water', 'pitch', 'paving', 'parking'].includes(a.k)).map((a) => a.rings),
+    blockAreas: areasOf(['water', 'pitch']),
+    paved: areasOf(['paving', 'parking']),
     paths: [...paths, ...roads.lines],
     taken: roads.onRoad,
   });
@@ -500,6 +521,6 @@ export function worldStage() {
   console.log(`world: ${c.b} buildings, ${c.p} path pieces, ${c.a} area pieces, ${c.t} trees in ${out.tiles.size} tiles; overview.json ${out.overviewBytes} bytes`);
   for (const w of model.warnings) console.warn(`world: warning: ${w}`);
   for (const line of roadReport(model.roadReport)) console.log(`world: roads: ${line}`);
-  if (model.treeStats) console.log(`world: trees: ${model.treeStats.mapped} mapped kept, ${model.treeStats.droppedInBuildings} dropped inside buildings, ${model.treeStats.droppedOnPaths} dropped on paths, ${model.treeStats.scattered} scattered, most in one tile ${model.treeStats.busiest}`);
+  if (model.treeStats) console.log(`world: trees: ${model.treeStats.mapped} mapped kept, ${model.treeStats.droppedInBuildings} dropped inside buildings, ${model.treeStats.droppedOnPaths} dropped on paths, ${model.treeStats.scan} from the laser scan (left out: ${Object.entries(model.treeStats.scanDropped).map(([why, n]) => `${why} ${n}`).join(', ')}), ${model.treeStats.scattered} scattered, most in one tile ${model.treeStats.busiest}`);
   console.log(`world: height sources ${JSON.stringify(model.bySource)}`);
 }

@@ -23,7 +23,7 @@ const NEARLY = 4.8;                 // m from deck top to what is under: this mu
 const UNDER_MIN = 2;                // m, two ribbons this far apart in height where they cross are one over the other
 
 // weights: how hard each rule is held, against 1 for keeping the height it had
-const W = { level: 3e5, clear: 1e6, grade: 1e5, curve: 1e5, raise: 30, smooth: 4, ease: 60 };
+const W = { level: 3e5, clear: 1e6, grade: 1e5, curve: 1e5, raise: 30, smooth: 4, ease: 60, hold: 300 };
 
 const length = (e) => e.line.s[e.line.n - 1];
 const isDeck = (e) => (e.flags & FLAG.BRIDGE) !== 0;
@@ -382,6 +382,15 @@ export function drivable(net, { junctions, mouths, crossings, ground, inLot }) {
   for (const e of scope) {
     const { at, v } = ofEdge.get(e);
     at.forEach((s, i) => { if (inLot(e, s)) fixed[v[i]] = true; });
+  }
+
+  // Where a street in scope goes on into one that is not, the node is not let down below the height it had, though it
+  // may come up. Only the change to a street's curve is weighed, which costs a tilt nothing: a level asked for in one
+  // place would else lever the far end metres into the ground.
+  for (const [id, v] of ofNode) {
+    const { arms } = net.nodes.get(id);
+    if (arms.every((a) => scope.has(a.edge)) || arms.some((a) => scope.has(a.edge) && isHighway(a.edge))) continue;
+    row([[v, 1]], target[v], Infinity, W.hold);
   }
 
   // one surface where ribbons lie on each other
