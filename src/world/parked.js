@@ -155,7 +155,7 @@ export function parkedShape(kind, palette) {
 
 // The soft shade under a car, one metre by one, to be stretched to the car: dark under the middle, gone a little
 // outside it.
-function shadeGeometry(colour) {
+export function shadeGeometry(colour) {
   const k = new THREE.Color(colour);
   const rings = [[0.34, 0.4, 0.55], [0.5, 0.48, 0.4], [0.66, 0.56, 0]]; // half width, half length, opacity
   const corners = ([x, z, a]) => [[-x, -z], [x, -z], [x, z], [-x, z]].map(([px, pz]) => [px, pz, a]);

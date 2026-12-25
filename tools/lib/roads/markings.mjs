@@ -72,7 +72,7 @@ function crosswalks(net, e, tagged, done) {
 
 // What the map says stops traffic coming to this end of an edge: MARK.STOP, MARK.GIVE or 0. `minor` is a side road of
 // the junction: a stop or give way mapped on the junction node is meant for those.
-function barAt(net, junction, e, end, tagged, minor) {
+export function barAt(net, junction, e, end, tagged, minor) {
   const nodes = junction.nodes.map((id) => net.nodes.get(id));
   if (nodes.some((n) => n.control === CONTROL.SIGNAL || n.control === CONTROL.ALL_WAY)) return MARK.STOP;
   let give = minor && nodes.some((n) => n.control === CONTROL.GIVE_WAY);

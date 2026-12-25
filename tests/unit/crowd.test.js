@@ -369,6 +369,16 @@ test('waits at a kerb for a car, crosses when clear, never stands on it', () => 
   }
 });
 
+test('nobody sets off in front of a car whose way turns onto their crossing', () => {
+  // heading south past the end of the street, then round onto it and over the crossing
+  const way = [-10, -11, -10, -6, -8, -2, -4, 0, 0, 0, 6, 0];
+  for (const [extra, goes] of [[{}, true], [{ way, wayN: way.length / 2 }, false]]) {
+    const p = atKerb([{ ...handCar(-10, -14, Math.PI, 6), ...extra }]);
+    run(p.crowd, p.world, 8);
+    assert.equal(p.crowd.z[p.who[0]] > -3.9, goes, `walker at ${p.crowd.z[p.who[0]]}`);
+  }
+});
+
 test('gives up after 20 s, never more than 3 at a kerb', () => {
   const car = handCar(0, 0, Math.PI / 2, 0);
   const { crowd, world, who } = atKerb([car], 5);

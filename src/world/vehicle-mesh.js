@@ -46,7 +46,7 @@ const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], 
 
 // Collects triangles. Every one is given the direction it faces, roughly, and is wound to suit, so that front and back
 // are never left to the order its corners happen to be written in.
-function shell(palette) {
+export function shell(palette) {
   const tris = [], colours = new Map();
   const colourOf = (role) => {
     let c = colours.get(role);

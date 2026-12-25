@@ -257,3 +257,9 @@ test('no car reaches into the travel lane, at the narrowest widening that parks 
   }
   assert.ok(count > 100);
 });
+
+test('a street bay on a narrow road keeps 2.25 m from the middle of a lane', () => {
+  // lanes 2.4 m wide: the middle of each 1.2 m from the middle of the road
+  const list = bays(tile({ edges: [road({ nom: 2.4, half: 4.4 })] }), none);
+  for (const c of list) assert.ok(Math.abs(Math.abs(c.z - 100) - 1.2) >= 2.25 - 1e-9, `at ${c.z - 100} from the middle`);
+});

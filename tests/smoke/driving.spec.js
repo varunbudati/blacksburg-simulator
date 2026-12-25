@@ -20,8 +20,8 @@ function watch(page) {
 }
 
 // Started, as a player would have it: behind the start panel the cars are held still.
-// Nobody walks in these (?people=0), but in the tests that hold a budget: they give ''.
-async function boot(page, look = 'classic', people = '&people=0') {
+// Nobody walks in these (?people=0&traffic=0), but in the tests that hold a budget: they give ''.
+async function boot(page, look = 'classic', people = '&people=0&traffic=0') {
   await page.goto(`./?style=${look}${people}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);

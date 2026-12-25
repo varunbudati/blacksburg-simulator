@@ -50,8 +50,8 @@ function watch(page) {
   return problems;
 }
 
-// Nobody walks in these (?people=0), but in the tests that hold a budget, which give an address of their own.
-async function boot(page, url = './?style=classic&people=0') {
+// Nobody walks in these (?people=0&traffic=0), but in the tests that hold a budget, which give an address of their own.
+async function boot(page, url = './?style=classic&people=0&traffic=0') {
   await page.goto(url);
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);

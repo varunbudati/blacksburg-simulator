@@ -79,6 +79,10 @@ Clean and stylised, with simple shapes that read well on a small screen. The moo
 | `lampReverse` | `#f4f6f0` | Tail lamps while reversing |
 | `carShade` | `#14161a` | The soft shade painted under a car |
 | `parkedPaint` | `#e6e7e3` `#8d9398` `#2a2d31` `#bcc2c7` `#2f578a` `#a63a32` | Parked cars: white, grey, black, silver, blue, red |
+| `trafficPaint` | `#e6e7e3` `#8d9398` `#2a2d31` `#bcc2c7` `#2f578a` `#a63a32` `#46745a` | Moving cars: white, grey, black, silver, blue, red, green |
+| `busBody` | `#e8dfc2` | The town bus above its windows' foot |
+| `busSkirt` | `#4a4e54` | The town bus below it |
+| `darkGlass` | `#2b3844` | Windows of moving cars and the bus |
 | `accent` | `#861F41` | Maroon: character and interface |
 | `accent2` | `#E5751F` | Orange: character and interface |
 | `skin` | `#b39791` | The figure's skin |
@@ -114,6 +118,8 @@ Shade keeps the hue of the surface it falls on, and is never brighter than about
 
 **The cars** are a pickup and a small hatchback of no maker's shape, with no badge or plate, built in code (`src/world/vehicle-mesh.js`). Each is one draw call: the wheels roll and steer, the tail lamps brighten on braking and turn white in reverse, the seats show through the windows, and a soft shade is painted under the car, which casts no shadow. In the Realistic look the same colours take its light, and paint and glass mirror its sky.
 
+**Moving cars** are five shapes of no maker (a small hatchback, a pickup, a sedan, a family van and a delivery van) and a plain town bus, cream over dark grey with a blank dark sign (`src/world/traffic-mesh.js`). Dark windows, no plate, badge or lettering. Each has three levels of detail (to 40 m, to 120 m, beyond); all are drawn in one call, with a painted shade under each in one more. On the near level the wheels turn and a short strip over the back window lights on braking, as the tail lamps do at every level. They come and go dot by dot.
+
 ## The Realistic style
 
 A second style, with a look and a light of its own: the generated buildings look like real ones under an afternoon sun that casts shadows, with textured ground, leafy trees and a clouded sky. It draws the same map data as Classic, and the hand-built landmarks are made of real materials, with more shape. It is the first choice on a machine that can run it (see above); Classic stays a choice.
@@ -144,6 +150,16 @@ People walk the mapped walks in both styles. They are nobody in particular: no n
 - **Where and how many.** Only on the mapped paths and sidewalks and across their crossings, within 120 m of the player: up to 60 in Detailed quality and 25 in Smooth, fewer where there is little to walk on. They appear and leave far off, out of view, behind a wall or at a door.
 - **Giving way.** They keep right and pass each other and the player. They wait at a kerb until no car is coming and step aside for one, and are solid to a walker, though a wall wins.
 - **In the game.** They stand still while the map is open and during a jump, and are there on arrival. `?people=0` in the address leaves them out and asks for no walk graph; without the graph file the game goes on without people.
+
+## Traffic
+
+Cars drive the public streets in both styles (`src/shared/traffic.js`, run by `src/traffic.js`).
+
+- **Where and how many.** Only near the player: at most 25 within 250 m in Detailed quality, 10 within 180 m in Smooth, the number following the kinds of road there, so a main street has many and a street of houses a few. None uses a car park or a driveway. While you play, new ones appear far off or out of view and never near you; on arrival and after a jump the streets are filled at once, none within 30 m. All come and go dot by dot.
+- **Driving.** On the right, in the lane for the way they will turn, at about the speed limit, slower for curves. They take turns at crossings by the stops and give ways of the map. A crossing with lights in life is taken as an all-way stop: no lights or signs are drawn yet.
+- **Giving way.** A car stops short of anyone in its way, on foot or in a car, and of walkers on a crossing, and stops for a walker who has waited at a kerb, for 10 s at most and never so as to stand in a crossing of roads. It sounds no horn and does not go round: it waits. None touches anyone.
+- **In the game.** They are solid to a walker and to your car, stand still while the map is open and during a jump, and are on the streets on arrival. `?traffic=0` in the address leaves them out and asks for no file; without `traffic.json` or the road graph the game goes on without them.
+- **Cost.** At most 2 draw calls and 70,000 triangles.
 
 ## The area covered
 
@@ -206,7 +222,9 @@ The car and the view are drawn between the last two substeps of the movement, so
 
 No car runs into anyone. It brakes gently to a stand short of a person in its way, forward, backing or turning, and makes no move that would bring anyone's middle within 0.45 m of the car; nothing is said of it, and it goes on once they are out of the way. For this a car counts as a little larger than its body, so as to take in its front wheels when turned and its lean on a kerb or a ramp; on a bank that leans it more than about 11 degrees its roof or wheels can come closer. Getting out, R and choosing a place never put the driver or a car on a person or within 1 m of one.
 
-Choosing a place while driving puts the player there on foot and brings the car to a road within 150 m, if there is one. If the cars cannot be made, the page still starts and is walked.
+Your car is pushed off a moving car softly, as off the other car of your own, and the moving car is not pushed. Getting out and R also pass over any place where a moving car is or will be in the next two seconds.
+
+Choosing a place while driving puts the player there on foot and leaves the car within 150 m, out of the traffic lanes: in a parking lane or a car park near the arrival, else beside a road. If there is no such place, the car stays where it was. If the cars cannot be made, the page still starts and is walked.
 
 ### Parked cars
 

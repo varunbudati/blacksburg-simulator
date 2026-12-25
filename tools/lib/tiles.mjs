@@ -164,7 +164,7 @@ export function emitTiles(model) {
   }
   const overviewText = JSON.stringify(overview);
   memoFor = model;
-  memo = { tiles, totals, graph: model.graph && JSON.stringify(model.graph), overview: overviewText, overviewBytes: Buffer.byteLength(overviewText) };
+  memo = { tiles, totals, graph: model.graph && JSON.stringify(model.graph), traffic: model.traffic && JSON.stringify(model.traffic), overview: overviewText, overviewBytes: Buffer.byteLength(overviewText) };
   return memo;
 }
 
@@ -181,5 +181,6 @@ export function writeTiles(out) {
     if (t.h) writeFileSync(`${DATA}t/${key}.h.bin`, new Uint8Array(t.h.buffer));
   }
   if (out.graph) writeFileSync(`${DATA}roads.graph.json`, out.graph);
+  if (out.traffic) writeFileSync(`${DATA}traffic.json`, out.traffic);
   writeFileSync(`${DATA}overview.json`, out.overview);
 }

@@ -19,6 +19,10 @@ The map screen lists the town's places to eat under Food, by area, in both looks
 
 People walk the mapped paths and sidewalks of campus and downtown, in both looks. They keep to the right, wait at the kerb for a car, and step aside for you where there is room; where there is none they turn back. You cannot walk through them. A campus view has up to 60 of them (25 in Smooth quality), a house street a handful, and a street with no mapped walk has nobody. Where a path meets a building they fade in and out, with no door. They are nobody in particular: no names, no likeness, no marks. Add `?people=0` to the address to leave them out.
 
+## Traffic
+
+Cars of no make drive the streets round you: on the right, more on the main roads than among houses, taking turns at crossings, and stopping for people and for you. None ever touches anyone, and they wait for as long as you stand or park in their way. There are no traffic lights or signs yet. Add `?traffic=0` to the address to leave them out.
+
 ## Driving
 
 Two cars are parked on campus and downtown: a pickup on Drillfield Drive, behind you when you start, and a small car on College Avenue. Walk up to one and press E (on a touch screen, tap Enter). A dot on the minimap marks each, and "My pickup" on the map screen takes you to the pickup. Parked cars stand along some streets and in car parks; they are solid but cannot be driven.
@@ -32,7 +36,7 @@ Two cars are parked on campus and downtown: a pickup on Drillfield Drive, behind
 | E | get out (a rolling car is braked to a stop first) |
 | R | back to the road |
 | V | the view from behind, or from the driver's seat |
-| M | the map; choosing a place takes you there on foot, and your car to a road nearby |
+| M | the map; choosing a place takes you there on foot, and your car to a parking place or the roadside nearby |
 
 On a touch screen the left thumb steers, and Gas, Brake and Hand brake are under the right. Brake also reverses once stopped. Exit, Camera, Reset and Map are at the top.
 

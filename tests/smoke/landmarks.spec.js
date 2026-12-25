@@ -7,9 +7,9 @@ const farLand = page => page.evaluate(() => window.__sim.step(900));
 // A test that only walks or aims the camera needs no picture: with drawing off only its `step` calls draw.
 const UNDRAWN = { drawing: false };
 
-// Nobody walks in these (?people=0), but in the tests that hold a budget: they say `people`.
+// Nobody walks in these (?people=0&traffic=0), but in the tests that hold a budget: they say `people`.
 async function boot(page, query = '?style=classic', { drawing = true, people = false } = {}) {
-  await page.goto(`./${query}${people ? '' : '&people=0'}`);
+  await page.goto(`./${query}${people ? '' : '&people=0&traffic=0'}`);
   await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   if (!drawing) await page.evaluate(() => window.__sim.setDrawing(false));
   await page.evaluate(() => window.__sim.ready);

@@ -9,9 +9,10 @@ const MAX_PIXEL_RATIO = 2;
 // townPx is the longest side of the whole-town picture in pixels.
 // parkedCars is the most parked cars drawn, and parkedPerTile the most a tile has.
 // people is how many walk round the player, and near and mid how many of them may be drawn in those levels of detail.
+// traffic is the most cars driving, and trafficRadius how far from the player they are, m.
 export const PROFILES = {
-  smooth: { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, townPx: 2048, parkedCars: 150, parkedPerTile: 60, antialias: false, people: 25, near: 4, mid: 8 },
-  detailed: { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, townPx: 4096, parkedCars: 300, parkedPerTile: 120, antialias: true, people: 60, near: 12, mid: 20 },
+  smooth: { pixelCap: 1_200_000, nearRadius: 1, paintPx: 256, mapPx: 0.5, townPx: 2048, parkedCars: 150, parkedPerTile: 60, antialias: false, people: 25, near: 4, mid: 8, traffic: 10, trafficRadius: 180 },
+  detailed: { pixelCap: 3_700_000, nearRadius: 2, paintPx: 512, mapPx: 1, townPx: 4096, parkedCars: 300, parkedPerTile: 120, antialias: true, people: 60, near: 12, mid: 20, traffic: 25, trafficRadius: 250 },
 };
 
 // Settings the world reads. main.js copies the profile's values here before the world is built.

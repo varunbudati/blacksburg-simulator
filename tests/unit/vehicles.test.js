@@ -32,7 +32,7 @@ const tile = (tx, streets = true) => {
 };
 
 // cars: the pickup on the street at x 0 facing east, the small car at x -100. The walker starts beside the pickup.
-function world({ cars = [['pickup', 0, 102, Math.PI / 2], ['small', -100, 102, Math.PI / 2]], keys = true, at = [0, 104.5], streets = true, people } = {}) {
+function world({ cars = [['pickup', 0, 102, Math.PI / 2], ['small', -100, 102, Math.PI / 2]], keys = true, at = [0, 104.5], streets = true, people, traffic } = {}) {
   const store = makeStore(manifest, farPack());
   for (const tx of [-1, 0, 1, 2]) store.addTile(`${tx}_0`, tile(tx, streets));
   let car = null;
@@ -48,6 +48,7 @@ function world({ cars = [['pickup', 0, 102, Math.PI / 2], ['small', -100, 102, M
     store, config: { cars, noDrive: [LAWN], plainGround: [] }, player,
     say: (m) => said.push(m), hasKeys: () => keys, release: () => released++,
     ...(people && { people }),
+    ...(traffic && { traffic }),
   });
   car = vehicles;
   const intent = (over = {}) => ({ moveX: 0, moveZ: 0, run: false, lookYaw: 0, lookPitch: 0, handbrake: false, useCount: 0, resetCount: 0, ...over });
@@ -226,7 +227,8 @@ test('choosing a place leaves you on foot and sets the car on a road near the ar
   w.player.place(400, 130, 0);
   w.vehicles.bring(car, 400, 130, 0);
   const c = pickup(w);
-  assert.ok(Math.abs(c.z - 100) < 3 && Math.abs(c.x - 400) < 20, `at ${c.x}, ${c.z}`);
+  // out of the lanes, which are 2 m either side of z = 100: its circles more than 1 m and their radius from both
+  assert.ok(Math.abs(c.z - 100) > 4 && Math.abs(c.z - 100) < 6 && Math.abs(c.x - 400) < 20, `at ${c.x}, ${c.z}`);
   assert.equal(c.u, 0, 'a jump never arrives moving');
 });
 
@@ -564,4 +566,48 @@ test('a car is not brought onto or by a walker', () => {
   assert.ok(w.vehicles.bring('small', 200, 100, Math.PI / 2));
   assert.ok(off(small(w), at[0]) > 1 - 1e-3, `${off(small(w), at[0])} m`);
   assert.equal(w.vehicles.put('small', spot.x, spot.z, spot.yaw), false);
+});
+
+// ---- the traffic
+// cars that stand, as createTraffic answers for them: [x, z, r] circles, at the height of the ground here
+const standing = (circles) => ({
+  circles(out, x, z, y) {
+    out.length = 0;
+    if (Math.abs(y - 1) <= 2.5) for (const c of circles) out.push(...c);
+    return out.length / 3;
+  },
+  occupied: (x, z, r, y) => Math.abs(y - 1) <= 2.5 && circles.some(([u, v, s]) => Math.hypot(u - x, v - z) < r + s),
+});
+
+test('your car is pushed off a traffic car, no more', () => {
+  // the small car across the pickup's way, and then traffic circles exactly where its own were
+  const cars = [['pickup', 0, 102, Math.PI / 2], ['small', 14, 102.6, 2.4]];
+  const own = world({ cars });
+  const { x, z, yaw } = small(own);
+  const circles = CARS.small.offsets.map((a) => [x + Math.sin(yaw) * a, z - Math.cos(yaw) * a, CARS.small.radius].map(Math.fround));
+  const there = world({ cars: [cars[0], ['small', -100, 102, 0]], traffic: () => standing(circles) });
+  own.press('use');
+  there.press('use');
+  let last = pickup(there).x, hit = false;
+  for (let n = 0; n < 300; n++) {
+    own.run(1, { moveZ: 1 });
+    there.run(1, { moveZ: 1 });
+    const a = pickup(own), b = pickup(there);
+    assert.deepEqual([b.x, b.z, b.yaw, b.u, b.w], [a.x, a.z, a.yaw, a.u, a.w], `frame ${n}`);
+    assert.ok(Math.abs(b.x - last) <= 2 * DRIVE.maxMove, `a jump of ${b.x - last} m`);
+    last = b.x;
+    hit ||= CARS.pickup.offsets.some((o) => circles.some(([u, v, r]) => Math.hypot(b.x + Math.sin(b.yaw) * o - u, b.z - Math.cos(b.yaw) * o - v) < r + CARS.pickup.radius + 0.02));
+  }
+  assert.ok(hit, 'it came against them');
+});
+
+test('the traffic is asked anew each time, and a traffic car under a deck does not push', () => {
+  let traffic = null;
+  const w = world({ traffic: () => traffic });
+  w.press('use');
+  w.run(30, { moveZ: 1 });
+  traffic = { circles: (out, x, z, y) => { out.length = 0; if (y > 3) out.push(x + 2, z, 1); return out.length / 3; }, occupied: () => false };
+  const before = pickup(w).x;
+  w.run(120, { moveZ: 1 });
+  assert.ok(pickup(w).x > before + 5, 'circles for another height were not given to it');
 });

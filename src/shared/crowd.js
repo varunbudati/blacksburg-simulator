@@ -90,6 +90,9 @@ const BUDGET = 60;       // points settled a step: about 0.3 ms
 const SETTLE_NEAR = 150; // reset settles every edge this near
 const CAR_LENGTH = 5.3, CAR_WIDTH = 2; // a car that does not say: a pickup
 const KERB = 0.5;        // where they wait, short of a crossing
+// m from the line of a crossing to a car's way, over the first WAY_SOON seconds of it: they walk to a side of the line,
+// and a car brakes for one this near its way, too late to do it gently when the car is close
+const WAY_GAP = 2.4, WAY_SOON = 3;
 const DOOR_EASE = 1.5;   // m before a door end over which the side offset comes in to nothing
 const KERB_MOST = 3, KERB_WAIT = 20;
 const VIEW_MORE = (15 * Math.PI) / 180;
@@ -374,12 +377,25 @@ export function createCrowd(graph, { cap, seed, fill = true }) {
       const behind = moving ? length / 2 : length / 2 + PEOPLE.carGap;
       const x0 = car.x - hx * s * behind, z0 = car.z - hz * s * behind, x1 = car.x + hx * s * ahead, z1 = car.z + hz * s * ahead;
       const near = wide / 2 + (moving ? 0.3 : PEOPLE.carGap);
-      for (let k = 0; k < runCount; k++) {
-        const q = E[run[k]].pts;
-        for (let i = 3; i < q.length; i += 3) if (segGap(x0, z0, x1, z1, q[i - 3], q[i - 1], q[i], q[i + 2]) < near) return false;
+      if (onRun(x0, z0, x1, z1, near)) return false;
+      // one that says where it is going (shared/traffic.js: way, x and z of places on from its front) may turn onto it
+      if (!moving || !car.wayN) continue;
+      let ax = car.x, az = car.z;
+      for (let i = 0, far = length / 2; i < car.wayN && far < ahead; i++) {
+        const bx = car.way[2 * i], bz = car.way[2 * i + 1];
+        if (onRun(ax, az, bx, bz, far < speed * WAY_SOON + 6 ? WAY_GAP : near)) return false;
+        if (i) far += Math.hypot(bx - ax, bz - az);
+        ax = bx; az = bz;
       }
     }
     return true;
+  }
+  function onRun(x0, z0, x1, z1, near) {
+    for (let k = 0; k < runCount; k++) {
+      const q = E[run[k]].pts;
+      for (let i = 3; i < q.length; i += 3) if (segGap(x0, z0, x1, z1, q[i - 3], q[i - 1], q[i], q[i + 2]) < near) return true;
+    }
+    return false;
   }
 
   // ---- The one test of a move from (M[0], M[1]) at height M[5] to (M[2], M[3]) at height M[4]. (Numbers go through M,
