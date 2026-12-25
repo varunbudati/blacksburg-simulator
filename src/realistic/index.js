@@ -7,6 +7,8 @@ import { dressFor } from './rules.js';
 import { surroundings, frontOf } from './site.js';
 import { groundAt } from '../shared/move.js';
 import { addParts, overRoads } from './parts.js';
+import { frontsById, frontLine, frontDress, frontRecord, addFront } from './fronts.js';
+import { FRONTS } from './fronts-data.js';
 import { realRoadMaterial } from './road.js';
 import { loadMaterials, realisticMaterial } from './material.js';
 import { landmarkDress } from './dress.js';
@@ -35,7 +37,8 @@ function onCampus(ring, campus) {
 }
 
 // Every building of the tile except those in skipIds, as buildTileBuildings draws them in Classic, with the doors and
-// other shapes added. ctx is { heightAt, around, campus, plain, detail, material }.
+// other shapes added. ctx is { heightAt, around, campus, plain, detail, material, fronts }: fronts is frontsById's map of
+// the hand-made street fronts, or left out.
 export function buildRealisticTile(tileData, skipIds, ctx) {
   const pieces = realisticPieces(tileData, skipIds, ctx);
   let step;
@@ -49,14 +52,23 @@ export function* realisticPieces(tileData, skipIds, ctx) {
   const { tx, tz } = tileData, near = ctx.around(tx, tz), { heightAt } = ctx;
   const lvOf = new Map();
   for (const b of tileData.json?.b ?? []) if (b.lv) lvOf.set(b.id, b.lv);
+  near.use(tileData.roadSurface);
   const B = new RealBatch();
   try {
-    for (const rec of tileData.records) {
+    for (let rec of tileData.records) {
       if (isSkipped(rec.id, skipIds) || !rec.rings.length || rec.rings[0].length < 6) continue;
       const from = B.n;
       let dress;
+      const fronts = (ctx.fronts?.get(rec.id) ?? []).map((entry) => ({ entry, line: frontLine(entry, rec) })).filter((f) => f.line);
+      // the walks before a front are read from the road records, which takes a few frames
+      for (const { line } of fronts) for (const p of line.pieces) {
+        yield* near.prepare(p.lx, p.lz);
+        yield* near.prepare(p.rx, p.rz);
+      }
+      rec = frontRecord(rec, fronts.map((f) => f.entry));
       addBuilding(B, rec, lvOf.get(rec.id) || 0, (r, height, lv) => {
-        const d = dressFor(r, { height, lv, campus: onCampus(r.rings[0], ctx.campus) });
+        let d = dressFor(r, { height, lv, campus: onCampus(r.rings[0], ctx.campus) });
+        if (fronts.length) d = frontDress(d, fronts.map((f) => f.entry));
         // copies, so that no two of the three are one array: the batch tells them apart by identity
         dress = { ...d, wall: [...d.wall], roof: [...d.roof], trim: [...d.trim] };
         B.begin(dress);
@@ -64,8 +76,15 @@ export function* realisticPieces(tileData, skipIds, ctx) {
       });
       const onRoads = overRoads(heightAt, tileData.roadSurface, rec.base);
       const front = frontOf(rec, near, onRoads);
-      const door = addParts(B, rec, dress, front, { heightAt: onRoads, records: near.records, plain: ctx.plain, detail: ctx.detail });
+      // a front that has a cornice or a flat top of its own gets no eave or coping by rule on its wall
+      const skip = fronts.filter(({ entry }) => entry.cornice !== 'none' || entry.top != null || entry.pediment).flatMap((f) => f.line.pieces);
+      const door = addParts(B, rec, dress, front, { heightAt: onRoads, records: near.records, plain: ctx.plain, detail: ctx.detail, skip });
       if (door) B.setDoor(from, door);
+      const paving = (x, z) => near.paving(x, z, heightAt(x, z));
+      for (const { entry, line } of fronts) {
+        const others = fronts.filter((f) => f.line !== line && f.entry.top != null).flatMap((f) => f.line.pieces);
+        addFront(B, from, rec, entry, dress, { paving, detail: ctx.detail, line, others });
+      }
       B.setGround(from, heightAt);
       yield;
     }
@@ -107,7 +126,7 @@ async function again(get) {
 // What a tile is built from besides its own data. Ground and neighbours are the book's, so that a tile is the same
 // whichever way the player arrives.
 export function tileContext(store, book, config, detail, material) {
-  return { heightAt: store.groundFrom(book.heights), around: surroundings(book), campus: config.campus, plain: config.plainGround, detail, material };
+  return { heightAt: store.groundFrom(book.heights), around: surroundings(book), campus: config.campus, plain: config.plainGround, detail, material, fronts: frontsById(FRONTS) };
 }
 
 // Loads what the look needs before the first tile is built: the three picture sheets, and the files round the tiles next

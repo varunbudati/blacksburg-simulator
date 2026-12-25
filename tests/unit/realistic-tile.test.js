@@ -7,6 +7,9 @@ import { buildRealisticTile } from '../../src/realistic/index.js';
 import { surroundings } from '../../src/realistic/site.js';
 import { LAYER, dressFor } from '../../src/realistic/rules.js';
 import { SHAPE } from '../../src/realistic/batch.js';
+import { frontsById } from '../../src/realistic/fronts.js';
+import { FRONTS } from '../../src/realistic/fronts-data.js';
+import { entry, json as house, GABLE, FLAT } from './front-kit.js';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
 import { roofHeightAt } from '../../src/shared/roofs.js';
 import { pointInRing, pointInRings } from '../../src/shared/poly.js';
@@ -125,4 +128,64 @@ test('the plain ground and the campus the tile is given are used', () => {
   const layers = (ctx) => new Set(build(tile, [records[1]], new Set(), ctx).attributes.aMat.array.filter((_, i) => i % 3 === 0));
   assert.ok(layers(context({ around, campus: [0, 0, 1, 0, 1, 1] })).has(wall(false)));
   assert.ok(layers(context({ around, campus })).has(wall(true)));
+});
+
+// The made-up house with a front, in a tile of its own, with a road before its front.
+function withFront(f, e, kind = 'commercial') {
+  const json = { b: [{ ...house(f), k: kind }], p: [{ k: 'road', w: 6, pts: [-200, 200, 300, 200] }], a: [], t: [] };
+  const tile = { tx: 0, tz: 0, json };
+  const ctx = context({ around: surroundings([tile]), plain: [], fronts: e ? frontsById([e]) : new Map() });
+  return build(tile, decodeBuildings(json, 0, 0, () => 0), new Set(), ctx);
+}
+const points = (g) => Array.from({ length: g.attributes.position.count }, (_, i) => ({ p: attr(g, 'position', i), n: attr(g, 'normal', i), kind: g.attributes.aFac.array[4 * i + 3], door: g.attributes.aDoor.array[4 * i] }));
+
+test('without an entry the tile is byte for byte as before', () => {
+  const plain = withFront(FLAT, null), other = withFront(FLAT, { ...entry(), id: 'w2' });
+  for (const name of Object.keys(plain.attributes)) assert.deepEqual(other.attributes[name].array, plain.attributes[name].array, name);
+  assert.deepEqual(other.index.array, plain.index.array);
+});
+
+test('a front draws no rule door or porch, and no coping or eave on its own wall, and its side walls keep theirs', () => {
+  // the house is a shop, which by rule has a door with a doorstep on the road and a coping or cornice all round
+  const ruled = points(withFront(FLAT, null));
+  assert.ok(ruled.some((v) => v.door > -9000), 'the rule gives it a door');
+  const g = withFront(FLAT, entry({ cornice: 'none', top: 7, upper: null }));
+  assert.ok(points(g).every((v) => v.door === points(g)[0].door && v.door < -9000), 'no wall is told of a door');
+  // the coping stands 0.12 m out: along the sides it does, along the front only the front's own, 0.07 m out
+  const high = points(g).filter((v) => v.kind === SHAPE && v.p[1] > 6.5);
+  assert.ok(high.some((v) => Math.abs(v.p[0] - 12.12) < 0.001) && high.some((v) => Math.abs(v.p[0] + 0.12) < 0.001), 'the sides keep theirs');
+  assert.ok(high.every((v) => v.p[2] < 8.08), 'and the front has none by rule');
+  // an eave: a gable roof has one along each side, none over the front it has
+  const eaves = (e) => points(withFront(GABLE, e)).filter((v) => v.kind === SHAPE && v.p[0] < -0.2);
+  assert.ok(eaves(null).length > 0 && eaves(entry()).length > 0, 'the sides keep their eaves');
+});
+
+test('no step of a tile with street fronts makes a road surface that was not made ready in steps', () => {
+  const tile = tiles.find((t) => t.tx === 2 && t.tz === -2);
+  // a tile's road record is read again only to make its surface
+  let now = null;
+  const whole = [];
+  const watched = tiles.map(({ tx, tz, json }) => {
+    const copy = { ...json };
+    Object.defineProperty(copy, 'r', { get: () => (now && whole.push(`${tx}_${tz} by ${now}`), json.r) });
+    return { tx, tz, json: copy };
+  });
+  const around = surroundings(watched);
+  let paved = 0;
+  const ctx = context({
+    fronts: frontsById(FRONTS),
+    around: (tx, tz) => {
+      const near = around(tx, tz);
+      return { ...near, prepare: near.prepare, paving: (x, z, ground) => {
+        paved++;
+        now = `paving at ${x.toFixed(1)}, ${z.toFixed(1)}`;
+        const h = near.paving(x, z, ground);
+        now = null;
+        return h;
+      } };
+    },
+  });
+  build(tile, decodeBuildings(tile.json, 2, -2, () => 0), new Set(), ctx);
+  assert.ok(paved > 0, 'the fronts ask for the walks before them');
+  assert.deepEqual([...new Set(whole.map((w) => w.split(' ')[0]))], [], whole[0]);
 });

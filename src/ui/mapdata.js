@@ -1,5 +1,6 @@
-// mapdata.js: the map's coordinates and its picture. The transforms and the index are pure; paintOverview draws part of
-// overview.json on a canvas, north up, which the minimap and the map screen then copy from.
+// mapdata.js: the map's coordinates and its picture. The transforms, the index and what the map screen lists and labels
+// are pure; paintOverview draws part of overview.json on a canvas, north up, which the minimap and the map screen then
+// copy from.
 import { AREA_ORDER } from '../world/store.js';
 import { PATH_ORDER } from '../world/ground-paint.js';
 
@@ -161,4 +162,70 @@ export function drawArrow(ctx, x, y, angle, size, palette) {
   ctx.fillStyle = palette.accent;
   ctx.fill();
   ctx.restore();
+}
+
+// ---- The places to eat (food.json), as the map screen shows them -----------------------------------------------------
+
+const FOOD_AREAS = [['campus', 'Campus'], ['downtown', 'Downtown'], ['north', 'North'], ['south', 'South'], ['west', 'West'], ['other', 'Other']];
+const byName = (a, b) => a.name.localeCompare(b.name, 'en');
+
+// The list by area: { source, areas: [{ id, name, count, rows, spots, marks }] }. A row is one place, { name, note, place },
+// or a building of several, { name, count, rows }. `spots` are where the places are, for the picture's bounds; `marks`
+// are its dots with their words, a building's first. `place` is what the game travels to.
+export function foodList(food) {
+  const all = food.spots.map(([name, kind, area, where, x, z, ax, az, yaw, group], i) => (
+    { name, kind, area, where, x, z, group, place: { id: `food-${i}`, name, at: { x: ax, z: az, yaw } } }));
+  const mean = (list, key) => list.reduce((sum, s) => sum + s[key], 0) / list.length;
+  const areas = FOOD_AREAS.map(([id, name]) => {
+    const spots = all.filter(s => s.area === id);
+    const groups = new Map(), alone = [];
+    for (const s of spots) {
+      if (!s.group) alone.push(s);
+      else if (groups.has(s.group)) groups.get(s.group).push(s);
+      else groups.set(s.group, [s]);
+    }
+    const row = (s, where) => ({ name: s.name, note: where ? `${s.kind}, ${where}` : s.kind, place: s.place });
+    const rows = [
+      ...alone.map(s => row(s, s.where)),
+      ...[...groups].map(([building, list]) => ({ name: building, count: list.length, rows: list.map(s => row(s, '')).sort(byName) })),
+    ].sort(byName);
+    const marks = [
+      ...[...groups].map(([building, list]) => ({ name: building, x: mean(list, 'x'), z: mean(list, 'z') })).sort(byName),
+      ...[...alone].sort(byName).map(({ name, x, z }) => ({ name, x, z })),
+    ];
+    return { id, name, count: spots.length, rows, spots, marks };
+  }).filter(a => a.count);
+  const date = new Date(food.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return { source: `From OpenStreetMap, ${date}`, areas };
+}
+
+const LEAST = 300; // metres: the smallest picture of an area's places
+
+// The box of `aspect` (width over depth, 1 or more) that holds the spots with a tenth to spare on each side. Square
+// beside the list, as the first view is, so that the map screen keeps its layout when an area is opened.
+export function groupBounds(spots, aspect = 1) {
+  const xs = spots.map(s => s.x), zs = spots.map(s => s.z);
+  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  const depth = Math.max(LEAST, 1.2 * (z1 - z0), (1.2 * (x1 - x0)) / aspect), width = depth * aspect;
+  const x = (x0 + x1) / 2, z = (z0 + z1) / 2;
+  return { minX: x - width / 2, maxX: x + width / 2, minZ: z - depth / 2, maxZ: z + depth / 2 };
+}
+
+export const DOT = 3; // half the side of the square a dot takes, in CSS pixels
+const overlaps = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+
+// Where to write the word of each dot: [{ x, y, w, h }] -> [[left, top] | null], in the order given. Right of the dot,
+// else left, above or below, inside width x height and clear of every dot, of the words before it and of the boxes in
+// `taken` ([left, top, w, h]). null leaves the dot alone. `unit` is the canvas's pixels to a CSS pixel.
+export function placeLabels(items, width, height, taken = [], unit = 1) {
+  const dot = DOT * unit, gap = 2 * dot;
+  const boxes = [...taken, ...items.map(({ x, y }) => [x - dot, y - dot, 2 * dot, 2 * dot])];
+  return items.map(({ x, y, w, h }) => {
+    const spots = [[x + gap, y - h / 2], [x - gap - w, y - h / 2], [x - w / 2, y - gap - h], [x - w / 2, y + gap]];
+    const at = spots.find(([left, top]) => left >= 0 && top >= 0 && left + w <= width && top + h <= height
+      && boxes.every(box => !overlaps([left, top, w, h], box)));
+    if (!at) return null;
+    boxes.push([...at, w, h]);
+    return at;
+  });
 }

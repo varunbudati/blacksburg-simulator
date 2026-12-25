@@ -79,7 +79,7 @@ function facing(p0, p1, p2, toward) {
 const face = (B, p0, p1, p2, p3, toward, { col, layer }) => B.quad3(p0, p1, p2, p3, facing(p0, p1, p2, toward), col, layer);
 
 // The frame of one front wall: s runs along the wall from the door's middle toward b, o out from the wall.
-function frame(B, f, heightAt) {
+export function frame(B, f, heightAt) {
   const tx = -f.nz, tz = f.nx;
   const at = (s, y, o) => [f.x + tx * s + f.nx * o, y, f.z + tz * s + f.nz * o];
   const ground = (s, o) => { const p = at(s, 0, o); return heightAt(p[0], p[2]); };
@@ -357,6 +357,12 @@ function addDoor(B, rec, dress, fronts, heightAt, near, detail) {
   return { door: { x: f.x, z: f.z, nx: f.nx, nz: f.nz, half, low: D - rec.base, high: high - rec.base }, front: c.f };
 }
 
+// True when the stretch from (x0, z0) to (x1, z1) lies on one of the pieces of wall that a hand-made front tops itself.
+const lies = (skip, x0, z0, x1, z1) => skip.some(({ lx, lz, nx, nz, len }) => [[x0, z0], [x1, z1]].every(([x, z]) => {
+  const s = (x - lx) * nz - (z - lz) * nx;
+  return Math.abs((x - lx) * nx + (z - lz) * nz) < 0.15 && s > -0.2 && s < len + 0.2;
+}));
+
 // -- eaves ----------------------------------------------------------------------------------
 
 // The height of a pitched face's plane, also outside the face.
@@ -367,7 +373,7 @@ function planeY({ xz, y, normal: [nx, ny, nz] }, x, z) {
 }
 
 // The roof carried out past the walls of every pitched face, mitred at the corners, with a board along its edge.
-function addEaves(B, rec, dress, near, detail) {
+function addEaves(B, rec, dress, near, detail, skip) {
   const { roof } = rec, lift = hash(rec.id) * 0.05; // the roof is drawn that much higher (buildings.js)
   const top = { col: dress.roof, layer: dress.roofLayer }, trim = { col: dress.trim, layer: dress.trimLayer };
   for (const loop of roof.loops) {
@@ -383,7 +389,7 @@ function addEaves(B, rec, dress, near, detail) {
     };
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
-      if (planes[i].flat) continue;
+      if (planes[i].flat || lies(skip, xz[2 * i], xz[2 * i + 1], xz[2 * j], xz[2 * j + 1])) continue;
       const ax = xz[2 * i], az = xz[2 * i + 1], bx = xz[2 * j], bz = xz[2 * j + 1];
       const cx = out[2 * i], cz = out[2 * i + 1], dx = out[2 * j], dz = out[2 * j + 1];
       const L = Math.hypot(bx - ax, bz - az);
@@ -404,12 +410,12 @@ function addEaves(B, rec, dress, near, detail) {
 
 // Along the parapet tops that were really drawn: a sloped coping, and under it on a bracket cornice a band, with small
 // blocks under the band on the front wall.
-function addCornice(B, dress, front, near, detail) {
+function addCornice(B, dress, front, near, detail, skip) {
   const trim = { col: dress.trim, layer: dress.trimLayer };
   const edges = B.parapetEdges.map((e) => {
     const L = Math.hypot(e.x1 - e.x0, e.z1 - e.z0);
     return { ...e, L, n: [(e.z1 - e.z0) / L, -(e.x1 - e.x0) / L] };
-  }).filter((e) => e.L >= 0.05);
+  }).filter((e) => e.L >= 0.05 && !lies(skip, e.x0, e.z0, e.x1, e.z1));
   const key = (x, z, y) => `${x.toFixed(2)},${z.toFixed(2)},${y.toFixed(2)}`;
   const starts = new Map(edges.map((e) => [key(e.x0, e.z0, e.y), e])), ends = new Map(edges.map((e) => [key(e.x1, e.z1, e.y), e]));
   // how far a corner moves for one metre out, so that two stretches meet in one point
@@ -480,15 +486,16 @@ function addChimney(B, rec, dress, front) {
 
 // Everything of one building that is not wall or roof. front is what frontOf gave, records the footprints round it,
 // plain the rings of ground kept plain, detail 0 or 1. Call it after addBuilding: the cornice follows B.parapetEdges.
+// skip: pieces of wall (frontLine) that get no eave or coping here.
 // Gives the door that was placed, { x, z, nx, nz, half, low, high } (low and high from the floor), or null.
-export function addParts(B, rec, dress, front, { heightAt, records, plain, detail }) {
+export function addParts(B, rec, dress, front, { heightAt, records, plain, detail, skip = [] }) {
   const near = obstacles(rec, records, plain);
   const fronts = front ? [front, ...(front.others ?? [])] : [];
   const placed = addDoor(B, rec, dress, fronts, heightAt, near, detail);
-  if (rec.roof && dress.eave > 0) addEaves(B, rec, dress, near, detail);
+  if (rec.roof && dress.eave > 0) addEaves(B, rec, dress, near, detail, skip);
   // the blocks of a bracket cornice go on the wall with the door
   const main = placed ? placed.front : front;
-  if (dress.cornice) addCornice(B, dress, main, near, detail);
+  if (dress.cornice) addCornice(B, dress, main, near, detail, skip);
   if (rec.roof && dress.chimney) addChimney(B, rec, dress, main);
   return placed?.door ?? null;
 }

@@ -142,7 +142,7 @@ test('without the overview the minimap stays hidden and the places are still lis
   await start(page, isMobile);
   await openMap(page, isMobile);
   await expect(page.locator('#map')).toBeVisible();
-  await expect(page.locator('#map-places button')).toHaveCount(listed.length);
+  await expect(page.locator('#map-places > ol button')).toHaveCount(listed.length);
   await expect(page.locator('#minimap')).toBeHidden();
 });
 
@@ -197,8 +197,8 @@ test('the view button switches between Campus and Town', async ({ page, isMobile
   const box = await page.locator('#map-canvas').boundingBox();
   expect(box.width / box.height).toBeCloseTo((world.maxX - world.minX) / (world.maxZ - world.minZ), 1);
   // The list is the same in both views, under its two headings.
-  await expect(page.locator('#map-places h3')).toHaveText(['Campus', 'Town']);
-  await expect(page.locator('#map-places button')).toHaveCount(listed.length);
+  await expect(page.locator('#map-places > h3')).toHaveText(['Campus', 'Town']);
+  await expect(page.locator('#map-places > ol button')).toHaveCount(listed.length);
   await choose(button, isMobile);
   await expect(button).toHaveAccessibleName('Campus and downtown shown. Switch to Town');
   await expect.poll(picture).toBe(campus);
@@ -228,7 +228,7 @@ test('list teleports', async ({ page, isMobile }) => {
   await boot(page);
   await start(page, isMobile);
   await openMap(page, isMobile);
-  const item = page.locator('#map-places button', { hasText: 'Burruss Hall' });
+  const item = page.locator('#map-places > ol button', { hasText: 'Burruss Hall' });
   if (isMobile) await item.tap();
   else await item.click();
   await expect(page.locator('#map')).toBeHidden();
@@ -382,7 +382,7 @@ test('during a jump the map stays shut and only the jump is announced', async ({
   await start(page, isMobile);
   await page.route('**/data/t/**', async route => { await new Promise(r => setTimeout(r, 1000)); await route.continue(); });
   await openMap(page, isMobile);
-  await choose(page.locator('#map-places button', { hasText: 'Lane Stadium' }), isMobile);
+  await choose(page.locator('#map-places > ol button', { hasText: 'Lane Stadium' }), isMobile);
   await expect(page.locator('#loading')).toBeVisible();
   await expect(page.locator('#status')).toHaveText('Going to Lane Stadium');
   await expect(page.locator('#btn-map')).toBeHidden();
@@ -402,7 +402,7 @@ test('a place whose tiles cannot be loaded is not gone to', async ({ page, isMob
   await page.route('**/data/t/**', route => route.abort());
   const a = await state(page);
   await openMap(page, isMobile);
-  await choose(page.locator('#map-places button', { hasText: 'Lane Stadium' }), isMobile);
+  await choose(page.locator('#map-places > ol button', { hasText: 'Lane Stadium' }), isMobile);
   await expect(page.locator('#loading')).toBeHidden({ timeout: 30_000 });
   await expect(page.locator('#toast')).toContainText('Lane Stadium');
   const b = await state(page);
@@ -442,7 +442,7 @@ test('on a short screen the list scrolls and Close stays in view', async ({ page
   await start(page, isMobile);
   await page.setViewportSize({ width: 740, height: 360 });
   await openMap(page, isMobile);
-  const last = page.locator('#map-places button').last();
+  const last = page.locator('#map-places button:visible').last();
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(page.locator('#map-close')).toBeInViewport({ ratio: 1 });
@@ -485,4 +485,222 @@ test('the map screen takes a tap while another finger is down', async ({ page, i
   await tapBeside(stick, '#map-close');
   await expect(page.locator('#map')).toBeHidden();
   await touch('touchEnd', []);
+});
+
+// ---- The places to eat ------------------------------------------------------------------------------------------------
+// A made-up food file, served in the place of the shipped one: no test names a real business. The arrivals are real spots
+// before real doors, taken from the shipped file.
+
+const shipped = json('../../public/data/food.json').spots.filter(s => s[2] === 'downtown');
+// [name, kind, area, where, x, z, ax, az, yaw, group]
+const made = (name, area, i, group = '') => {
+  const [, , , , x, z, ax, az, yaw] = shipped[i % shipped.length];
+  return [name, 'cafe', area, '', x, z, ax, az, yaw, group];
+};
+const two = i => String(i).padStart(2, '0');
+const FOOD = {
+  v: 1,
+  date: '2026-12-24',
+  spots: [
+    made('Test Counter', 'campus', 0, 'Made-up Hall'), made('Test Bakery', 'campus', 1, 'Made-up Hall'),
+    made('Test Grill', 'campus', 2, 'Made-up Hall'), made('Test Cart', 'campus', 3),
+    ...Array.from({ length: 30 }, (_, i) => made(`Test Diner ${two(i + 1)}`, 'downtown', i)),
+  ],
+};
+const eat = page => page.route('**/data/food.json*', route => route.fulfill({ json: FOOD }));
+const area = (page, id) => page.locator(`#map-food button[data-area="${id}"]`);
+const row = (page, name) => page.locator('#map-food button', { hasText: name });
+const picture = page => page.evaluate(() => document.getElementById('map-canvas').toDataURL());
+
+async function openFood(page, isMobile) {
+  await eat(page);
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map-food h3')).toHaveText('Food');
+}
+
+test('food is closed at first', async ({ page, isMobile }) => {
+  const problems = watch(page);
+  await openFood(page, isMobile);
+  await expect(page.locator('#map-food button:visible')).toHaveText([/^Campus\s*4$/, /^Downtown\s*30$/]);
+  for (const id of ['campus', 'downtown']) await expect(area(page, id)).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#map-food')).toContainText('From OpenStreetMap, 24 December 2026');
+  await expect(page.locator('#map-view')).toHaveAttribute('data-view', 'campus');
+  expect(problems).toEqual([]);
+});
+
+test('opening Downtown lists names and shows the date, and its picture', async ({ page, isMobile }) => {
+  const problems = watch(page);
+  await openFood(page, isMobile);
+  const campus = await picture(page), button = page.locator('#map-view');
+  await choose(area(page, 'downtown'), isMobile);
+  await expect(area(page, 'downtown')).toHaveAttribute('aria-expanded', 'true');
+  await expect(row(page, 'Test Diner 01')).toBeVisible();
+  await expect(row(page, 'Test Diner 30')).toBeVisible();
+  await expect(row(page, 'Test Cart')).toBeHidden();
+  await expect(page.locator('#map-food')).toContainText('From OpenStreetMap, 24 December 2026');
+  await expect(page.locator('#map-pins button')).toHaveCount(0);
+  await expect.poll(() => picture(page)).not.toBe(campus);
+  // one area at a time
+  await choose(area(page, 'campus'), isMobile);
+  await expect(area(page, 'downtown')).toHaveAttribute('aria-expanded', 'false');
+  await expect(row(page, 'Test Diner 01')).toBeHidden();
+  await expect(row(page, 'Test Cart')).toBeVisible();
+  // the view button goes back to the view that was there
+  await expect(button).toHaveAccessibleName('Campus food shown. Switch to Campus and downtown');
+  await choose(button, isMobile);
+  await expect(button).toHaveAttribute('data-view', 'campus');
+  await expect(page.locator('#map-pins button')).toHaveCount(viewPins(listed, 'campus', projector).length);
+  await expect.poll(() => picture(page)).toBe(campus);
+  // and closes the list with it, so that the next press on the area brings its picture back
+  await expect(area(page, 'campus')).toHaveAttribute('aria-expanded', 'false');
+  await expect(row(page, 'Test Cart')).toBeHidden();
+  // the triangle before an area's name is not part of what it is called
+  await expect(area(page, 'campus')).toHaveAccessibleName(/^Campus/);
+  // and closing the area does too
+  await choose(area(page, 'campus'), isMobile);
+  await expect(button).toHaveAttribute('data-view', 'food');
+  await choose(area(page, 'campus'), isMobile);
+  await expect(button).toHaveAttribute('data-view', 'campus');
+  // Opened again, the screen has everything closed.
+  await choose(area(page, 'downtown'), isMobile);
+  await choose(page.locator('#map-close'), isMobile);
+  await openMap(page, isMobile);
+  await expect(area(page, 'downtown')).toHaveAttribute('aria-expanded', 'false');
+  await expect(button).toHaveAttribute('data-view', 'campus');
+  expect(problems).toEqual([]);
+});
+
+test('a group row opens to its names', async ({ page, isMobile }) => {
+  await openFood(page, isMobile);
+  await choose(area(page, 'campus'), isMobile);
+  const group = row(page, 'Made-up Hall');
+  await expect(group).toHaveText(/^Made-up Hall\s*3$/);
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(row(page, 'Test Grill')).toBeHidden();
+  await choose(group, isMobile);
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
+  for (const name of ['Test Bakery', 'Test Counter', 'Test Grill']) await expect(row(page, name)).toBeVisible();
+  await choose(group, isMobile);
+  await expect(row(page, 'Test Grill')).toBeHidden();
+});
+
+test('choosing a place to eat lands at its arrival, facing the door', async ({ page, isMobile }) => {
+  await openFood(page, isMobile);
+  await choose(area(page, 'downtown'), isMobile);
+  await choose(row(page, 'Test Diner 01'), isMobile);
+  await expect(page.locator('#map')).toBeHidden();
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  const [, , , , , , ax, az, yaw] = FOOD.spots.find(s => s[0] === 'Test Diner 01');
+  const s = await state(page);
+  expect(Math.hypot(s.x - ax, s.z - az)).toBeLessThan(0.5);
+  for (const turned of [s.viewYaw, s.yaw]) expect(Math.abs(Math.atan2(Math.sin(turned - yaw), Math.cos(turned - yaw)))).toBeLessThan(0.01);
+});
+
+test('choosing a place to eat from a car brings the car, as any place does', async ({ page, isMobile }) => {
+  await openFood(page, isMobile);
+  await choose(page.locator('#map-close'), isMobile);
+  const sat = await page.evaluate(async () => {
+    await window.__sim.teleport(80, 87);
+    await window.__sim.settled();
+    return window.__sim.putCar('pickup', 77, 86.5, 1) && window.__sim.enter('pickup');
+  });
+  expect(sat).toBe(true);
+  await page.evaluate(() => window.__sim.step(2));
+  // the Map button, which a car has too
+  if (isMobile) await page.tap('#btn-map');
+  else await page.keyboard.press('KeyM');
+  await choose(area(page, 'downtown'), isMobile);
+  await choose(row(page, 'Test Diner 01'), isMobile);
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  const [, , , , , , ax, az] = FOOD.spots.find(s => s[0] === 'Test Diner 01');
+  const [me, car] = await page.evaluate(() => [window.__sim.state(), window.__sim.car()]);
+  expect(car.mode).toBe('foot');
+  expect(Math.hypot(me.x - ax, me.z - az)).toBeLessThan(0.5);
+  expect(Math.hypot(car.x - ax, car.z - az), 'the pickup came along').toBeLessThan(150);
+});
+
+test('the food list works from the keyboard', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'keys only');
+  await openFood(page, false);
+  const focused = () => page.evaluate(() => (document.activeElement.textContent ?? '').replace(/\s+/g, ' ').trim());
+  const tabTo = async (start, key = 'Tab') => {
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press(key);
+      expect(await focusInMap(page)).toBe(true);
+      if ((await focused()).startsWith(start)) return;
+    }
+    throw new Error(`Tab did not reach ${start}`);
+  };
+  // closed, the rows are not in the way: Tab goes on round from the last area to the view button
+  await tabTo('Downtown');
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement.id)).toBe('map-view');
+  await tabTo('Downtown', 'Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(area(page, 'downtown')).toHaveAttribute('aria-expanded', 'true');
+  await expect(area(page, 'downtown')).toBeFocused();
+  await tabTo('Test Diner 30');
+  await expect(row(page, 'Test Diner 30')).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Space');
+  await expect(page.locator('#map')).toBeHidden();
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  expect(await page.evaluate(() => document.activeElement.id)).toBe('game');
+});
+
+test('the food list scrolls to the last name, on a screen held either way', async ({ page, isMobile }) => {
+  await openFood(page, isMobile);
+  if (!isMobile) await page.setViewportSize({ width: 1024, height: 600 });
+  const upright = page.viewportSize(), sideways = { width: upright.height, height: upright.width };
+  for (const size of isMobile ? [upright, sideways] : [upright]) {
+    await page.setViewportSize(size);
+    await page.evaluate(() => { document.getElementById('map-body').scrollTop = 0; });
+    await choose(area(page, 'downtown'), isMobile);
+    // opening it showed the first names without a scroll
+    await expect(row(page, 'Test Diner 01')).toBeInViewport({ ratio: 1 });
+    const last = row(page, 'Test Diner 30');
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('#map-close')).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => { const m = document.getElementById('map'); return m.scrollHeight - m.clientHeight; })).toBeLessThanOrEqual(0);
+    // the picture stays while the names go by, beside them or above them, and covers none of them
+    await expect(page.locator('#map-canvas')).toBeInViewport({ ratio: 0.9 });
+    const clear = name => row(page, name).evaluate(b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + 3)); });
+    expect(await clear('Test Diner 30')).toBe(true);
+    await row(page, 'Test Diner 01').focus(); // back up, as Shift+Tab goes
+    await expect.poll(() => clear('Test Diner 01')).toBe(true);
+    await choose(area(page, 'downtown'), isMobile); // closed again, for the other way round
+  }
+});
+
+test('the map works with no food file', async ({ page, isMobile }) => {
+  await page.route('**/data/food.json*', route => route.fulfill({ status: 404, body: '' }));
+  await boot(page);
+  await start(page, isMobile);
+  await openMap(page, isMobile);
+  await expect(page.locator('#map-places > ol button')).toHaveCount(listed.length);
+  await expect(page.locator('#map-places button')).toHaveCount(listed.length);
+  await expect(page.locator('#map-food')).toHaveText('');
+});
+
+test('the view button shows its picture though the list was scrolled down', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'an upright phone only: elsewhere the picture stays beside the list');
+  await openFood(page, isMobile);
+  await choose(area(page, 'downtown'), isMobile);
+  await row(page, 'Test Diner 30').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.getElementById('map-body').scrollTop)).toBeGreaterThan(200);
+  await choose(page.locator('#map-view'), isMobile);
+  await expect(page.locator('#map-view')).toHaveAttribute('data-view', 'campus');
+  await expect(page.locator('#map-canvas')).toBeInViewport({ ratio: 0.9 });
+});
+
+test('a square window has the picture beside the list, and nothing of the upright layout', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'a window can be made square');
+  await openFood(page, isMobile);
+  await page.setViewportSize({ width: 800, height: 800 });
+  await choose(area(page, 'downtown'), isMobile);
+  const [picture, list, head, button] = await Promise.all(['#map-canvas', '#map-places', '#map h2', '#map-view'].map(s => page.locator(s).boundingBox()));
+  expect(list.x).toBeGreaterThanOrEqual(picture.x + picture.width);
+  expect(button.y, 'the switch has no row of its own').toBeLessThan(head.y + head.height);
 });

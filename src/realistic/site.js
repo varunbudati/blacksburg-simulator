@@ -1,8 +1,8 @@
 // site.js: what stands round a building, and which of its walls is the front one. The roads and footprints come from the
 // tile data as it is shipped, so that a door, porch or eave also knows what is across a tile edge. No DOM, no three.js.
 import { pointInRings, passageReach } from '../shared/poly.js';
-import { tileKey, tileOrigin, parseKey } from '../shared/tilegrid.js';
-import { roadPaths } from '../shared/road.js';
+import { tileKey, tileOrigin, parseKey, TILE_SIZE } from '../shared/tilegrid.js';
+import { roadPaths, decodingRoads, surfacing, drain } from '../shared/road.js';
 
 const MIN_WALL = 2.2;    // m: a shorter wall gets no door
 const CLEAR = 1;         // m: a door keeps this far from a passage
@@ -11,10 +11,13 @@ const STREET = 40;       // m: a road further off does not turn the front of a b
 const FACING = 0.3;      // how squarely a wall has to look at a road
 const EDGE = 0.5;        // m kept free beside a road
 const NO_ROAD = 6;       // m of room where no road says otherwise
+const SPILL = 24;        // m a tile's road record may reach past the tile
+const OVER = 1.5;        // m over the ground that a walk before a door may lie
 
 // tiles = [{ tx, tz, json }], or a book (json(key)) whose tiles come and go. Gives around(tx, tz) ->
-// { roads: [{ pts, w }], records: [{ id, rings }] } in world metres, from the 3 x 3 tiles round (tx, tz), all of which
-// that have files have to be there by then. around.forget(tx, tz, reach) drops what was worked out for tiles further off.
+// { roads: [{ pts, w }], records: [{ id, rings }], paving(x, z, ground) } in world metres, from the 3 x 3 tiles round
+// (tx, tz), all of which that have files have to be there by then. paving is the height of the highest walk or junction
+// there within ${OVER} m over `ground`, else `ground`. around.forget(tx, tz, reach) drops what was worked out for tiles further off.
 export function surroundings(tiles) {
   const list = Array.isArray(tiles) ? new Map(tiles.map((t) => [tileKey(t.tx, t.tz), t.json])) : null;
   const jsonOf = list ? (key) => list.get(key) : (key) => tiles.json(key);
@@ -30,15 +33,48 @@ export function surroundings(tiles) {
     own.set(key, got = {
       roads: [...(json?.p ?? []), ...roadPaths(json?.r)].filter((p) => p.k === 'road').map((p) => ({ pts: world(p.pts), w: p.w })),
       records: (json?.b ?? []).map((b) => ({ id: b.id, rings: b.r.map(world) })),
+      surface: undefined, // of its road record, made when first asked for
+      *make() {
+        if (this.surface === undefined) this.surface = json?.r ? yield* surfacing(yield* decodingRoads(json.r, tx, tz)) : null;
+        return this.surface;
+      },
     });
     return got;
   };
+  // the tiles of a 3 x 3 whose roads can reach the point
+  function* reaching(tx, tz, x, z) {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const [ox, oz] = tileOrigin(tx + dx, tz + dz);
+        if (x < ox - SPILL || x > ox + TILE_SIZE + SPILL || z < oz - SPILL || z > oz + TILE_SIZE + SPILL) continue;
+        const tile = read(tx + dx, tz + dz);
+        if (tile) yield tile;
+      }
+    }
+  }
   const made = new Map();
   const around = (tx, tz) => {
     const key = tileKey(tx, tz);
     let got = made.get(key);
     if (!got) {
       got = { roads: [], records: [] };
+      got.paving = (x, z, ground) => {
+        let best = -Infinity;
+        for (const tile of reaching(tx, tz, x, z)) {
+          const hit = drain(tile.make())?.at(x, z, ground + OVER);
+          if (hit && (hit.kind === 'walk' || hit.kind === 'junction')) best = Math.max(best, hit.h);
+        }
+        return best === -Infinity ? ground : best;
+      };
+      // Takes this tile's own road surface where the roads' layer has made it, so that it is not made twice.
+      got.use = (surface) => {
+        const tile = read(tx, tz);
+        if (tile && surface && tile.surface === undefined) tile.surface = surface;
+      };
+      // Makes the surfaces that paving() will need round (x, z), in steps, so that no frame has to make one whole.
+      got.prepare = function* (x, z) {
+        for (const tile of reaching(tx, tz, x, z)) yield* tile.make();
+      };
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           const tile = read(tx + dx, tz + dz);

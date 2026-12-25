@@ -101,7 +101,7 @@ function roadHit(store, x, z) {
 
 // True where nobody should be put down: on a carriageway, on or under a deck, or with a kerb or ledge of a road or walk
 // within half a metre.
-function poorFooting(store, x, z) {
+export function poorFooting(store, x, z) {
   const hit = roadHit(store, x, z);
   if (hit && (hit.kind === 'road' || hit.kind === 'junction' || hit.kind === 'deck')) return true;
   const height = (px, pz) => groundAt(px, pz, Infinity, store.heightAt, store.surfacesNear(px, pz));

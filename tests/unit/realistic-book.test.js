@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { createBook, needNear, FIRST_REACH } from '../../src/realistic/book.js';
 import { buildRealisticTile, tileContext } from '../../src/realistic/index.js';
 import { surroundings } from '../../src/realistic/site.js';
+import { FRONTS } from '../../src/realistic/fronts-data.js';
 import { groundMap } from '../../src/realistic/ground-map.js';
 import { setupLight } from '../../src/realistic/light.js';
 import style from '../../src/styles/realistic.js';
@@ -201,6 +202,9 @@ test('a tile built through the book is the same as with every tile loaded', asyn
   const every = new Map([...shipped.keys()].map(key => [key, int16(`public/data/t/${key}.h.bin`)]));
   const ground = store.groundFrom(every);
   const some = tileContext(store, book, config, 1, material);
+  // the game is given every hand-made front: without this the tiles would be drawn plain and nothing else would tell
+  assert.ok(FRONTS.length > 0);
+  for (const { id } of FRONTS) assert.ok(some.fronts.get(id)?.length, `${id}: its front is not handed to the game`);
   const whole = { ...some, heightAt: ground, around: surroundings(all) };
   for (const [tx, tz] of [[0, 0], [-4, -3], [2, -2]]) {
     await book.need(tx, tz);

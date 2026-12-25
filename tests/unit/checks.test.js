@@ -52,6 +52,7 @@ function smallTown() {
   write('public/data/manifest.json', {
     ...manifest, tileRange, farRange: tileRange, tiles: Object.fromEntries(keys.map((k) => [k, manifest.tiles[k]])),
   });
+  cpSync(join(root, 'public/data/food.json'), join(copy, 'public/data/food.json'));
   const overview = read('public/data/overview.json');
   write('public/data/overview.json', { ...overview, b: overview.b.slice(0, ids.length) });
   if (existsSync(join(root, 'public/data/roads.graph.json'))) cpSync(join(root, 'public/data/roads.graph.json'), join(copy, 'public/data/roads.graph.json'));
@@ -129,6 +130,13 @@ test('the checks pass on undamaged copies', () => {
     const r = run(script);
     assert.equal(r.status, 0, `${script}: ${r.stderr}`);
   }
+});
+
+test('check:data fails when the food list is short, misshapen or gone', () => {
+  const FOOD = 'public/data/food.json';
+  fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.spots.length = 20; }), /food\.json has 20 places/);
+  fails('check-data.mjs', [FOOD], (f) => json(f, (v) => { v.spots[3][1] = 'shoe shop'; }), /food\.json place 3/);
+  fails('check-data.mjs', [FOOD], (f) => rmSync(f), /food\.json is missing/);
 });
 
 test('check:data fails when the tiles lose their paths and areas', () => {

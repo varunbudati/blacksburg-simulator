@@ -5,14 +5,19 @@
 // It takes the place of the Classic batch without extending it: this look has many more vertices, and pushing each number
 // onto a plain array and copying the arrays over at the end was a large part of the time a tile took.
 import * as THREE from 'three';
-import { FACADE, NO_STYLE, PLAIN, ROOF } from '../world/batch.js';
+import { FACADE, NO_STYLE, PLAIN, ROOF, UPPER } from '../world/batch.js';
 
 export const SHAPE = 4; // vertex kind of every new shape: no windows, never tinted as foundation
 const NO_DOOR = -1e4;
 const NO_GROUND = -1e4;
 const DOOR_REACH = 0.121; // m: a wall this close to the door's plane is the wall the door is in
+// lowerTop: how deep a lowered front stays level (the step behind is hidden from the street), and how far it reaches out
+// of the wall (a side wall's coping at the corner) and past the front's ends
+export const LEVEL = 3, OUT = 0.4, SIDE = 0.35;
+const SKEW = 0.96; // the least two directions agree (a cosine) for a wall to count as part of a front's piece
 
 const sum = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 // Room for the vertices of one tile. Positions, normals, aFac and colours may be read back, so they are kept in full
 // precision; the rest is only written.
@@ -166,6 +171,134 @@ export class RealBatch {
       const kind = F[4 * i + 3];
       if (kind === FACADE || kind === PLAIN) G[i] = heightAt(P[3 * i], P[3 * i + 2]);
     }
+  }
+
+  // What the three below need of a hand-made front: a piece of wall { lx, lz, rx, rz, nx, nz, len } (frontLine). Vertex i
+  // as [s along it, height], or null when it is not a wall vertex in that plane. A wall drawn from a scanned roof's edge
+  // may lie a few degrees off the outline, so the way it faces is not asked to agree closely.
+  onPiece(i, { lx, lz, nx, nz, len }) {
+    const { P, N, F } = this.a, kind = F[4 * i + 3];
+    if ((kind !== FACADE && kind !== PLAIN && kind !== UPPER) || N[3 * i] * nx + N[3 * i + 2] * nz < SKEW) return null;
+    const dx = P[3 * i] - lx, dz = P[3 * i + 2] - lz, s = dx * nz - dz * nx;
+    if (Math.abs(dx * nx + dz * nz) > DOOR_REACH || s < -0.6 || s > len + 0.6) return null;
+    return [s, P[3 * i + 1]];
+  }
+
+  // Raises the bottom of the wall in this plane to y: what is under it is drawn anew, flat in the plane, so the raised
+  // edge is brought onto it, or a slit would show under a wall that leans out. v stays the height over the same base.
+  cutBelow(from, piece, y) {
+    const { P, F } = this.a, { lx, lz, nx, nz } = piece;
+    for (let i = from; i < this.n; i++) {
+      if (!this.onPiece(i, piece) || P[3 * i + 1] >= y) continue;
+      const o = (P[3 * i] - lx) * nx + (P[3 * i + 2] - lz) * nz;
+      F[4 * i + 1] += y - P[3 * i + 1];
+      P[3 * i] -= o * nx;
+      P[3 * i + 1] = y;
+      P[3 * i + 2] -= o * nz;
+    }
+  }
+
+  // Gives the wall in this plane new windows: rows counted from the height datum, u (from right to left) from uStart
+  // metres off the piece's right end. A wall restyled has no base course, so it becomes an UPPER one.
+  restyle(from, piece, { windowType, style, datum, uStart, col, layer }) {
+    const { P, C, F, S, M } = this.a;
+    for (let i = from; i < this.n; i++) {
+      const at = this.onPiece(i, piece);
+      if (!at) continue;
+      const base = P[3 * i + 1] - F[4 * i + 1], top = F[4 * i + 2];
+      // a negative top is an eave under a gable
+      F[4 * i + 2] = (top < 0 ? -1 : 1) * Math.max(0.001, Math.abs(top) + base - datum);
+      F[4 * i] = piece.len - at[0] - uStart;
+      F[4 * i + 1] = P[3 * i + 1] - datum;
+      F[4 * i + 3] = UPPER;
+      S.set(style, 4 * i);
+      M[3 * i + 1] = windowType;
+      if (col) { C.set(col, 3 * i); M[3 * i] = layer; }
+    }
+  }
+
+  // Brings the building down to y behind this piece, LEVEL metres deep: the wall, the roof, the side walls and their
+  // parapets together, so that none of them slopes or tears. What crosses that depth is cut there, and a face (cap, else
+  // the building's wall) closes the step up to what keeps its height, so nothing opens to see in through.
+  lowerTop(from, { lx, lz, nx, nz, len }, y, cap = { col: this.dress.wall, layer: this.dress.wallLayer }, { level = LEVEL, out = OUT, side = SIDE } = {}) {
+    const o0 = lx * nx + lz * nz, s0 = lx * nz - lz * nx;
+    // [a, b, c]: kept low where a x + b z + c >= 0
+    const planes = [[nx, nz, level - o0], [-nx, -nz, out + o0], [nz, -nx, side - s0], [-nz, nx, len + side + s0]];
+    const low = new Set(), steps = [];
+    const high = (i) => {
+      const { P, F } = this.a, kind = F[4 * i + 3];
+      if (P[3 * i + 1] > y) return true;
+      return (kind === FACADE || kind === PLAIN || kind === UPPER) && Math.abs(F[4 * i + 2]) > y - P[3 * i + 1] + F[4 * i + 1];
+    };
+    for (let k = this.ni - 3; k >= 0 && this.a.I[k] >= from; k -= 3) {
+      const tri = [this.a.I[k], this.a.I[k + 1], this.a.I[k + 2]];
+      if (tri.some(high)) this.split(k, tri, planes, low, steps);
+    }
+    for (const { p, q, plane: [a, b] } of steps) {
+      let [u, v] = p[1] > q[1] ? [p, q] : [q, p]; // u the higher end
+      if (u[1] < y + 0.01 || Math.hypot(v[0] - u[0], v[2] - u[2]) < 0.01) continue;
+      if (v[1] < y) v = mix(v, u, (y - v[1]) / (u[1] - v[1]));
+      this.quad3([u[0], y, u[2]], [v[0], y, v[2]], v, u, [a, 0, b], cap.col, cap.layer);
+    }
+    const { P, F } = this.a;
+    for (const i of low) {
+      const kind = F[4 * i + 3], walled = kind === FACADE || kind === PLAIN || kind === UPPER;
+      const base = P[3 * i + 1] - F[4 * i + 1];
+      if (P[3 * i + 1] > y) {
+        if (walled) F[4 * i + 1] -= P[3 * i + 1] - y;
+        P[3 * i + 1] = y;
+      }
+      if (walled && Math.abs(F[4 * i + 2]) > y - base) F[4 * i + 2] = Math.sign(F[4 * i + 2]) * (y - base);
+    }
+  }
+
+  // Cuts the triangle at I[k] by the planes. The part inside all of them goes into `low`, with a copy of each cut vertex
+  // of its own, and the edges it was cut along go into `steps`.
+  split(k, tri, planes, low, steps) {
+    const at = (i) => { const { P } = this.a; return [P[3 * i], P[3 * i + 1], P[3 * i + 2]]; };
+    let inside = tri.map((i) => ({ i, on: null }));
+    const outside = [];
+    for (const plane of planes) {
+      const [a, b, c] = plane;
+      const d = inside.map(({ i }) => a * this.a.P[3 * i] + b * this.a.P[3 * i + 2] + c);
+      if (d.every((v) => v >= -1e-6)) continue;
+      if (d.every((v) => v <= 1e-6)) return; // wholly outside: what was cut off before changes nothing
+      const keep = [], drop = [];
+      inside.forEach((p, n) => {
+        const m = (n + 1) % inside.length, q = inside[m];
+        if (d[n] >= 0) keep.push(p); else drop.push(p);
+        if ((d[n] >= 0) === (d[m] >= 0)) return;
+        const t = d[n] / (d[n] - d[m]);
+        keep.push({ i: this.between(p.i, q.i, t), on: plane });
+        drop.push({ i: this.between(p.i, q.i, t), on: null });
+      });
+      inside = keep;
+      outside.push(drop);
+    }
+    const fans = [inside, ...outside].flatMap((poly) => poly.slice(2).map((_, n) => [poly[0].i, poly[n + 1].i, poly[n + 2].i]));
+    this.a.I.set(fans[0], k);
+    for (const f of fans.slice(1)) this.index(...f);
+    inside.forEach((p, n) => {
+      const q = inside[(n + 1) % inside.length];
+      low.add(p.i);
+      if (p.on && p.on === q.on) steps.push({ p: at(p.i), q: at(q.i), plane: p.on });
+    });
+  }
+
+  // A new vertex on the way from vertex i to vertex j.
+  between(i, j, t) {
+    const n = this.n;
+    if (n === this.a.verts) this.grow(2 * n, this.a.I.length);
+    for (const [, key, size] of ATTRIBUTES) {
+      const A = this.a[key];
+      for (let c = 0; c < size; c++) A[size * n + c] = A[size * i + c];
+    }
+    for (const [key, size] of [['P', 3], ['F', 3], ['G', 1]]) { // not F's kind, the fourth
+      const A = this.a[key], stride = key === 'F' ? 4 : size;
+      for (let c = 0; c < size; c++) A[stride * n + c] += (A[stride * j + c] - A[stride * i + c]) * t;
+    }
+    this.n = n + 1;
+    return n;
   }
 
   // The mesh holds copies, so the room can be used again once release() is called.

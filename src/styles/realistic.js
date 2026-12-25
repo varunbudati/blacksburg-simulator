@@ -40,6 +40,15 @@ export default {
     gold: '#d8b23a', column: '#d9d6cd',
   },
   muntins: '#bdb8aa',
+  // the street fronts downtown (realistic/fronts.js): walls, trim, awnings and the theatre's marquee
+  fronts: {
+    putty: '#c9bfad', limestone: '#cdc3ab', buff: '#c2a983', tan: '#9b7a55', darkRed: '#6c493f', red: '#9a3f33', brownRed: '#7d4636',
+    maroon: '#672b33', cream: '#d8cdb0', white: '#e3e1d9', greyStone: '#9a9890', grey: '#8f9193', greyGreen: '#7f8a7c', teal: '#2f6c69',
+    shingle: '#6a5442', darkWood: '#4a2c1e', greenTrim: '#2f4a36', frame: '#26241f',
+    awnYellow: '#c9a440', awnBurgundy: '#6b2334', awnRed: '#9c2b2b', awnGreen: '#2e6a45', awnBlue: '#2a4a7a', awnOrange: '#c8661f',
+    paleGrey: '#c9c8c2', orangeBrick: '#a8603f',
+    awnBlack: '#232325', stripe: '#ded9cc', marquee: '#6f6259', board: '#e6e3da', bulb: '#ffe9a8',
+  },
   // the parts of a road that the ground has no colour for: a concrete carriageway, the kerb stones, a bridge's concrete,
   // the loose stone of a gravel way
   // and the paint, which is never pure white or yellow

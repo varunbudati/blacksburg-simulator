@@ -125,14 +125,22 @@
     #map-body { --side: clamp(220px, min(100vw - 340px, (100vh - 130px) * var(--aspect, 1)), 720px); grid-template-columns: var(--side) minmax(180px, 260px); }
   }
   /* Upright, the switch has a row of its own under the title. */
-  @media (max-aspect-ratio: 1/1) {
+  @media (max-aspect-ratio: 999/1000) {
     #map-view { order: 1; flex: 1 0 100%; justify-content: center; }
     #map-view span { flex: 1; text-align: center; }
+  }
+  /* Upright, an open area's picture stays at the head of the list. A sticky box stays only within its parent, so the
+     two are no longer cells of a grid. */
+  @media (max-aspect-ratio: 999/1000) {
+    #map-body[data-view="food"] { display: block; }
+    #map-body[data-view="food"] > * { width: var(--side); margin: 0 auto 10px; }
+    #map-body[data-view="food"] > .view { position: sticky; top: -4px; z-index: 1; box-shadow: 0 -4px 0 4px #f3eee6; }
   }
   #map h2 { margin: 0; font-size: 18px; }
   #map-mine { padding: 7px 14px; border: 1px solid #861F41; border-radius: 999px; background: #fff; color: #861F41; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
   #map-close { padding: 8px 16px; border: 0; border-radius: 999px; background: #861F41; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
   #map .view { position: relative; align-self: start; }
+  @media (min-aspect-ratio: 1/1) { #map .view { position: sticky; top: 0; } } /* beside the list: it goes by, the picture stays */
   #map-canvas { display: block; width: 100%; border-radius: 8px; }
   #map-pins button { position: absolute; width: 22px; height: 22px; padding: 0; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; background: #861F41; color: #fff; font: 700 11px/1 system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
   #map-pins button.word { width: auto; padding: 0 8px; border-radius: 999px; margin-top: -26px; } /* beside its point: the player's arrow is often on it */
@@ -141,9 +149,21 @@
   #map-places { display: grid; align-content: start; gap: 4px; }
   #map-places h3 { margin: 4px 0 0; font-size: 13px; color: #861F41; }
   #map-places h3:first-child { margin-top: 0; }
-  #map-places ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  #map-places ol, #map-places ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
   #map-places button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid rgb(0 0 0 / .15); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; touch-action: pan-y; }
-  #map-places span { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #861F41; color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; }
+  #map-places ol span { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #861F41; color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; }
+  /* The places to eat: an area opens to its rows, a building of several to its names. */
+  #map-food { display: grid; gap: 4px; }
+  #map-places #map-food h3 { margin: 4px 0 0; }
+  #map-places #map-food button { flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+  #map-food b { min-width: 0; font-weight: 400; overflow-wrap: anywhere; }
+  #map-food small { font-size: 12px; opacity: .7; }
+  #map-food button.area b, #map-food button.group b { font-weight: 600; }
+  #map-food button.area b::before, #map-food button.group b::before { content: '\25B8'; content: '\25B8' / ''; display: inline-block; width: 1.1em; color: #861F41; }
+  #map-food button[aria-expanded="true"] b::before { content: '\25BE'; content: '\25BE' / ''; }
+  #map-food ul ul { margin: 4px 0 2px 12px; }
+  #map-food p { margin: 4px 2px 0; font-size: 12px; opacity: .75; }
+  @media (pointer: coarse) { #map-places button { min-height: 44px; } }
   #map button:focus-visible { outline: 3px solid #E5751F; outline-offset: 1px; }
   @media (pointer: coarse) and (max-height: 500px) { #toast { top: calc(max(12px, env(safe-area-inset-top)) + 88px); max-width: min(100vw - 320px, 460px); } }
   #credit { position: fixed; z-index: 40; right: env(safe-area-inset-right); bottom: env(safe-area-inset-bottom); padding: 3px 8px; border-radius: 6px 0 0 0; background: rgb(255 255 255 / .75); color: #2b2326; font-size: 11px; pointer-events: none; }

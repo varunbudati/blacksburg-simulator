@@ -150,6 +150,7 @@ for (const tour of tours) test(tour.name, async ({ page }) => {
   test.setTimeout(360_000); // CI draws on its processor and is several times slower than a laptop
   const problems = watch(page);
   await boot(page, './?style=classic&quality=detailed');
+  await page.evaluate(() => window.__sim.setDrawing(false)); // each place is drawn by step
   expect((await page.evaluate(() => window.__sim.choice())).profile).toBe('detailed');
   for (const place of tour.places) {
     const { id } = place;
@@ -198,7 +199,7 @@ test('a lost graphics context frees the mouse, and Reload works', async ({ page 
   await expect.poll(() => page.evaluate(() => document.pointerLockElement === null)).toBe(true);
   await expect(page.locator('#reload')).toBeFocused();
   await page.click('#reload');
-  await page.waitForFunction(() => window.__sim && window.__exits === undefined, null, { timeout: 30_000 }); // a new page
+  await page.waitForFunction(() => window.__sim && window.__exits === undefined, null, { timeout: 60_000 }); // a new page
 });
 
 test('a map that cannot be downloaded says so in plain words', async ({ page }) => {

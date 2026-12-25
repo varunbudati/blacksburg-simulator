@@ -4,7 +4,11 @@
 
 Map data comes from OpenStreetMap contributors, © OpenStreetMap contributors, and is available under the Open Database Licence (ODbL): https://www.openstreetmap.org/copyright
 
-The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/trees.json` (trees found outside the map's outlines and woods), `tools/town-heights.json` (keyed by the map's ids), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids) and the outlines in `world.config.json` and the test pieces in `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json) and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
+The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/trees.json` (trees found outside the map's outlines and woods), `tools/town-heights.json` (keyed by the map's ids), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids), `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), the outlines in `world.config.json` and the test pieces in `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json) and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
+
+## Places to eat
+
+The places to eat on the map screen, their names, kinds and positions, are from OpenStreetMap, © OpenStreetMap contributors, under the Open Database Licence. `tools/food.mjs` makes `public/data/food.json` from them, which records the date of the map data and is also available under the ODbL. Places reported closed are left out; `tools/food-overrides.json` names each with its source.
 
 ## Town boundary
 
@@ -33,6 +37,10 @@ USGS 3DEP lidar point cloud VA_South_Central_B1_2017, flown in January 2018, cou
 ## The hand-built places
 
 The places modelled by hand are our own shapes, made from the map data, the elevation data and the laser scan above. For their form, photographs on Wikimedia Commons and other public pictures were looked at. No photograph, texture or drawing from them is included here.
+
+## Downtown street fronts
+
+The fronts along College Avenue and Main Street are our own shapes, on the map's outlines. For their form, openly licensed photographs, the 1991 National Register of Historic Places nomination of the downtown district and other public records were looked at. No photograph, texture or drawing from them is included here.
 
 ## Building materials
 

@@ -122,6 +122,8 @@ A second style, with a look and a light of its own: the generated buildings look
 - **The hand-built landmarks** are the same models as in Classic, which name what each surface is (stone, limestone, slate, wood and so on). Here each takes a picture from the same sheet, a colour from the style and a finish from the shader: blocks and joints, small panes that mirror the sky, wood grain, metal and polished stone. They add shape where a photo shows it, such as window surrounds, the entrance and the tower's carving on Burruss Hall, and the copings and steps of the War Memorial, which has no lettering or emblem. Lane Stadium, Torgersen Bridge, Newman Library and Squires are dressed the same way. The walls, the walkable surfaces and the arrivals are Classic's. The stone's rough face is the same on the landmarks and on the generated stone halls.
 - **Choice by rule.** What a building is made of follows from its kind, size, roof and whether it is on campus, and from a hash of its id, so it is the same on every visit. None of it is surveyed: a real building may well be of another material or colour.
 
+- **Street fronts downtown.** Along College Avenue and Main Street each front is described by hand in a small data file (`src/realistic/fronts-data/`): its storeys and windows, materials, shop windows and doors, awnings, cornice and height, and for the theatre its marquee and entrance. A front is known by its address and map id. Above the shop storey the generated wall is kept, given the real windows and brought to the real flat top; below it the ground floor is drawn from the pavement up, with doors set back in. The shapes are not solid: walking, driving and the camera meet the same walls as before. Below 2.5 m nothing stands more than 0.25 m out of the wall. There is no lettering, logo or picture of a poster; sign boards are blank. Where no photograph shows a front it is filled in by rule, and its entry says so. Classic keeps its own buildings.
+
 The new shapes go into the same mesh as the walls, so a tile is still one draw call for its buildings. A tile is built once the data of the eight tiles round it has arrived, so that a door knows the roads, neighbours and ground across a tile edge; only the tiles near the player are fetched and kept. If the data near the start or the pictures cannot be loaded, the Classic look is shown with a note. The shadows count against the draw call and triangle budgets in the frames that draw them. Smooth quality leaves out the depth of the windows, the rooms, curtains, porch rails, eave undersides and cornice blocks; its shadows are coarser and reach less far, its trees change to plainer shapes sooner and have no smoothed leaf edges, and its clouds are simpler.
 
 ## The area covered
@@ -200,10 +202,11 @@ The map screen has two views, north up, and one button that changes between them
 
 A dot on the minimap marks each of the player's two cars that the player is not sitting in, and "My pickup" on the map screen goes to the pickup.
 
-Choosing a place, by its pin or its name, takes the player to it. A place outside the walkable rectangle is left out. The list has two headings:
+Choosing a place, by its pin or its name, takes the player to it. A place outside the walkable rectangle is left out. The list has three headings, the third for places to eat:
 
 - **Campus:** Drillfield, Burruss Hall, The Pylons and War Memorial Chapel, Newman Library, Torgersen Hall, Squires Student Center, Lane Stadium, Cassell Coliseum, Duck Pond
 - **Town:** College Avenue and Main Street, Market Square Park, Blacksburg Library, Smithfield Plantation, Municipal Park and Aquatic Center, Hethwood, Corporate Research Center
+- **Food:** one button for each area (campus, downtown, north, south, west and other) with its count. All are closed when the map opens, and one is open at a time: its names in order, with several in one building under one row, and a picture of the area with a dot for each, and its name where there is room. Choosing one stands the player outside its door, or its nearest street wall, facing it. A line below says the date of the map data. The list is `public/data/food.json`, made by `tools/food.mjs` (`npm run food`, also after the map is baked again); the game works without it.
 
 ## Budgets
 
@@ -213,6 +216,7 @@ Choosing a place, by its pin or its name, takes the player to it. A place outsid
 | One tile of map data | under 250 KB |
 | Draw calls at the start view, Detailed | 250 or fewer |
 | Triangles at the start view, Detailed | 1.2 million or fewer |
+| Downtown street fronts, Realistic | 30,000 triangles in all (18,000 in Smooth quality), 900 for one (1,600 for the theatre), no draw call of their own |
 | One hand-built landmark | 20,000 triangles and 3 draw calls or fewer |
 | Burruss Hall in the Realistic look | 40,000 triangles (20,000 in Smooth quality), one draw call |
 | War Memorial in the Realistic look | 16,000 triangles (12,000 in Smooth quality), one draw call |
