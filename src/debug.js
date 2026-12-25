@@ -12,7 +12,8 @@
 //   __sim.setIntent({ moveZ: 1 })   holds intent fields until __sim.setIntent(null); merged over keyboard and touch
 //   __sim.look(yaw, pitch)      aims the view (radians; yaw 0 looks north)
 //   __sim.choice()              { style, quality, profile }: profile is the one in use, 'smooth' or 'detailed'
-//   __sim.step(n)               runs n updates at a fixed 1/60 s with the normal loop paused, then renders once
+//   __sim.step(n, draw)         runs n updates at a fixed 1/60 s with the normal loop paused, then renders once, unless
+//                               draw is false
 //   __sim.stats()               draw calls, triangles, geometries, textures, tile counts, trees, glError, and shadowCalls
 //                               and shadowTriangles: what the last drawing of the shadows cost (0 in Classic)
 //   __sim.settled()             resolves when no tile is downloading, queued or building, and its ground is drawn

@@ -4,7 +4,7 @@
 
 Map data comes from OpenStreetMap contributors, © OpenStreetMap contributors, and is available under the Open Database Licence (ODbL): https://www.openstreetmap.org/copyright
 
-The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/town-heights.json` (keyed by the map's ids), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids) and the road test pieces in `tests/fixtures/roads/` (cuts of the map; their ground heights are from USGS 3DEP): all are also available under the ODbL.
+The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/town-heights.json` (keyed by the map's ids), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids) and the test pieces in `tests/fixtures/roads/` and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
 
 ## Town boundary
 
@@ -29,6 +29,10 @@ Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DE
 The roofs are fitted to the U.S. Geological Survey's public laser scan of the area, which is in the U.S. public domain.
 
 USGS 3DEP lidar point cloud VA_South_Central_B1_2017, flown in January 2018, courtesy of the U.S. Geological Survey.
+
+## The hand-built places
+
+The places modelled by hand are our own shapes, made from the map data, the elevation data and the laser scan above. For their form, photographs on Wikimedia Commons and other public pictures were looked at. No photograph, texture or drawing from them is included here.
 
 ## Building materials
 

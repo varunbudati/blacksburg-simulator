@@ -398,7 +398,7 @@ void main() {
   }
 #ifdef SURFACE
   // ---- what each finish does to the grain, and the joints a surface draws itself
-  if (finish == F_POLISHED) mul = 1.0;
+  if (finish == F_POLISHED || finish == F_GLAZING) mul = 1.0;
   if (finish == F_PLAIN && size < 0.4) {                        // granite, the finest: speckled
     mul += 0.3 * (noise(st * 28.0) - 0.5) * (1.0 - smoothstep(0.015, 0.035, px));
   } else if (finish == F_WOOD) {                                // the grain stands upright, in place of the wander
@@ -451,8 +451,11 @@ void main() {
   float grazing = pow(1.0 - facing, 4.0);
   if (finish == F_METAL) {
     col = 0.5 * lit + rlSky(reflect(ray, n)) * (0.04 + 0.2 * grazing);
-  } else if (finish == F_POLISHED) {
-    col = mix(lit, mirrored(reflect(ray, n), vWorld), 0.04 + 0.46 * grazing);
+  } else if (finish == F_POLISHED || finish == F_GLAZING) {
+    // glazing is one sheet of dark glass, no bars, blind or room: it mirrors more than polished stone. One call to
+    // mirrored() for both, as every other one adds a tenth of a second to the shader's compile
+    float shine = finish == F_GLAZING ? 0.14 + 0.7 * grazing : 0.04 + 0.46 * grazing;
+    col = mix(lit, mirrored(reflect(ray, n), vWorld), shine);
   } else if (finish == F_LAMP) {
     col = tint * 1.6;
   } else if (finish == F_PANE) {

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { softwareRenderer } from './machine.js';
 
 // The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
 // go build all of it for the price of one frame.
@@ -10,7 +11,7 @@ async function boot(page, url = './') {
 }
 
 async function ready(page) {
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
 }
@@ -30,6 +31,10 @@ async function choose(page, name) {
 
 // Without a graphics card a frame is slow, and every test here waits for some.
 test.describe.configure({ timeout: 180_000 });
+
+// These tests begin in Classic. A machine with a graphics card would open in Realistic, so it says it draws in software,
+// as CI does; first-look.spec.js tries the other side.
+test.beforeEach(({ page }) => page.addInitScript(softwareRenderer));
 
 test('smooth by link', async ({ page }) => {
   await boot(page, './?quality=smooth');

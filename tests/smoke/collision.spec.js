@@ -5,8 +5,8 @@ import { test, expect } from '@playwright/test';
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
 async function boot(page) {
-  await page.goto('./');
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.goto('./?style=classic'); // a first visit on a graphics card is Realistic
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
   await page.evaluate(() => window.__sim.settled());
@@ -43,8 +43,8 @@ test('buildings block', async ({ page }) => {
 
 test('Alumni Mall is open', async ({ page }) => {
   await boot(page);
-  await go(page, 240, -200); // Torgersen Hall, tile 0_-1
-  const gaps = await page.evaluate(() => window.__sim.passages('r1074689'));
+  await go(page, 240, -200); // Torgersen Bridge, tile 0_-1
+  const gaps = await page.evaluate(() => window.__sim.passages('r19275724'));
   expect(gaps.length).toBeGreaterThanOrEqual(2);
   for (const g of gaps) {
     const mid = [(g.ax + g.bx) / 2, (g.az + g.bz) / 2];

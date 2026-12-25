@@ -182,10 +182,10 @@ const WORKER_LIMIT_MS = 10_000;
 // The tiles' maps, from the Worker. near(tx, tz) gives the tiles round one as [{ tx, tz, json }]. The Worker is sent each
 // tile once, with the first request that needs it, since posting all nine every time takes over a millisecond in a busy
 // part of town; forget(tx, tz, reach) has it drop the tiles further off. Its script is a download of its own, which may fail or never be answered, and the
-// loading screen waits for the maps: when it fails, or leaves a request this long with no answer, the page works them
+// loading screen waits for the maps (onError is told of a map that cannot be drawn): when it fails, or leaves a request this long with no answer, the page works them
 // out itself, one tile a frame. startWorker, limitMs and frame are for tests.
 export function mapSource({
-  near, plain, limitMs = WORKER_LIMIT_MS, frame = draw => requestAnimationFrame(draw),
+  near, plain, limitMs = WORKER_LIMIT_MS, frame = draw => requestAnimationFrame(draw), onError = () => {},
   startWorker = () => new Worker(new URL('./ground-worker.js', import.meta.url), { type: 'module' }),
 }) {
   const waiting = new Map(); // request -> { tx, tz, tiles, done }
@@ -193,6 +193,7 @@ export function mapSource({
   const idlers = [];
   let asked = 0, broken = false, drawing = false, timer = null;
   const settle = () => { if (!waiting.size) for (const resolve of idlers.splice(0)) resolve(); };
+  const failed = e => { console.warn(`a tile's ground could not be drawn: ${e?.message ?? e}`); onError(e); };
   const worker = startWorker();
 
   // runs while the Worker owes an answer, and starts again with each one
@@ -209,7 +210,7 @@ export function mapSource({
       if (next) {
         const [id, { tx, tz, tiles, done }] = next;
         waiting.delete(id);
-        try { done(groundMap(tiles, tx, tz, { plain })); } catch (e) { console.warn(`a tile's ground could not be drawn: ${e}`); }
+        try { done(groundMap(tiles, tx, tz, { plain })); } catch (e) { failed(e); }
       }
       settle();
       drawNext();
@@ -225,9 +226,10 @@ export function mapSource({
 
   worker.onmessage = ({ data }) => {
     if (broken) return;
-    if (data.error) console.warn(`a tile's ground could not be drawn: ${data.error}`);
-    else waiting.get(data.id)?.done(data);
+    const done = waiting.get(data.id)?.done;
     waiting.delete(data.id);
+    if (data.error) failed(new Error(data.error));
+    else try { done?.(data); } catch (e) { failed(e); }
     watch();
     settle();
   };
@@ -266,7 +268,7 @@ export function mapSource({
 // The streamer layer 'ground', after the terrain: it gives the terrain mesh its material (terrainLayer's dispose frees
 // it) and owns the tile's two map textures. Until a tile's map arrives it is flat grass. idle() resolves when every
 // tile built so far has its surfaces.
-export function groundLayer({ sheet, near, plain, upload = () => {} }) {
+export function groundLayer({ sheet, near, plain, upload = () => {}, onError }) {
   const tints = SURFACES.map(s => new THREE.Color(style.ground[s.colour]).multiplyScalar(s.shade ?? 1));
   const shared = {
     uSheet: { value: sheet }, uTint: { value: tints },
@@ -275,7 +277,7 @@ export function groundLayer({ sheet, near, plain, upload = () => {} }) {
   };
   const nothing = mapTexture(new Uint8Array(4), 1); // no surface and no shade anywhere
 
-  const maps = mapSource({ near, plain });
+  const maps = mapSource({ near, plain, onError });
 
   return {
     name: 'ground',

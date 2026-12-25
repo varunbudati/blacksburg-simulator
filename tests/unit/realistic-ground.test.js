@@ -210,3 +210,20 @@ test('a road from the record is in the road field', () => {
   assert.ok(metres(m, 'road', 30.5, 0.5) > 2, `${metres(m, 'road', 30.5, 0.5)}`);
   assert.ok(metres(m, 'road', 30.5, 20.5) < -2);
 });
+
+test('a ground map that cannot be drawn is reported, from the Worker and from the page', async () => {
+  const warn = console.warn; console.warn = () => {};
+  try {
+    const worker = { postMessage() {}, terminate() {} }, frames = [], seen = [];
+    const maps = mapSource({ near: () => [], plain: [], startWorker: () => worker, limitMs: 10_000, frame: f => frames.push(f), onError: e => seen.push(e.message) });
+    const id = maps.ask(0, 0, () => {});
+    worker.onmessage({ data: { id, error: 'no room' } });
+    maps.ask(0, 0, () => { throw new RangeError('no texture'); });
+    worker.onmessage({ data: { id: id + 1, size: 1 } });
+    maps.ask(1, 0, () => { throw new RangeError('none on the page'); });
+    worker.onerror({});
+    while (frames.length) frames.shift()();
+    await maps.idle();
+    assert.deepEqual(seen, ['no room', 'no texture', 'none on the page']);
+  } finally { console.warn = warn; }
+});

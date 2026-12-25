@@ -28,7 +28,7 @@ export default defineConfig({
     },
   }, {
     name: 'phone',
-    testMatch: ['touch.spec.js', 'map.spec.js'],
+    testMatch: ['touch.spec.js', 'map.spec.js', 'first-look.spec.js'],
     use: {
       ...devices['Pixel 7'],
       launchOptions: { args: ['--enable-unsafe-swiftshader'] },

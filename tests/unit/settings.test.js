@@ -11,3 +11,10 @@ test('settings', () => {
   assert.equal(readChoice('', { quality: 'detailed' }, ids).quality, 'detailed');
   assert.equal(readChoice('?quality=smooth', { quality: 'detailed' }, ids).quality, 'smooth');
 });
+
+test('the caller may name the first look', () => {
+  const both = ['classic', 'realistic'];
+  assert.equal(readChoice('', {}, both, 'realistic').style, 'realistic');
+  assert.equal(readChoice('?style=classic', {}, both, 'realistic').style, 'classic');
+  assert.equal(readChoice('', { style: 'classic' }, both, 'realistic').style, 'classic');
+});

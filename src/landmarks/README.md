@@ -14,6 +14,7 @@ A landmark is a building made by hand. It takes the place of the generated block
      build(ctx) { return mesh; },
      collision(ctx) { return rings; },   // optional
      surfaces(ctx) { return decks; },    // optional
+     ceilings(ctx) { return lids; },     // optional
      spawn(ctx) { return { x, z, yaw }; }, // optional
      passageClear: 4.5,                  // optional
    };
@@ -41,6 +42,9 @@ rebuilt when a neighbouring tile arrives, so keep a landmark's ground work withi
   Collision only uses where a passage runs, not how high it is.
 - `surfaces` returns decks and ramps the player can walk on: `{ ring, plane: [a, b, c] }`, with the height
   `a * x + b * z + c`. The player steps onto a surface no more than 0.45 m above their feet (`MOVE.STEP_UP`).
+- `ceilings` returns what is overhead: `{ ring, y }`, with `y` the world height of the underside. The third-person
+  camera stays under the lowest one over it. Nothing walkable may be above a ceiling. A module that gives this function
+  also silences the ceilings of its own records' passages.
 - `spawn` is where a teleport to a place with `landmark: '<id>'` (see `src/ui/places.js`) puts the player. `ctx.aspect` is
   the view's width over its height: a narrow screen sees much less to the sides.
 
@@ -49,8 +53,15 @@ World axes: +x is east, +z is south, y is up. Yaw 0 looks north and grows clockw
 ## Life cycle
 
 A landmark is built when the tile holding its footprint is near, and its geometry is disposed with that tile. Far
-away, the tile's plain box stands for it like for any building. If `build`, `collision` or `surfaces` throws, the
-generated building is shown instead (in the dev server a message says so).
+away, the tile's plain box stands for it like for any building. If `build`, `collision`, `surfaces` or `ceilings` throws, the
+generated building is shown instead (in the dev server a message says so). Only one module is built in a frame.
+
+## The kit
+
+`kit.js` holds the parts that models in world coordinates are made of: `worldFrame` for `Mesh3` (points `[x, h, -z]`),
+`walls` of a ring, `bays`, `windowAt`, `archPoints`, `roofMassing` (a building from its record's scan roof), `tier`
+(stepped seats), `column` and `beam`. The comment over each says what it takes. `tests/unit/watertight.js` checks that a
+model shows no back of a surface from outside.
 
 ## Limits
 

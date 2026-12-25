@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { STYLES, getStyle } from './styles/index.js';
 import { readChoice } from './settings.js';
+import { clearNote, createStart, isDownload, probeDevice, tabsAlive } from './device.js';
 import { applyStyle, palette, setFogBase, updateFogBase } from './world/look.js';
 import { buildSky } from './world/sky.js';
 import { createPlayer, mergeIntent } from './player/player.js';
@@ -28,7 +29,7 @@ import { createMinimap } from './ui/minimap.js';
 import { createMapScreen } from './ui/mapscreen.js';
 import { PLACES, arrivalBlocked, arrivalPoint, listedPlaces, standingSpot } from './ui/places.js';
 import worldConfig from '../world.config.json';
-import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireChoice, setAreaLoading, wireCameraButton, setCameraButton } from './ui/hud.js';
+import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireChoice, setAreaLoading, wireCameraButton, setCameraButton, markChoice } from './ui/hud.js';
 
 window.__mainRan = true; // from here on failures are handled below; index.html reports a script that never got this far
 
@@ -49,7 +50,7 @@ function storedChoice() {
 // would leave the loading screen up for good.
 function within(promise, ms, what) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${what}: no answer in ${ms / 1000} s`)), ms);
+    const timer = setTimeout(() => reject(Object.assign(new Error(`${what}: no answer in ${ms / 1000} s`), { download: true })), ms);
     promise.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }
@@ -59,6 +60,7 @@ function within(promise, ms, what) {
 // dropped; if storage is refused, the choice goes in the address instead.
 function chooseSetting(name, value) {
   const url = new URL(location.href);
+  if (name === 'style') clearNote(() => localStorage); // whatever was held against Realistic is forgotten
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...storedChoice(), [name]: value }));
     url.searchParams.delete(name);
@@ -69,17 +71,27 @@ function chooseSetting(name, value) {
   else location.replace(url);
 }
 
+// Set by main: counts an exception thrown while Realistic starts, and says so. False when it is none of the look's.
+let failStart = () => false;
+
 async function main() {
   wireReload();
   wireCredits();
-  const choice = readChoice(location.search, storedChoice(), STYLES.map(s => s.id));
+  const stored = storedChoice();
+  // which look, when nobody has said: what this machine can do, and how the last visits went (device.js)
+  const { tab, alive } = await tabsAlive(navigator.locks); // another tab still at its start is not a crash
+  const start = createStart({ storage: () => localStorage, probe: probeDevice(document, navigator), stored, search: location.search, tab, alive, hidden: document.hidden });
+  addEventListener('pagehide', () => start.leaving());
+  document.addEventListener('visibilitychange', () => (document.hidden ? start.away() : start.back()));
+  const choice = readChoice(location.search, { quality: stored.quality }, STYLES.map(s => s.id), start.style); // the stored look is in start.style
   applyStyle(getStyle(choice.style));
   wireChoice('look', choice.style, value => chooseSetting('style', value));
-  wireChoice('quality', choice.quality, value => chooseSetting('quality', value));
-  const profileName = resolveProfile(choice.quality, {
+  wireChoice('quality', choice.quality, value => { start.stay(); chooseSetting('quality', value); });
+  const autoProfile = resolveProfile(choice.quality, {
     coarsePointer: matchMedia('(pointer: coarse)').matches,
     minScreen: Math.min(screen.width, screen.height),
   });
+  const profileName = (choice.quality === 'auto' && start.quality) || autoProfile; // Smooth after a slow visit
   const profile = PROFILES[profileName];
   quality.nearRadius = profile.nearRadius;
   quality.paintPx = profile.paintPx;
@@ -92,10 +104,30 @@ async function main() {
   setProgress(0.1, 'Starting');
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: profile.antialias, powerPreference: 'high-performance' });
+  // A crash that counts against Realistic: the address is changed so that loading it again gives Classic.
+  const offRealistic = kind => {
+    const crash = start.crashed(kind);
+    if (crash) history.replaceState(null, '', start.safeUrl(location.href, crash.kept));
+    return crash;
+  };
   canvas.addEventListener('webglcontextlost', e => {
     e.preventDefault();
-    showError('The graphics context was lost, so the picture stopped. Reload the page to continue.');
+    const next = offRealistic('lost') ? ' in the Classic look' : '';
+    showError(`The graphics context was lost, so the picture stopped. Reload the page to continue${next}.`);
   });
+
+  // The ground, a tile's buildings or trees, or the first picture: an exception there is a failed start. The game stops,
+  // and the Reload button gives Classic.
+  let startFailed = false;
+  failStart = e => {
+    if (startFailed) return true;
+    if (isDownload(e) || !offRealistic('error')) return false;
+    startFailed = true;
+    console.error(e);
+    renderer.setAnimationLoop(null);
+    showError(`Something went wrong while starting: ${e?.message ?? e}. Reload the page to continue in the Classic look.`);
+    return true;
+  };
 
   const scene = new THREE.Scene();
   const camera = createCamera();
@@ -107,19 +139,28 @@ async function main() {
   let realistic = null, materialsFailed = false;
   if (choice.style === 'realistic') {
     setProgress(0.4, 'Loading the materials');
+    start.begin();
     try {
       const { loadRealistic } = await within(import('./realistic/index.js'), CHUNK_LIMIT_MS, 'the Realistic script');
       realistic = await loadRealistic({
         base: import.meta.env.BASE_URL, store, config: worldConfig, profileName, renderer, scene,
-        nearRadius: quality.nearRadius, start: START,
+        nearRadius: quality.nearRadius, start: START, onError: e => failStart(e),
       });
     } catch (e) {
+      if (!isDownload(e)) throw e; // a fault of the look: main's catch counts it
       console.warn(`the Realistic look is not available: ${e.message}`);
       materialsFailed = true;
+      start.gaveUp();
       choice.style = 'classic';
       applyStyle(getStyle(choice.style));
+      markChoice('look', choice.style);
     }
   }
+  // A shader that does not link leaves a broken picture: straight back in Classic, which has no such handler.
+  if (realistic) renderer.debug.onShaderError = (gl, program) => {
+    console.error(`a shader did not link: ${gl.getProgramInfoLog(program)}`);
+    if (offRealistic('shader')) location.reload();
+  };
 
   const sky = realistic ? realistic.sky : buildSky();
   const avatar = buildAvatar(palette, realistic?.avatarMaterial);
@@ -160,7 +201,8 @@ async function main() {
       realistic?.tileReady(tileData);
       player.refit(); player.recover(); // the ground, and the walls, under the player may have changed
     },
-    onTileFailed: () => {
+    onTileFailed: (key, error) => {
+      if (error && !booted && failStart(error)) return;
       if (performance.now() - lastFailToast < TOAST_QUIET_MS) return;
       lastFailToast = performance.now();
       toast("Part of the map couldn't load, so the ground there is simplified. Trying again soon.", 6000);
@@ -319,7 +361,7 @@ async function main() {
   };
 
   let paused = false, drawing = true, last = performance.now(), frames = 0;
-  renderer.setAnimationLoop(t => {
+  const tick = t => {
     const ms = t - last, dt = Math.max(0, ms / 1000);
     last = t;
     if (paused) return;
@@ -331,10 +373,14 @@ async function main() {
     // This frame's length was spent on what was going on last frame, and maybe on tile work started since.
     const busy = streamer.busy();
     const scale = scaler.frame(ms, wasBusy || busy);
+    if (started) start.frame(ms, wasBusy || busy);
     wasBusy = busy;
     if (scale !== renderScale) { renderScale = scale; resize(); }
-    if (drawing) render();
+    if (drawing && booted) render(); // before that the loading screen hides the picture; main draws the first one
     if (++frames % 2 === 0) drawMinimap(); // every second frame
+  };
+  renderer.setAnimationLoop(t => {
+    try { tick(t); } catch (e) { if (booted || !failStart(e)) throw e; }
   });
 
   let finish;
@@ -383,11 +429,11 @@ async function main() {
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },
     look: (yaw, pitch) => player.setView(yaw, pitch),
     choice: () => ({ style: choice.style, quality: choice.quality, profile: profileName }),
-    step: n => {
+    step: (n, draw = true) => {
       paused = true;
       try {
         for (let i = 0; i < n; i++) update(FIXED_DT);
-        render(true); // once, after the last update
+        if (draw) render(true); // once, after the last update
       } finally { paused = false; last = performance.now(); }
     },
   });
@@ -408,11 +454,14 @@ async function main() {
   hideLoading();
   booted = true;
   updateHud();
-  if (materialsFailed) toast('The materials could not be loaded, so this is the Classic look.', 8000);
+  start.ready();
+  const notice = materialsFailed ? 'The materials could not be loaded, so this is the Classic look.' : start.message(autoProfile, choice.quality);
+  if (notice) toast(notice, 8000);
   finish();
 }
 
 main().catch(e => {
+  if (failStart(e)) return;
   console.error(e);
   showError(e.download
     ? 'The map could not be downloaded. Check your connection and reload.'

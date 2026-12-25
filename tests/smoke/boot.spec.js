@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { PLACES, listedPlaces } from '../../src/ui/places.js';
 import { makeProjector } from '../../src/shared/geo.js';
+import { softwareRenderer } from './machine.js';
 
 // The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
 // go build all of it for the price of one frame.
@@ -17,9 +18,9 @@ function watch(page) {
   return problems;
 }
 
-async function boot(page, url = './') {
+async function boot(page, url = './?style=classic') { // a first visit on a graphics card is Realistic
   await page.goto(url);
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
 }
@@ -38,6 +39,21 @@ test('loading bar hides when ready', async ({ page }) => {
   await expect(page.locator('#start')).toBeVisible();
   await expect(page.locator('#start')).toContainText('M opens the map.');
   await expect(page.locator('#error')).toBeHidden();
+});
+
+test('no picture is drawn behind the loading screen but the first of the game', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__drawn = 0;
+    const real = WebGL2RenderingContext.prototype.clear; // once a picture
+    WebGL2RenderingContext.prototype.clear = function (...args) {
+      if (!document.getElementById('loading').classList.contains('done')) window.__drawn++;
+      return real.apply(this, args);
+    };
+  });
+  await page.goto('./?style=classic');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
+  await page.evaluate(() => window.__sim.ready);
+  expect(await page.evaluate(() => window.__drawn)).toBe(1);
 });
 
 test('shows the map credit', async ({ page }) => {
@@ -112,6 +128,7 @@ test('pointer lock can be retried', async ({ page }) => {
 
 test('unknown style', async ({ page }) => {
   const problems = watch(page);
+  await page.addInitScript(softwareRenderer); // the address names no look: what the machine is decides
   await boot(page, './?style=nope');
   const choice = await page.evaluate(() => window.__sim.choice());
   expect(choice.style).toBe('classic');
@@ -132,7 +149,7 @@ const tours = ['campus', 'town'].flatMap(area => {
 for (const tour of tours) test(tour.name, async ({ page }) => {
   test.setTimeout(360_000); // CI draws on its processor and is several times slower than a laptop
   const problems = watch(page);
-  await boot(page, './?quality=detailed');
+  await boot(page, './?style=classic&quality=detailed');
   expect((await page.evaluate(() => window.__sim.choice())).profile).toBe('detailed');
   for (const place of tour.places) {
     const { id } = place;
@@ -202,7 +219,7 @@ test('a main script that does not load shows the error panel, and Reload works',
   await expect(page.locator('#start')).toBeHidden();
   await page.unroute('**/assets/*.js');
   await page.click('#reload');
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await expect(page.locator('#error')).toBeHidden();
 });
 

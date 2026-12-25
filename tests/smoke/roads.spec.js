@@ -18,10 +18,11 @@ function watch(page) {
   return problems;
 }
 
+// A picture is slow without a graphics card, and no test here looks at one: only the counted frames are drawn.
 async function boot(page) {
-  await page.goto('./');
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
-  await page.evaluate(() => window.__sim.ready);
+  await page.goto('./?style=classic'); // a first visit on a graphics card is Realistic
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
+  await page.evaluate(() => { window.__sim.setDrawing(false); return window.__sim.ready; });
 }
 
 // Stands at the first point and runs from point to point. Gives what was seen on the way, about every half metre:
@@ -45,7 +46,7 @@ async function walk(page, points) {
       for (let i = 0; i < limit && Math.hypot(tx - s.x, tz - s.z) > 0.6; i++) {
         sim.look(Math.atan2(tx - s.x, s.z - tz), 0);
         sim.setIntent({ moveZ: 1, run: Math.hypot(tx - s.x, tz - s.z) > 3 });
-        sim.step(6);
+        sim.step(6, false);
         s = look();
       }
     }

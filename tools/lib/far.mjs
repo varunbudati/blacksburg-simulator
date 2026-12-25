@@ -89,6 +89,15 @@ function paintCover(model, land, nx, nz, x0, z0, step) {
   return cover;
 }
 
+// The far boxes of one building, each [cx, cz, halfW, halfD, angle, base, top]: the outline's oriented box, unless
+// world.config.json gives boxes by hand (farBoxes), so that a hand-built model keeps its shape from far off. An empty
+// list writes none. tools/check-data.mjs expects the same.
+export function farBoxesOf(id, ring, base, top, hand = config.farBoxes) {
+  if (hand?.[id]) return hand[id];
+  const box = obb(ring);
+  return [[box.cx, box.cz, box.halfW, box.halfD, box.angle, base, top]];
+}
+
 export function farStage() {
   const land = config.farMargin > 0 ? landAreas(loadLand()) : []; // first: it fails fast
   const model = buildModel();
@@ -101,7 +110,7 @@ export function farStage() {
   const { tx0, tz0, tx1, tz1 } = config.tileRange;
   const far = farRange(config);
   const meta = { v: 3, tileRange: far, farStep: config.farStep, nx, nz, x0, z0 };
-  // one box per building, tiles in row-major order and buildings by id inside a tile, as in the tile JSON
+  // one box per building (or the hand-given ones), tiles in row-major order and buildings by id inside a tile, as in the tile JSON
   const boxes = [];
   const farTiles = (far.tx1 - far.tx0 + 1) * (far.tz1 - far.tz0 + 1);
   const tileStart = new Uint32Array(farTiles + 1);
@@ -117,11 +126,11 @@ export function farStage() {
     for (const rec of t.b) {
       const b = byId.get(rec.id);
       const world = b.outerDm.map((v, i) => v / 10 + (i % 2 ? t.tz : t.tx) * size);
-      const box = obb(world);
       // a box is flat: under a shaped roof it ends at the roof's mean height, so that the building does not grow far off
       const top = rec.f ? meanRoofHeight(decodeRoof(rec.f, t.tx * size, t.tz * size, b.y, rec.r)) : b.y + b.h;
-      boxes.push(box.cx, box.cz, box.halfW, box.halfD, box.angle, b.y0, top);
-      count++;
+      const own = farBoxesOf(rec.id, world, b.y0, top);
+      boxes.push(...own.flat());
+      count += own.length;
     }
   }
   tileStart[farTiles] = count;

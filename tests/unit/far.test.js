@@ -1,11 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { makeStore } from '../../src/world/store.js';
 import { buildFarTerrain, buildNearTerrain, buildFloorDisc, farIndex, floorY } from '../../src/world/terrain.js';
 import { buildFarBoxes } from '../../src/world/buildings.js';
 import { TileStreamer } from '../../src/world/streamer.js';
 import { FarLand, BLOCK } from '../../src/world/far.js';
+import { farBoxesOf } from '../../tools/lib/far.mjs';
+import { config } from '../../tools/lib/terrain.mjs';
+import { decodeBuildings } from '../../src/shared/tiledata.js';
+import { pointInRings } from '../../src/shared/poly.js';
 
 // Bumpy coarse heights, a cover class that changes from node to node, and `boxes(tx, tz)` boxes on each tile.
 function world(tx0, tz0, wide, tall, boxes = (tx, tz) => (tx + tz) & 1 ? 2 : 0) {
@@ -483,4 +488,45 @@ test('the blocks with land close by can be built at once', () => {
   assert.ok(far.meshes[0].visible);
   assert.equal(far.complete, false);
   assert.equal(drawnHeight(far, 39 * 256, 10), null);
+});
+
+test('far boxes given by hand replace the outline\'s, and an empty list writes none', () => {
+  const ring = [10, 20, 30, 20, 30, 26, 10, 26], own = [[20, 23, 10, 3, 0, 4, 12]];
+  assert.deepEqual(farBoxesOf('w1', ring, 4, 12, {}), own);
+  const hand = { w1: [[1, 2, 5, 4, 1.5, 6, 30], [9, 2, 5, 4, 1.5, 6, 20]], w2: [] };
+  assert.deepEqual(farBoxesOf('w1', ring, 4, 12, hand), hand.w1);
+  assert.deepEqual(farBoxesOf('w2', ring, 4, 12, hand), []);
+  assert.deepEqual(farBoxesOf('w3', ring, 4, 12, hand), own);
+});
+
+test('the hand-given far boxes are boxes, and stand on the buildings they are for', () => {
+  const ids = Object.keys(config.farBoxes);
+  assert.deepEqual(ids.sort(), ['r19275724', 'r2417911', 'r2417911_1', 'r2417911_2', 'r2417911_3', 'r548450']);
+  // the outlines: the two new records from their fixtures, the others from the shipped tiles
+  const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+  const records = [read('records/r19275724.json'), ...['1_-1', '1_2', '1_3'].map((key) => {
+    const [tx, tz] = key.split('_').map(Number);
+    return { tx, tz, b: read(`../../public/data/t/${key}.json`).b };
+  })].flatMap((t) => decodeBuildings(t, t.tx, t.tz, () => 0));
+  for (const id of ids) {
+    const rec = records.find((r) => r.id === id);
+    assert.ok(rec, id);
+    for (const box of config.farBoxes[id]) {
+      const [cx, cz, halfW, halfD, angle, base, top] = box;
+      assert.ok(box.length === 7 && box.every(Number.isFinite), `${id}: ${box}`);
+      // as obb gives them: halfW the longer half, the angle under half a turn
+      assert.ok(halfW >= halfD && halfD > 0 && angle >= 0 && angle < Math.PI && top > base, `${id}: ${box}`);
+      // most of its plan lies on the outline: the courtyard of the library is its hole
+      const c = Math.cos(angle), s = Math.sin(angle);
+      let on = 0;
+      for (let i = 0; i < 20; i++) {
+        for (let j = 0; j < 20; j++) {
+          const u = halfW * ((i + 0.5) / 10 - 1), v = halfD * ((j + 0.5) / 10 - 1);
+          if (pointInRings(rec.rings, cx + u * c - v * s, cz + u * s + v * c)) on++;
+        }
+      }
+      // (the stadium's board stands on legs behind the north stand, off its outline)
+      if (!(id === 'r2417911_3' && halfD < 3)) assert.ok(on / 400 > 0.6, `${id}: only ${on / 4} % of ${box} is over its outline`);
+    }
+  }
 });

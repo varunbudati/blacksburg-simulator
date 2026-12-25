@@ -8,10 +8,12 @@ This document describes how it should look, what it covers, how fast it should r
 
 Two independent choices decide which version a person runs. Both are read once at start.
 
-- **Style** is the art direction: `classic` (the first choice) or `realistic`, picked on the start screen, which reloads the page. It is a single module in `src/styles/` holding a palette, the light, the fog and a few facade switches. No other code in `src/` contains a colour; it asks the active style for a colour by role (`wall`, `roof`, `grass`, `accent` and so on). A new style is therefore a new file, added to the list in `src/styles/index.js`, with no change to the world or the character. The page's own buttons and panels are styled in `index.html`.
+- **Style** is the art direction: `classic` or `realistic` (the first choice on a machine that can run it), picked on the start screen, which reloads the page. It is a single module in `src/styles/` holding a palette, the light, the fog and a few facade switches. No other code in `src/` contains a colour; it asks the active style for a colour by role (`wall`, `roof`, `grass`, `accent` and so on). A new style is therefore a new file, added to the list in `src/styles/index.js`, with no change to the world or the character. The page's own buttons and panels are styled in `index.html`.
 - **Quality** is `auto`, `smooth` or `detailed`. `auto` picks a profile from the device: `smooth` favours frame rate, `detailed` favours richness. It can be picked on the start screen, which reloads the page.
 
-Both can be set in the address with `?style=classic&quality=smooth`. A valid address value wins, then the last stored choice, then the first style and `auto`.
+Both can be set in the address with `?style=classic&quality=smooth`. A valid address value wins, then the last stored choice, then the look chosen for the machine and `auto`.
+
+Where neither the address nor a stored choice names a look, `src/device.js` chooses: Realistic, or Classic where the browser says it would draw slowly, draws in software, or the machine has 2 GB of memory or less. A short note in the browser's storage keeps a failure from repeating. An exception while Realistic starts, a tab that dies before three minutes of play in Realistic are up, a lost graphics context while loading or in the first minute, or a shader that does not link gives Classic on the next visit, even over a stored choice; two of them keep Classic until one of the look buttons is pressed; three minutes of play in Realistic clear the count. A failed download is not counted, nor is a tab that is closed or hidden, nor a context lost while the page is hidden or just after it comes back. A tab still at it holds a browser lock under its own name, so that a second tab does not take it for one that died. Realistic that was slow (a median frame over 40 ms in 20 s of play) is tried once in Smooth quality and then left for Classic, but only where the look was not chosen. A press of a look button clears the note; a quality button after a failure keeps Classic.
 
 ## The Classic style
 
@@ -91,7 +93,7 @@ Shade keeps the hue of the surface it falls on, and is never brighter than about
 
 ## The Realistic style
 
-A second style, with a look and a light of its own: the generated buildings look like real ones under an afternoon sun that casts shadows, with textured ground, leafy trees and a clouded sky. It draws the same map data as Classic, and the hand-built landmarks are made of real materials, with more shape. Classic stays the first choice.
+A second style, with a look and a light of its own: the generated buildings look like real ones under an afternoon sun that casts shadows, with textured ground, leafy trees and a clouded sky. It draws the same map data as Classic, and the hand-built landmarks are made of real materials, with more shape. It is the first choice on a machine that can run it (see above); Classic stays a choice.
 
 - **Light and shadows.** One sun, the light of the sky and the ground, a haze with distance and one tone curve, the same for everything in the look (`src/realistic/light.js`); there is no pass over the finished picture. The sun casts shadows round the player, which fade out with distance and are drawn again only when the player has moved a few metres or a tile has come or gone. The figure casts none and has a soft patch under its feet instead.
 - **Ground.** Grass, woodland floor, sports fields, car parks, paving, water, roads and walks, with patches and stripes in the lawn and a soft shade along walls and under trees. A small map of each tile is worked out from the map data while the game runs, in a Worker (on the page, a tile a frame, if the Worker cannot be had), and keeps edges sharp up close. The pictures are in `public/materials/ground.webp`. Ground kept plain is plain lawn.
@@ -101,7 +103,7 @@ A second style, with a look and a light of its own: the generated buildings look
 - **Materials.** Walls and roofs are Hokie Stone, brick, siding, plaster, concrete, sheet metal, shingle, slate or gravel, each tinted with a colour from the style. The pictures are in one sheet, `public/materials/walls.webp`, made by `tools/materials/make.py`. The stone is our own generated pattern, and the other sources are CC0 (see `CREDITS.md`).
 - **Windows** are drawn by the shader, in the rows Classic uses: house, hall, modern, shop and tall windows, with frames, a depth that shifts as you move, rooms, blinds or curtains behind the glass and the sky mirrored on it. A parking deck has open floors.
 - **Shapes** are added by rule: a door on the wall that faces the street where the ground allows (with steps up to it where the floor is higher; a shop or hall whose floor is more than a metre up has its door on another street wall that is level with it, or at ground level), porches or hoods on houses, eaves on pitched roofs, copings and bracket cornices along parapets, and chimneys. A window the door would cut is left out, and a porch is built only where it stays clear of the windows and the eaves. The shapes are not solid, and nothing new is built on ground kept plain.
-- **The hand-built landmarks** are the same models as in Classic, which name what each surface is (stone, limestone, slate, wood and so on). Here each takes a picture from the same sheet, a colour from the style and a finish from the shader: blocks and joints, small panes that mirror the sky, wood grain, metal and polished stone. They add shape where a photo shows it, such as window surrounds, the entrance and the tower's carving on Burruss Hall, and the copings and steps of the War Memorial, which has no lettering or emblem. The walls, the walkable surfaces and the arrivals are Classic's. The stone's rough face is the same on the landmarks and on the generated stone halls.
+- **The hand-built landmarks** are the same models as in Classic, which name what each surface is (stone, limestone, slate, wood and so on). Here each takes a picture from the same sheet, a colour from the style and a finish from the shader: blocks and joints, small panes that mirror the sky, wood grain, metal and polished stone. They add shape where a photo shows it, such as window surrounds, the entrance and the tower's carving on Burruss Hall, and the copings and steps of the War Memorial, which has no lettering or emblem. Lane Stadium, Torgersen Bridge, Newman Library and Squires are dressed the same way. The walls, the walkable surfaces and the arrivals are Classic's. The stone's rough face is the same on the landmarks and on the generated stone halls.
 - **Choice by rule.** What a building is made of follows from its kind, size, roof and whether it is on campus, and from a hash of its id, so it is the same on every visit. None of it is surveyed: a real building may well be of another material or colour.
 
 The new shapes go into the same mesh as the walls, so a tile is still one draw call for its buildings. A tile is built once the data of the eight tiles round it has arrived, so that a door knows the roads, neighbours and ground across a tile edge; only the tiles near the player are fetched and kept. If the data near the start or the pictures cannot be loaded, the Classic look is shown with a note. The shadows count against the draw call and triangle budgets in the frames that draw them. Smooth quality leaves out the depth of the windows, the rooms, curtains, porch rails, eave undersides and cornice blocks; its shadows are coarser and reach less far, its trees change to plainer shapes sooner and have no smoothed leaf edges, and its clouds are simpler.
@@ -138,12 +140,18 @@ Most buildings are generated from their outlines. A few are built by hand:
 
 - **Burruss Hall**
 - **The War Memorial and the Pylons**, treated as one landmark
+- **Lane Stadium**: the crowned field with its lines and goalposts, the four stands, the press box with its four stone towers, the light racks and the board. The four corners between the stands are open and are the ways in; the stands cannot be climbed
+- **Torgersen Bridge**: the flat arch over Alumni Mall with its row of windows, which can be walked under, and the two stone pavilions and the piers, which are solid
+- **Newman Library**: the curved addition with its window bands and the walk under its columns, the older wings and the wooden doors
+- **Squires Student Center**: brick and ribbon windows, the south-east entrance with its columns, gable and steps, the south-west box with its canopy and the atrium's glass roofs
+
+The last four are drawn from public map data, the laser scan and the look of photographs. Known: outlines, heights and the main forms. Invented or estimated: every colour; the stadium's row and step pitch, which of its corners are open, the light racks and the detail of its west entrance; the bridge's north-east face, which repeats the south-west one; the library's window layout on the old wings, north faces and courtyard, the depth of its colonnade and which face carries the doors; on Squires the north faces and their doors, the canopy, the seat wall, the atrium's ridges, the gable's size and the steps. None of them carries lettering, a sign, a flag or a logo.
 
 ## Roads
 
 Streets are built during the bake from the map's ways and stored in the tiles, so both styles show the same shapes. They have lanes, junctions, painted lines, crosswalks, stop bars and arrows, bridges with parapets and piers, and sidewalks behind a kerb 15 cm high that drops at crossings. Where the map gives no width or number of lanes, they follow from the kind of road. `tools/roads.json` holds the few corrections, each with its source.
 
-The ground is reshaped to meet the roads, except right round the two hand-built landmarks. Where a road ends higher than the car park it leads into, a short slope of asphalt joins them. Roads, sidewalks and bridges can be walked on. The start, and a place chosen on the map, put the player off the carriageway and clear of kerbs where there is room.
+The ground is reshaped to meet the roads, except right round Burruss Hall and the War Memorial. Where a road ends higher than the car park it leads into, a short slope of asphalt joins them. Roads, sidewalks and bridges can be walked on. The start, and a place chosen on the map, put the player off the carriageway and clear of kerbs where there is room.
 
 The bake also writes a graph of the road network (`roads.graph.json`) for driving and traffic. The game does not load it yet.
 
@@ -172,6 +180,9 @@ Choosing a place, by its pin or its name, takes the player to it. A place outsid
 | One hand-built landmark | 20,000 triangles and 3 draw calls or fewer |
 | Burruss Hall in the Realistic look | 40,000 triangles (20,000 in Smooth quality), one draw call |
 | War Memorial in the Realistic look | 16,000 triangles (12,000 in Smooth quality), one draw call |
+| Lane Stadium | 20,000 triangles in Classic and Smooth, 40,000 in the Realistic look's Detailed, one draw call |
+| Torgersen Bridge, Newman Library | 10,000 triangles each in Classic and Smooth, 16,000 in the Realistic look's Detailed, one draw call |
+| Squires Student Center | 8,000 triangles in Classic and Smooth, 12,000 in the Realistic look's Detailed, one draw call |
 | Frame time at the start view on a mid-range laptop | 12 ms or less |
 | Phones | playable on a recent phone |
 

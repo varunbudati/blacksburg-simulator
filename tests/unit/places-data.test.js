@@ -12,7 +12,7 @@ import { pointInRings } from '../../src/shared/poly.js';
 import { parseKey } from '../../src/shared/tilegrid.js';
 import { makeProjector } from '../../src/shared/geo.js';
 import { PLACES, arrivalPoint, arrivalBlocked } from '../../src/ui/places.js';
-import { landmarksLayer } from '../../src/landmarks/index.js';
+import { landmarksLayer, LANDMARKS } from '../../src/landmarks/index.js';
 import { shippedTiles } from './shipped.js';
 
 const data = fileURLToPath(new URL('../../public/data/', import.meta.url));

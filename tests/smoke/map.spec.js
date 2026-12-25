@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { PLACES, listedPlaces, viewPins } from '../../src/ui/places.js';
 import { makeProjector } from '../../src/shared/geo.js';
+import { ARRIVE } from '../../src/landmarks/lane-stadium-plan.js';
 import style from '../../src/styles/classic.js';
 
 // The land of a whole town is built a little each frame, and without a graphics card a frame is slow: many updates in one
@@ -25,8 +26,8 @@ function watch(page) {
 // tall enough for the desktop layout.
 async function boot(page) {
   if (page.viewportSize().width > 800) await page.setViewportSize({ width: 800, height: 520 });
-  await page.goto('./');
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.goto('./?style=classic');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
   await page.evaluate(() => window.__sim.settled());
@@ -359,8 +360,8 @@ test('a stick held while the map opens and closes does nothing until it is press
 
 test('the map does not open until the first loading is over', async ({ page, isMobile }) => {
   await page.route('**/data/t/**', async route => { await new Promise(r => setTimeout(r, 800)); await route.continue(); });
-  await page.goto('./');
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.goto('./?style=classic');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.keyboard.press('Enter'); // starts the game behind the loading screen
   await expect(page.locator('#start')).toBeHidden();
   await expect(page.locator('#loading')).toBeVisible();
@@ -391,7 +392,8 @@ test('during a jump the map stays shut and only the jump is announced', async ({
   expect(await page.locator('#area-loading').isVisible()).toBe(false);
   await expect(page.locator('#loading')).toBeHidden({ timeout: 30_000 });
   await expect(page.locator('#btn-map')).toBeVisible();
-  expect(await fromPlace(page, 'lane')).toBeLessThan(1);
+  const at = await state(page); // at the stadium's own arrival, not the map's point
+  expect(Math.hypot(at.x - ARRIVE.x, at.z - ARRIVE.z)).toBeLessThan(1);
 });
 
 test('a place whose tiles cannot be loaded is not gone to', async ({ page, isMobile }) => {

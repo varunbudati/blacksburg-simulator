@@ -71,7 +71,12 @@ export function wireChoice(groupId, current, choose) {
     const b = e.target.closest('button');
     if (b) choose(b.value);
   });
-  for (const b of group.querySelectorAll('button')) b.setAttribute('aria-pressed', b.value === current ? 'true' : 'false');
+  markChoice(groupId, current);
+}
+
+// Which button of the row shows as pressed: again when a look that could not be had is replaced.
+export function markChoice(groupId, current) {
+  for (const b of $(groupId).querySelectorAll('button')) b.setAttribute('aria-pressed', b.value === current ? 'true' : 'false');
 }
 
 // Call onStart(byTouch) once, when the start overlay is clicked or tapped, or Enter is pressed.

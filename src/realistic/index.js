@@ -116,9 +116,9 @@ export function tileContext(store, book, config, detail, material) {
 // changed; it throws when something cannot be had, and the game goes on as it was.
 //
 // Gives { material, roadMaterial, shadowDirty, dress (for the hand-built landmarks), layer(skipIds) (in place of buildingsLayer),
-// fallback(tileData, skipIds), ground, trees (layers), sky, blob, avatarMaterial, floorMaterial, needs(tx, tz, signal) and onCentre(tx, tz) (the streamer's),
+// fallback(tileData, skipIds), ground (onError hears of a map of it that cannot be drawn), trees (layers), sky, blob, avatarMaterial, floorMaterial, needs(tx, tz, signal) and onCentre(tx, tz) (the streamer's),
 // tileReady(tileData), frame(state, camera, busy, force), settled(), shadowStats() }.
-export async function loadRealistic({ base, store, config, profileName, renderer, scene, nearRadius, start }) {
+export async function loadRealistic({ base, store, config, profileName, renderer, scene, nearRadius, start, onError }) {
   const detail = profileName === 'smooth' ? 0 : 1;
   const book = createBook({ fetchTile: store.fetchTile, has: store.has });
   const sheetOf = (name, anisotropy, count) => again(() => loadMaterials(`${base}materials/${name}`, anisotropy, count, store.idleLimitMs));
@@ -143,7 +143,7 @@ export async function loadRealistic({ base, store, config, profileName, renderer
   // the shade under the figure lies on what is walked on there, a road or walk as much as the ground
   const blob = buildBlob((x, z, y) => groundAt(x, z, y, store.heightAt, store.surfacesNear(x, z)));
   const shadow = createShadow(renderer, scene, profileName);
-  const ground = groundLayer({ sheet, near: book.near, plain: config.plainGround, upload: texture => renderer.initTexture(texture) });
+  const ground = groundLayer({ sheet, near: book.near, plain: config.plainGround, upload: texture => renderer.initTexture(texture), onError });
   const roadMaterial = realRoadMaterial(sheet, style, detail);
   const trees = realTrees({ scene, atlas, heightAt: store.heightAt, profileName });
   setSolid(rlSolid);
