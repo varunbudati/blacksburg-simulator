@@ -231,7 +231,10 @@ for (const k of keys) {
         boxTop = meanRoofHeight(decodeRoof(b.f, tx * config.tileSize, tz * config.tileSize, b.y, b.r));
       }
     }
-    boxesHere.push([box.cx, box.cz, box.halfW, box.halfD, b.y0, boxTop, box.angle]);
+    // some buildings have their far boxes given by hand, as [cx, cz, halfW, halfD, angle, base, top]
+    const hand = config.farBoxes?.[b.id];
+    if (hand) boxesHere.push(...hand.map(([cx, cz, halfW, halfD, angle, base, top]) => [cx, cz, halfW, halfD, base, top, angle]));
+    else boxesHere.push([box.cx, box.cz, box.halfW, box.halfD, b.y0, boxTop, box.angle]);
     if (b.f) continue; // its h is the roof's highest point, which says nothing about the map's height
     const outer = b.r[0].map((v) => v / 10);
     const area = Math.abs(ringArea(outer));
@@ -258,8 +261,10 @@ else {
   if (burruss.r.length !== 1) fail(`r1074686 has ${burruss.r.length} rings, expected exactly one outer ring`);
 }
 if (!buildingsById.has('w49151374')) fail('w49151374 (The Pylons) is missing');
-const torgersen = buildingsById.get('r1074689');
-if (!torgersen || (torgersen.g?.length ?? 0) < 2) fail(`r1074689 (Torgersen Hall) has ${torgersen?.g?.length ?? 0} passages, expected at least 2`);
+if (!buildingsById.has('r1074689')) fail('r1074689 (Torgersen Hall) is missing');
+// the Mall passes under the bridge, which the bake cuts from the Hall's outline
+const bridge = buildingsById.get('r19275724');
+if (!bridge || (bridge.g?.length ?? 0) < 2) fail(`r19275724 (Torgersen Bridge) has ${bridge?.g?.length ?? 0} passages, expected at least 2`);
 if (pathCount < expect.paths) fail(`${pathCount} path pieces, expected at least ${count(expect.paths)}`);
 if (areaCount < expect.areas) fail(`${areaCount} area pieces, expected at least ${count(expect.areas)}`);
 const [fewestTrees, mostTrees] = expect.trees;
@@ -276,8 +281,10 @@ if (existsSync(`${DATA}overview.json`)) {
 
 if (existsSync(`${DATA}far.bin`)) {
   const { arrays } = readPack(readFileSync(`${DATA}far.bin`));
-  if (arrays.boxes.length !== allBuildings * 7) fail(`far.bin has ${arrays.boxes.length / 7} boxes, tiles have ${allBuildings} buildings`);
-  else if (arrays.tileStart.length !== farTiles + 1 || arrays.tileStart[farTiles] !== allBuildings) fail('far.bin tileStart does not end at the building count');
+  // one box per building, but for those given by hand
+  const allBoxes = boxesFromJson.reduce((n, list) => n + list.length, 0);
+  if (arrays.boxes.length !== allBoxes * 7) fail(`far.bin has ${arrays.boxes.length / 7} boxes, the tiles' ${allBuildings} buildings want ${allBoxes}`);
+  else if (arrays.tileStart.length !== farTiles + 1 || arrays.tileStart[farTiles] !== allBoxes) fail('far.bin tileStart does not end at the box count');
   else {
     let bad = 0;
     // row by row over the far range, and nothing outside the baked tiles

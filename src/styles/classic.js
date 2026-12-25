@@ -23,6 +23,8 @@ export default {
     // sky
     skyTop: '#5f9fe0', skyMid: '#9cc7ec', horizon: '#d6e4ea', horizonSun: '#f3e6c8', sun: '#fff1cf',
     // character and interface only
+    // the hand-built library, Squires and stadium: red brick, bare metal, goalpost yellow
+    redBrick: '#9a5540', metal: '#b4b8bc', gold: '#d8b23a',
     accent: '#861F41', accent2: '#E5751F',
     skin: '#b39791', cloth: '#5f666e', shoe: '#6e5a46', // the figure's skin, trousers and shoes, apart from the building roles
   },

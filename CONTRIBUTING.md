@@ -42,8 +42,14 @@ npm run bake -- --stage=all
 npm run check:data
 ```
 
-An override in `tools/overrides.json` wins over the roof shape: a building listed there is drawn with a flat roof at the
-height given, so add one only where the roof from the scan is wrong.
+An override in `tools/overrides.json` changes one building, by its id:
+
+- `h` draws it with a flat roof at that height, whatever the scan says. Add one only where the roof from the scan is wrong.
+- `cut`, `part` and `name` split one outline into two buildings along a line: `part` is the id and `name` the name of the
+  piece that is cut off.
+- `tile` files it in another tile, for a building in several pieces that one hand-built model draws.
+
+Every entry needs a `source` that says how it is known.
 
 `tools/roads.json` holds what the map gets wrong or does not say about a road, by the map's way id (`w123`):
 
@@ -63,8 +69,9 @@ Every entry needs a `source` that says how it is known. An entry without one, or
 
 `world.config.json` sets the area: the rectangle of tiles (`tileRange`), the boundary and the distance past it that a
 tile is detailed (`area`, the boundary being `tools/boundary.json`), how many tiles of plain land go round the rectangle
-(`farMargin`) and the most trees a tile holds (`treeCap`). The `expect` numbers are what `npm run check:data` holds a
-bake to; change them when the area changes.
+(`farMargin`) and the most trees a tile holds (`treeCap`). `farBoxes` gives a hand-built place its boxes for the view
+from far off, in place of one box round its outline. The `expect` numbers are what `npm run check:data` holds a bake to;
+change them when the area changes.
 
 `--stage=all` runs the stages below marked "all". Each stage can also be run alone, with `--stage=<name>`, in this order:
 

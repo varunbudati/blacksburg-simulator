@@ -29,7 +29,7 @@ export class TileStreamer {
   // first layer is built, for what prepare would take too long over. pieces is a generator that yields between parts of the work and returns the object; it is used
   // instead of build, and gets return() when the tile is released half way. prepare is
   // called as soon as a tile's records and walls exist, so collision can be changed before anyone walks there. refresh is called when a
-  // neighbouring tile's heights were added or removed. `onTileFailed(key)` is optional. So are two for a look that builds a
+  // neighbouring tile's heights were added or removed. `onTileFailed(key, error)` is optional. So are two for a look that builds a
   // tile from its neighbours too: needs(tx, tz, signal) resolves when what else the tile is built from has arrived, and
   // may give the tile's own { heights, json } with it; its download lasts until then; onCentre(tx, tz) is told the tile that the wanted ones are now round.
   constructor({ store, scene, quality, layers, onTileReady = () => {}, onTileFailed = () => {}, needs = null, onCentre = () => {} }) {
@@ -205,6 +205,7 @@ export class TileStreamer {
         const layer = !forsaken && this.layers.find(l => l.forsake?.(json));
         if (!layer) {
           console.error(`tile ${e.key}: could not be prepared`, err, ...(forsaken ? [`also without its ${forsaken[0].name}, which had failed with`, forsaken[1]] : []));
+          e.error = err;
           return false;
         }
         forsaken = [layer, err];
@@ -216,12 +217,14 @@ export class TileStreamer {
     console.warn(`tile ${e.key}: bad ${layer.name} record, the tile is shown without its ${layer.name}`, err);
   }
 
-  _fail(e) {
+  // `error`: what was thrown while it was built; none for a download.
+  _fail(e, error = e.error) {
+    e.error = undefined;
     e.failedOnce = true;
     e.state = 'failed';
     e.retryAt = performance.now() + RETRY_MS;
     this.failed.push(e);
-    this.onTileFailed(e.key);
+    this.onTileFailed(e.key, error);
   }
 
   // One layer's build for the first tile in line, or as much of it as there is time for until `until` when the layer
@@ -266,7 +269,7 @@ export class TileStreamer {
       console.error(`tile ${e.key}: layer ${layer.name} failed`, err);
       this.building.shift();
       this._refreshAround(e.tx, e.tz);
-      this._fail(e);
+      this._fail(e, err);
       this._notify();
       return;
     }

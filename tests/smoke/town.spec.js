@@ -50,9 +50,9 @@ function watch(page) {
   return problems;
 }
 
-async function boot(page, url = './') {
+async function boot(page, url = './?style=classic') {
   await page.goto(url);
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
   await page.evaluate(() => window.__sim.settled());

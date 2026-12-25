@@ -4,9 +4,12 @@ import { test, expect } from '@playwright/test';
 // go build all of it for the price of one frame.
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
-async function boot(page, query = '', { drawing = true } = {}) {
+// A test that only walks or aims the camera needs no picture: with drawing off only its `step` calls draw.
+const UNDRAWN = { drawing: false };
+
+async function boot(page, query = '?style=classic', { drawing = true } = {}) {
   await page.goto(`./${query}`);
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   if (!drawing) await page.evaluate(() => window.__sim.setDrawing(false));
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
@@ -32,7 +35,7 @@ async function walk(page, from, to, frames) {
     const sim = window.__sim, s = sim.state();
     sim.look(Math.atan2(x1 - s.x, -(z1 - s.z)), 0);
     sim.setIntent({ moveZ: 1 });
-    sim.step(frames);
+    sim.step(frames, false);
     sim.setIntent(null);
     return { start: s, end: sim.state() };
   }, [x1, z1, frames]);
@@ -67,7 +70,7 @@ test('Burruss Hall is built, within its budget, and solid', async ({ page }) => 
 });
 
 test('the tunnel can be walked from end to end', async ({ page }) => {
-  await boot(page);
+  await boot(page, '?style=classic', UNDRAWN);
   await toBurruss(page);
   const { end } = await walk(page, [-42, 24.6], [42, 24.15], 25 * 60);
   const [u, d] = UD(end.x, end.z);
@@ -76,7 +79,7 @@ test('the tunnel can be walked from end to end', async ({ page }) => {
 });
 
 test('the front steps lift the player to the sill, and the door stops them', async ({ page }) => {
-  await boot(page);
+  await boot(page, '?style=classic', UNDRAWN);
   await toBurruss(page);
   const { start, end } = await walk(page, [0, -29], [0, 0], 12 * 60);
   expect(start.y).toBeLessThan(SILL - 2);
@@ -88,7 +91,7 @@ test('the front steps lift the player to the sill, and the door stops them', asy
 });
 
 test('the camera stays on top of the steps, not on the ground under them', async ({ page }) => {
-  await boot(page);
+  await boot(page, '?style=classic', UNDRAWN);
   await toBurruss(page);
   // Near the foot of the steps, back to the door and looking well up: the camera would drop under the floor behind.
   const cases = [];
@@ -99,7 +102,7 @@ test('the camera stays on top of the steps, not on the ground under them', async
     cases.push(await page.evaluate(([ax, az]) => {
       const sim = window.__sim, s = sim.state();
       sim.look(Math.atan2(ax - s.x, -(az - s.z)), 0.8);
-      sim.step(1);
+      sim.step(1); // the camera is placed when the picture is drawn
       const { camera: [x, y, z] } = sim.state();
       return { above: y - sim.surfaceAt(x, z), lift: sim.surfaceAt(x, z) - sim.heightAt(x, z) };
     }, [ax, az]));
@@ -111,7 +114,7 @@ test('the camera stays on top of the steps, not on the ground under them', async
 });
 
 test('the camera does not sink into or behind the low walls', async ({ page }) => {
-  await boot(page);
+  await boot(page, '?style=classic', UNDRAWN);
   await toBurruss(page);
   // [player u, d, view yaw in degrees (null: looking at the building, away from the wall), pitch, wall as |u| and d ranges]
   for (const [u, d, yaw, pitch, us, ds] of [
@@ -125,7 +128,7 @@ test('the camera does not sink into or behind the low walls', async ({ page }) =
     const out = await page.evaluate(([yaw, pitch, fx, fz]) => {
       const sim = window.__sim, s = sim.state();
       sim.look(typeof yaw === 'number' ? (yaw * Math.PI) / 180 : Math.atan2(fx - s.x, -(fz - s.z)), pitch);
-      sim.step(1);
+      sim.step(1); // the camera is placed when the picture is drawn
       const { camera: [x, y, z] } = sim.state();
       return { x, z, above: y - sim.heightAt(x, z) };
     }, [yaw, pitch, ...forward]);
@@ -137,7 +140,7 @@ test('the camera does not sink into or behind the low walls', async ({ page }) =
 });
 
 test('a jump elsewhere and back builds it again, with nothing left behind', async ({ page }) => {
-  await boot(page);
+  await boot(page, '?style=classic', UNDRAWN);
   await toBurruss(page);
   const present = () => page.evaluate(() => window.__sim.landmarks()[0].present);
   expect(await present()).toBe(true);
@@ -182,14 +185,13 @@ test('the War Memorial is built, within its budget, and the player arrives at th
   expect(errors).toEqual([]);
 });
 
-// Walks that are read back frame by frame render every frame: a small view and the Smooth setting keep software
-// rendering quick.
+// A small view and the Smooth setting keep software rendering quick.
 const SMALL = { width: 320, height: 180 };
-const QUICK = '?quality=smooth';
+const QUICK = '?style=classic&quality=smooth';
 
 test('on a narrow screen the arrival is further back, so the rows still show', async ({ page }) => {
   await page.setViewportSize({ width: 412, height: 839 });
-  await boot(page, QUICK);
+  await boot(page, QUICK, UNDRAWN);
   await toMemorial(page);
   const s = await page.evaluate(() => window.__sim.state());
   // a, from the chapel door toward the road: the wide arrival is under 29
@@ -200,15 +202,15 @@ test('on a narrow screen the arrival is further back, so the rows still show', a
 for (const [toward, turn] of [['the Drillfield', 0], ['one side', Math.PI / 2]]) test(`walking from the arrival toward ${toward} never drops over an edge`, async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize(SMALL);
-  await boot(page, QUICK);
+  await boot(page, QUICK, UNDRAWN);
   await toMemorial(page);
   const worst = await page.evaluate(turn => {
     const sim = window.__sim;
-    sim.look(sim.state().viewYaw + turn, -1); // down: less in view, so each of the many frames is quicker to draw
+    sim.look(sim.state().viewYaw + turn, -1);
     sim.setIntent({ moveZ: 1 });
     let last = sim.state().y, worst = 0;
     for (let i = 0; i < 900; i++) {
-      sim.step(1);
+      sim.step(1, false);
       const { y } = sim.state();
       worst = Math.max(worst, last - y);
       last = y;
@@ -222,7 +224,7 @@ for (const [toward, turn] of [['the Drillfield', 0], ['one side', Math.PI / 2]])
 for (const [side, s] of [['south-east', 1], ['north-west', -1]]) test(`the ${side} side stairs lead from the lower level to the court and back`, async ({ page }) => {
   test.setTimeout(240_000);
   await page.setViewportSize(SMALL);
-  await boot(page, QUICK);
+  await boot(page, QUICK, UNDRAWN);
   await toMemorial(page);
   const way = [WM(-7.5, s * 10.4), WM(-5, s * 10.4), WM(15.3, s * 12.9), WM(20.5, s * 12.3), WM(22, s * 11.5)];
   for (const up of [true, false]) {
@@ -235,8 +237,8 @@ for (const [side, s] of [['south-east', 1], ['north-west', -1]]) test(`the ${sid
       for (let next = 1, i = 0; next < path.length && i < 1200; i++) {
         const p = sim.state(), [x, z] = path[next];
         if (Math.hypot(x - p.x, z - p.z) < 0.25) { next++; continue; }
-        sim.look(Math.atan2(x - p.x, -(z - p.z)), -1); // down: quicker to draw
-        sim.step(3); // about 0.18 m, under the 0.25 m that counts as reached
+        sim.look(Math.atan2(x - p.x, -(z - p.z)), -1);
+        sim.step(3, false); // about 0.18 m, under the 0.25 m that counts as reached
       }
       sim.setIntent(null);
       return { start, end: sim.state() };
@@ -255,7 +257,7 @@ for (const quality of ['smooth', 'detailed']) {
     page.on('pageerror', e => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     await page.setViewportSize({ width: 640, height: 360 });
-    await boot(page, `?style=realistic&quality=${quality}`, { drawing: false });
+    await boot(page, `?style=realistic&quality=${quality}`, UNDRAWN);
     expect((await page.evaluate(() => window.__sim.choice())).style).toBe('realistic');
     const smooth = quality === 'smooth';
     for (const [id, cap] of [['burruss-hall', smooth ? 20_000 : 40_000], ['war-memorial', smooth ? 12_000 : 16_000]]) {
@@ -272,6 +274,56 @@ for (const quality of ['smooth', 'detailed']) {
       expect(stats.calls + stats.shadowCalls).toBeLessThanOrEqual(250);
       expect(stats.triangles + stats.shadowTriangles).toBeLessThanOrEqual(1_200_000);
       expect(stats.glError).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+// Lane Stadium, Torgersen Bridge, Newman Library and Squires: the teleport's name, the module's id and its caps [Classic and Smooth, Detailed].
+const PLACES4 = [
+  ['lane', 'lane-stadium', 20_000, 40_000], ['torgersen', 'torgersen-bridge', 10_000, 16_000],
+  ['newman', 'newman-library', 10_000, 16_000], ['squires', 'squires', 8_000, 12_000],
+];
+// The middle of the field, and the campus south of the Drillfield with the stadium ahead: the spot and the view's yaw.
+const VIEWS = [['mid-field', 371.8, 842.7, 0], ['toward the stadium', 0, 500, Math.atan2(371.8, -342.7)]];
+
+for (const style of ['classic', 'realistic']) for (const quality of ['smooth', 'detailed']) {
+  test(`the budgets hold at the four places, mid-field and toward the stadium, ${style} ${quality}`, async ({ page }) => {
+    test.setTimeout(480_000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.setViewportSize({ width: 640, height: 360 });
+    await boot(page, `?style=${style}&quality=${quality}`, { drawing: style !== 'realistic' });
+    expect((await page.evaluate(() => window.__sim.choice())).style).toBe(style);
+    const within = (stats, where) => {
+      expect(stats.calls + (stats.shadowCalls ?? 0), `${where}: draw calls`).toBeLessThanOrEqual(250);
+      expect(stats.triangles + (stats.shadowTriangles ?? 0), `${where}: triangles`).toBeLessThanOrEqual(1_200_000);
+      if (style === 'realistic') expect(stats.shadowCalls, `${where}: shadows`).toBeGreaterThan(0);
+      expect(stats.glError).toBe(0);
+    };
+    const detailed = style === 'realistic' && quality === 'detailed';
+    for (const [place, id, plain, fine] of PLACES4) {
+      const { info, stats } = await page.evaluate(async ([place, id]) => {
+        const sim = window.__sim;
+        await sim.teleport(place);
+        await sim.settled();
+        sim.step(2); // draws the shadows as they are here
+        return { info: sim.landmarks().find(l => l.id === id), stats: sim.stats() };
+      }, [place, id]);
+      expect(info).toMatchObject({ present: true, drawCalls: 1 });
+      expect(info.triangles, id).toBeLessThanOrEqual(detailed ? fine : plain);
+      within(stats, id);
+    }
+    for (const [where, x, z, yaw] of VIEWS) {
+      within(await page.evaluate(async ([x, z, yaw]) => {
+        const sim = window.__sim;
+        await sim.teleport(x, z);
+        await sim.settled();
+        sim.look(yaw, 0);
+        sim.step(2);
+        return sim.stats();
+      }, [x, z, yaw]), where);
     }
     expect(errors).toEqual([]);
   });

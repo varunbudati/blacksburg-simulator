@@ -174,6 +174,75 @@ test('a module that fails gives the passage its map height back', () => {
   assert.equal(store.ceilingAt(20, 20), 3);
 });
 
+const LID = { ring: [12, 16, 28, 16, 28, 24, 12, 24], y: 2.4 };
+
+test('a ceiling holds the camera down and only over its ring', () => {
+  const { store, data } = world();
+  const layer = landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ ...plain, ceilings: () => [LID, { ring: LID.ring, y: 5 }] })] });
+  assert.equal(store.ceilingAt(20, 20), null);
+  layer.prepare(data);
+  assert.equal(store.ceilingAt(20, 20), 2.4, 'the lowest of those over the point');
+  assert.equal(store.ceilingAt(11, 20), null);
+  assert.equal(store.ceilingAt(20, 26), null);
+  layer.prepare(data);
+  assert.equal(data.ceilings.length, 2, 'preparing again adds nothing');
+  store.removeTile('0_0');
+  assert.equal(store.ceilingAt(20, 20), null, 'gone with the tile');
+});
+
+test('a module with ceilings silences its records\' passage ceilings, and no others', () => {
+  const { store, data } = passageWorld();
+  // a second building east of the first, with its own passage, that no module takes
+  data.json.b.push({ id: 'w2', h: 8, y: 0, y0: 0, r: [[400, 100, 600, 100, 600, 300, 400, 300]], g: [{ a: [400, 200], b: [600, 200], w: 4, c: 3.5 }] });
+  data.records = decodeBuildings(data.json, 0, 0, store.heightAt);
+  const lid = { ring: [12, 19, 16, 19, 16, 21, 12, 21], y: 5 };
+  const layer = landmarksLayer({ heightAt: store.heightAt, modules: [boxModule({ ...plain, ceilings: () => [lid] })] });
+  layer.prepare(data);
+  assert.equal(store.ceilingAt(25, 20), null, 'the passage of its own record is silent');
+  assert.equal(store.ceilingAt(14, 20), 5, 'and what the module says is heard, higher than the passage was');
+  assert.equal(store.ceilingAt(50, 20), 3.5, 'another record keeps its passage');
+  const failing = landmarksLayer({
+    heightAt: store.heightAt, onError: () => {},
+    modules: [boxModule({ ...plain, ceilings: () => [lid], build: () => { throw new Error('boom'); } })],
+  });
+  failing.prepare(data);
+  failing.build(data);
+  assert.equal(store.ceilingAt(25, 20), 3, 'a module that fails gives the passage back');
+  assert.equal(store.ceilingAt(14, 20), 3);
+});
+
+test('a ceiling over a passage lowers it', () => {
+  const { store, data } = passageWorld();
+  data.ceilings = [{ ring: LID.ring, y: 2.4 }];
+  assert.equal(store.ceilingAt(20, 20), 2.4);
+});
+
+test('the layer yields between two modules', () => {
+  const { store, data } = world();
+  data.json.b.push({ id: 'w2', h: 8, y: 0, y0: 0, r: [[400, 100, 600, 100, 600, 300, 400, 300]] });
+  data.records = decodeBuildings(data.json, 0, 0, store.heightAt);
+  const calls = [];
+  const module = (id, record) => boxModule({ ...plain, id, osmIds: [record], build: ctx => { calls.push(id); return boxModule().build(ctx); } });
+  const layer = landmarksLayer({ heightAt: store.heightAt, modules: [module('one', 'w1'), module('none', 'w9'), module('two', 'w2')] });
+  layer.prepare(data);
+  const pieces = layer.pieces(data);
+  assert.equal(pieces.next().done, false);
+  assert.deepEqual(calls, ['one']);
+  assert.equal(pieces.next().done, false);
+  assert.deepEqual(calls, ['one', 'two']);
+  const last = pieces.next();
+  assert.equal(last.done, true);
+  assert.equal(last.value.children.length, 2);
+  assert.equal(layer.build(data).children.length, 2, 'build runs it to the end');
+
+  // a tile released half way: what was built goes with it
+  const half = layer.pieces(data);
+  half.next();
+  assert.equal(layer.list()[0].present, true);
+  half.return();
+  assert.equal(layer.list()[0].present, false);
+});
+
 test('a low ring stops the player but not the camera', () => {
   const { store, data } = world();
   const low = Object.assign([10, 40, 30, 40, 30, 41, 10, 41], { low: true, top: 1.1 });
@@ -255,6 +324,8 @@ const wrong = {
   'a missing ring in the list': { collision: () => [undefined] },
   'a ring that is not numbers': { collision: () => [[{ x: 1 }, 2, 3, 4, 5, 6]] },
   'collision that throws': { collision: () => { throw new Error('boom'); } },
+  'ceilings that are not a list': { ceilings: () => ({ ring: RAMP.ring, y: 2 }) },
+  'a ceiling without a height': { ceilings: () => [{ ring: RAMP.ring }] },
 };
 for (const [what, over] of Object.entries(wrong)) {
   test(`a module with ${what} leaves the ordinary building`, () => {

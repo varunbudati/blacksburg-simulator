@@ -130,7 +130,8 @@ test('the tones within a material stay apart', () => {
   assert.ok(groups >= 2, `${flags}`);
   for (const g of [memorial, burruss]) {
     for (const [name, s] of Object.entries(SURFACES)) {
-      if (!s.classic) for (const k of tones(g, name)) assert.ok(k >= 0.39 && k <= 1.41, `${name} ${k}`);
+      // neither model draws the newer surfaces, and several of those share a sheet and finish with a stone of theirs
+      if (!s.classic && !(name in NEW)) for (const k of tones(g, name)) assert.ok(k >= 0.39 && k <= 1.41, `${name} ${k}`);
     }
   }
 });
@@ -164,6 +165,27 @@ test('every material has a tint in the style, or keeps the colour Classic gives 
   const hokie = dress(1).vertex('hokie'), stone = new THREE.Color(style.landmarks.hokie);
   assert.deepEqual(hokie.rgb, [stone.r, stone.g, stone.b]);
   assert.equal(dress(1).vertex('lamp').rgb, null);
+});
+
+// the surfaces of the stadium, the bridge, the library and Squires: layer, finish, scale, tint
+const NEW = {
+  hokieBuff: [0, 'plain', 1.35, '#a2957f'], brick: [1, 'plain', 1, '#9a5540'], cream: [5, 'plain', 1, '#c6bba6'],
+  precast: [5, 'plain', 1, '#bdb8aa'], aluminium: [6, 'metal', 1, '#b4b8bc'], aisle: [4, 'plain', 1, '#b06a48'],
+  steel: [4, 'metal', 1, '#8d9194'], darkSteel: [4, 'metal', 1, '#3a3436'], canopyRoof: [4, 'plain', 1, '#2c221d'], turf: [9, 'plant', 1, '#4f7a34'],
+  paint: [4, 'plain', 1, '#e6e4de'], darkGlass: [4, 'plain', 1, '#232a30'], glazing: [4, 'glazing', 1, '#2b333b'],
+  gold: [4, 'plain', 1, '#d8b23a'], column: [4, 'plain', 1, '#d9d6cd'],
+};
+
+test('every new surface has a tint', () => {
+  assert.equal(FINISH.glazing, 9);
+  for (const [name, [layer, finish, scale, tint]] of Object.entries(NEW)) {
+    assert.deepEqual([SURFACES[name]?.layer, SURFACES[name]?.finish, SURFACES[name]?.scale], [layer, FINISH[finish], scale], name);
+    assert.equal(style.landmarks[name], tint, name);
+    const c = new THREE.Color(tint);
+    assert.deepEqual(dress(1).vertex(name).rgb, [c.r, c.g, c.b], name);
+  }
+  assert.deepEqual([classic.palette.redBrick, classic.palette.metal, classic.palette.gold], ['#9a5540', '#b4b8bc', '#d8b23a']);
+  assert.equal(classic.palette.brick, '#c08e76', 'the brick of the walks stays');
 });
 
 test('a landmark keeps the colour of a material marked as Classic\'s', () => {

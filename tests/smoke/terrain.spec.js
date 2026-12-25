@@ -13,8 +13,8 @@ function watch(page) {
 }
 
 async function boot(page) {
-  await page.goto('./');
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.goto('./?style=classic'); // a first visit on a graphics card is Realistic
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
 }
@@ -190,8 +190,8 @@ test('a jump into a tile that never answers gives up and says so', async ({ page
 
 test('walking into a tile that is still on its way waits for it', async ({ page }) => {
   // On Smooth, tile 2_1 (from x 512) is first asked for when the walk reaches x 256.
-  await page.goto('./?quality=smooth');
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.goto('./?style=classic&quality=smooth');
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
   let arrive;

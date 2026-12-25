@@ -292,3 +292,21 @@ test('a tile that fails without its roads too is reported with both errors', asy
     assert.deepEqual(said, [['tile 0_0: could not be prepared', 'second fault', 'also without its roads, which had failed with', 'first fault']]);
   } finally { console.error = errors; }
 });
+
+test('a failed tile says what went wrong when it was built, and nothing for a download', async () => {
+  const errors = console.error; console.error = () => {};
+  try {
+    for (const [spoil, fetch, message] of [
+      [{ build: () => { throw new RangeError('no room'); } }, null, 'no room'],
+      [{ prepare: () => { throw new RangeError('no room'); } }, null, 'no room'],
+      [{}, async () => { throw Object.assign(new Error('no'), { stalled: true }); }, undefined],
+    ]) {
+      const store = makeWorld(), seen = [];
+      if (fetch) store.fetchTile = fetch;
+      const layers = [{ name: 'it', build: () => new THREE.Object3D(), dispose() {}, ...spoil }];
+      const streamer = new TileStreamer({ store, scene, quality: { nearRadius: 1 }, layers, onTileFailed: (k, e) => seen.push(e?.message) });
+      assert.ok(await run(streamer, streamer.ensureNear(10, 10)));
+      assert.deepEqual([...new Set(seen)], [message]);
+    }
+  } finally { console.error = errors; }
+});

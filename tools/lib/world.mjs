@@ -207,6 +207,36 @@ export function markParts(buildings) {
   }
 }
 
+// -- overrides ------------------------------------------------------------------------------
+
+const CUT_REACH = 0.5; // metres from a cut point to its vertex
+
+// An override with `cut` splits one outline into two buildings: the outer ring is split at its vertices nearest the two
+// points, and the smaller piece becomes a record of its own, `part`, with that `name`. Each courtyard goes with the piece
+// it lies in. (Torgersen Hall's outline on the map takes in the whole bridge.) -> [[c, rings], ...]
+export function splitByOverride(c, rings, override) {
+  if (!override?.cut) return [{ c, rings }];
+  const [outer, ...holes] = rings;
+  const [i, j] = override.cut.map(([x, z]) => {
+    let best = 0, far = Infinity;
+    for (let k = 0; k < outer.length; k += 2) {
+      const d = Math.hypot(outer[k] - x, outer[k + 1] - z);
+      if (d < far) { far = d; best = k; }
+    }
+    if (!(far <= CUT_REACH)) throw new Error(`override of ${c.id}: no vertex within ${CUT_REACH} m of ${x}, ${z}`);
+    return best;
+  }).sort((a, b) => a - b);
+  const pieces = [outer.slice(i, j + 2), [...outer.slice(j), ...outer.slice(0, i + 2)]];
+  if (pieces.some((p) => p.length < 6)) throw new Error(`override of ${c.id}: the cut leaves no two pieces`);
+  pieces.sort((a, b) => Math.abs(ringArea(b)) - Math.abs(ringArea(a)));
+  const part = { ...c, id: override.part, tags: { ...c.tags, name: override.name } };
+  return [c, part].map((of, n) => ({ c: of, rings: [pieces[n], ...holes.filter((h) => pointInRings([pieces[n]], h[0], h[1]))] }));
+}
+
+// The tile a record is filed in: the one the centre of its outline is in, unless an override says `tile` (the stands of
+// Lane Stadium are drawn by one model, so their four records lie in one tile).
+export const recordTile = (outer, override) => (override?.tile ? override.tile.split('_').map(Number) : tileOf(...ringCentroid(outer)));
+
 // -- the model ------------------------------------------------------------------------------
 
 let memo = null;
@@ -298,15 +328,18 @@ export function buildModel() {
   };
   const bboxes = new Map();
   const place = (c, cleaned) => {
-    const [cx, cz] = ringCentroid(cleaned.rings[0]);
-    const [tx, tz] = tileOf(cx, cz);
+    const [tx, tz] = recordTile(cleaned.rings[0], overrides[c.id]);
     if (!baked.has(`${tx}_${tz}`)) return null;
     return { c, ...cleaned, tx, tz };
   };
   for (const c of candidates.filter((x) => !x.part)) {
     const cl = clean(c);
-    const p = cl && place(c, cl);
-    if (p) { records.push(p); bboxes.set(p, bboxOf(p.rings[0])); }
+    if (!cl) continue;
+    // a cut comes before everything else, so that roads, trees and passages see two buildings
+    for (const piece of splitByOverride(c, cl.rings, overrides[c.id])) {
+      const p = place(piece.c, { rings: piece.rings, area: Math.abs(ringArea(piece.rings[0])) });
+      if (p) { records.push(p); bboxes.set(p, bboxOf(p.rings[0])); }
+    }
   }
   const mainCount = records.length;
   for (const c of candidates.filter((x) => x.part)) {

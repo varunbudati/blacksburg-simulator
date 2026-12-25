@@ -217,8 +217,9 @@ export function makeStore(manifest, farPack) {
     return c.list;
   };
 
-  // The ceiling over the point, or null: the highest passage ceiling among the records of the 3 x 3 tiles, and, for feet
-  // at `y`, the underside of a road deck more than DECK.head over them, whichever is lower.
+  // The ceiling over the point, or null: the highest passage ceiling among the records of the 3 x 3 tiles (a record with
+  // `ownCeil` gives none: its landmark says what is over it), for feet at `y` the underside of a road deck more than
+  // DECK.head over them, and the landmarks' own ceilings over the point ({ ring, y, box }), whichever is lowest.
   const DECK = { thick: 1, head: 1 };
   const underside = (a, x, z, y) => {
     let low = null;
@@ -241,13 +242,22 @@ export function makeStore(manifest, farPack) {
       const list = passRecords(a.tiles[i]);
       for (let k = 0; k < list.length; k++) {
         const e = list[k];
-        if (x < e.minX || x > e.maxX || z < e.minZ || z > e.maxZ) continue;
+        if (e.rec.ownCeil || x < e.minX || x > e.maxX || z < e.minZ || z > e.maxZ) continue;
         const c = ceilingAt(e.rec.gaps, x, z);
         if (c !== null && (best === null || c > best)) best = c;
       }
     }
     const deck = y === undefined ? null : underside(a, x, z, y);
     if (deck !== null && (best === null || deck < best)) best = deck;
+    for (let i = 0; i < a.tiles.length; i++) {
+      const list = a.tiles[i].ceilings;
+      if (!list) continue;
+      for (let k = 0; k < list.length; k++) {
+        const c = list[k], b = c.box;
+        if (b && (x < b[0] || z < b[1] || x > b[2] || z > b[3])) continue;
+        if ((best === null || c.y < best) && pointInRings([c.ring], x, z)) best = c.y;
+      }
+    }
     return best;
   };
 
@@ -455,9 +465,11 @@ export async function loadWorld(baseUrl, { idleLimitMs = IDLE_LIMIT_MS } = {}) {
       get(`t/${key}.h.bin`, `tile ${key}`, { signal }),
       get(`t/${key}.json`, `tile ${key} json`, { signal }),
     ]);
-    if (bytes.byteLength !== NEAR_N * NEAR_N * 2) throw new Error(`tile ${key}: wrong size`);
-    const json = JSON.parse(new TextDecoder().decode(jsonBytes));
-    if (!json || !Array.isArray(json.a) || !Array.isArray(json.p)) throw new Error(`tile ${key}: bad json`);
+    const broken = why => Object.assign(new Error(`tile ${key}: ${why}`), { download: true });
+    if (bytes.byteLength !== NEAR_N * NEAR_N * 2) throw broken('wrong size');
+    let json = null;
+    try { json = JSON.parse(new TextDecoder().decode(jsonBytes)); } catch { /* cut short */ }
+    if (!json || !Array.isArray(json.a) || !Array.isArray(json.p)) throw broken('bad json');
     if (!knownRoads(json.r)) {
       delete json.r;
       if (!toldOfRoads) console.warn(`tile ${key}: its road record is of a version this page does not know, so roads are not drawn. Reload the page.`);

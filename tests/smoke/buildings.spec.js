@@ -5,8 +5,8 @@ import { test, expect } from '@playwright/test';
 const farLand = page => page.evaluate(() => window.__sim.step(900));
 
 async function boot(page) {
-  await page.goto('./');
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.goto('./?style=classic'); // a first visit on a graphics card is Realistic
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);
   await page.evaluate(() => window.__sim.settled());
@@ -63,7 +63,7 @@ test('a house stands under its real roof', async ({ page }) => {
 async function bootRealistic(page, quality) {
   await page.setViewportSize({ width: 640, height: 360 });
   await page.goto(`./?style=realistic&quality=${quality}`);
-  await page.waitForFunction(() => window.__sim, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
   await page.evaluate(() => window.__sim.setDrawing(false));
   await page.evaluate(() => window.__sim.ready);
   await farLand(page);

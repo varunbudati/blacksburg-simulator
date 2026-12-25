@@ -46,7 +46,7 @@ before(() => {
   home = tiles.find(t => t.records.some(r => r.id === ID));
   const group = layer.build(home);
   group.updateMatrixWorld(true);
-  group.traverse(o => { if (o.isMesh) mesh = o; });
+  group.traverse(o => { if (o.isMesh && o.name === 'landmark:war-memorial') mesh = o; });
   tree = rayTree(mesh.geometry);
   env = {
     heightAt: store.heightAt,

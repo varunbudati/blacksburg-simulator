@@ -3,12 +3,13 @@
 // readChoice(search, stored, styleIds) -> { style, quality }
 //   search     the URL query string, such as '?style=classic&quality=smooth'
 //   stored     a plain object the caller read from localStorage
-//   styleIds   the ids of the available styles; the first is the default
-// A valid URL value wins, then a valid stored value, then the first style and 'auto'.
+//   styleIds   the ids of the available styles
+//   first      the look when neither names one (device.js chooses it for this machine)
+// A valid URL value wins, then a valid stored value, then `first` and 'auto'.
 
 export const QUALITIES = ['auto', 'smooth', 'detailed'];
 
-export function readChoice(search, stored, styleIds) {
+export function readChoice(search, stored, styleIds, first = styleIds[0]) {
   const params = new URLSearchParams(search || '');
   const saved = stored || {};
   const pick = (name, valid, fallback) => {
@@ -18,7 +19,7 @@ export function readChoice(search, stored, styleIds) {
     return fallback;
   };
   return {
-    style: pick('style', styleIds, styleIds[0]),
+    style: pick('style', styleIds, first),
     quality: pick('quality', QUALITIES, 'auto'),
   };
 }
