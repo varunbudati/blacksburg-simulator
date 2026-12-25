@@ -37,7 +37,7 @@ before(() => {
   const wb = store.worldBounds;
   env = {
     heightAt: store.heightAt, inside: store.inside, wallsNear: store.wallsNear, footprintAt: store.footprintAt,
-    resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z)),
+    resolve: (x, z, r) => resolveCircle(x, z, r, store.wallsNear(x, z), store.trunksNear(x, z)),
     worldBounds: { minX: wb.minX + 8, maxX: wb.maxX - 8, minZ: wb.minZ + 8, maxZ: wb.maxZ - 8 },
   };
 });

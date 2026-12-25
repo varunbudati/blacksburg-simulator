@@ -91,7 +91,7 @@ change them when the area changes.
 minutes to 20 minutes each on a busy computer. If Node runs out of memory, run
 `node --max-old-space-size=8192 tools/bake.mjs --stage=<name>`. The downloads take about 10 minutes, and `tools/cache/`
 grows to about 300 MB. The baked data is about 30 MB. The road graph in it (`roads.graph.json`)
-is made for driving and traffic; the game does not load it yet. A `tools/cache/` from before the roads needs
+says how wide distant roads are and how high their bridges are; traffic may use it later. A `tools/cache/` from before the roads needs
 `--stage=osm` once.
 
 No names of residents are published. A private home, or a name with a personal title, keeps its name only where the map

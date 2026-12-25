@@ -445,3 +445,48 @@ test('a parapet stops and starts again where its wall does, though the deck besi
   }
   assert.ok(walls.length > 2);
 });
+
+// A main road cut by the tile edge x = 256 at a slant: it runs 45 degrees and climbs. Its record reaches past the edge.
+const slanting = (cls) => {
+  const d = Math.SQRT1_2, s = [0, 100 / d, 120 / d];
+  return edge({
+    cls, o: [0, 100 / d], ends: [0, 200],
+    line: makeLine([156, 256, 276], [20, 120, 140], [0, 4, 4.8], [4, 4, 4], [4, 4, 4], 0),
+    x: [0, s[1]],
+  });
+};
+
+test('a main road is carried on from a tile cut as far as it lies over its own tile, a little under its height', () => {
+  const list = tris(run(roads([slanting(2)])).ground);
+  const heightOver = (x, z) => {
+    for (const { p: [a, b, c] } of list) {
+      const d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+      const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d;
+      if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return u * a[1] + v * b[1] + (1 - u - v) * c[1];
+    }
+    return null;
+  };
+  // on one side of its line the square cut falls short of the edge: the wedge up to x = 256 is filled, on the road's climb
+  const r = Math.SQRT1_2, climb = 4 / (100 / r);
+  let filled = 0;
+  for (let off = 0.5; off < 3.9; off += 0.4) {
+    for (let along = 0.1; along < off - 0.1; along += 0.3) {
+      const x = 256 + r * (along - off), z = 120 + r * (along + off), y = heightOver(x, z);
+      assert.ok(y !== null && Math.abs(y - (4 + along * climb - 0.03)) < 0.02, `at ${x.toFixed(1)} ${z.toFixed(1)}: ${y}`);
+      filled++;
+    }
+  }
+  assert.ok(filled > 20);
+  // at 45 degrees 3 m of the whole width past the cut, and no more past the edge than that
+  assert.ok(Math.max(...list.flatMap(t => t.p.map(p => p[0]))) <= 256 + Math.max(7 * r, 4) + 1e-3, 'no further past the edge');
+  assert.ok(Math.abs(heightOver(256 + r * (2.5 + 3), 120 + r * (2.5 - 3)) - (4 + 2.5 * climb - 0.03)) < 0.02, 'past the cut');
+  assert.equal(tris(run(roads([slanting(6)])).ground).length < list.length, true, 'a street has no far ribbon and needs none');
+});
+
+test('a main road is laid inside a junction near the tile edge, which may be the next tile\'s', () => {
+  // the run ends at its mouth, x = 244; the node, x = 262, is past the edge
+  const road = (cls) => edge({ cls, line: makeLine([200, 262], [100, 100], [0, 0], [4, 4], [4, 4], 0), o: [0, 56], ends: [0, 44], x: [0, 62] });
+  const reach = (cls) => Math.max(...tris(run(roads([road(cls)])).ground).flatMap(t => t.p.map(p => p[0])));
+  assert.ok(near(reach(2), 260), `${reach(2)}`); // as far as the margin
+  assert.ok(near(reach(6), 244), 'a street needs none');
+});

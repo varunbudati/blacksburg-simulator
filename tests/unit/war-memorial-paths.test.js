@@ -68,6 +68,8 @@ test('every mapped path near the memorial is clear of its walls, across its pain
   const module_ = { heightAt: store.heightAt };
   const rings = warMemorial.collision(module_), decks = warMemorial.surfaces(module_);
   const walls = [buildTileWalls([{ rings, gaps: [] }], { a: [] }, 0, 0)];
+  // the trunks round about are solid too, by the same rule as in the game, which looks at the walls of the tiles
+  for (const f of shippedTiles()) store.tile(f.slice(0, -5)).walls = walls[0];
   const touched = (x, z) => rings.filter(ring => {
     const [nx, nz] = resolveCircle(x, z, MOVE.RADIUS + 0.01, [buildTileWalls([{ rings: [ring], gaps: [] }], { a: [] }, 0, 0)]);
     return Math.hypot(nx - x, nz - z) > 1e-6;
@@ -75,7 +77,7 @@ test('every mapped path near the memorial is clear of its walls, across its pain
   assert.ok(rings.filter(ofStair).length > 20, `${rings.filter(ofStair).length} rings of the stairs`);
   const env = {
     heightAt: store.heightAt,
-    resolve: (x, z, r) => resolveCircle(x, z, r, walls),
+    resolve: (x, z, r) => resolveCircle(x, z, r, walls, store.trunksNear(x, z)),
     surfaces: () => decks,
     worldBounds: store.worldBounds,
   };

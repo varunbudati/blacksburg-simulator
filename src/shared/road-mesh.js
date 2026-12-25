@@ -15,7 +15,8 @@
 // The ground mesh's triangles come in two parts. The first `far` indices are what is seen from a distance:
 // carriageways, junctions, walks and their paving, and skirts that drop more than DROP_FAR. The rest are kerb faces,
 // low skirts and grass strips, which a tile away are under a pixel.
-import { FLAG, KERB, MARK, WALK_FLAG, sample, offsetPoint, sectionsOf, edgeRuns, valueAt, walkDrop, walkBreaks, walkSection,
+import { TILE_SIZE } from './tilegrid.js';
+import { CLASSES, FLAG, KERB, MARK, WALK_FLAG, sample, offsetPoint, sectionsOf, edgeRuns, valueAt, walkDrop, walkBreaks, walkSection,
   polySkirts, deckSides, covering, walling, SURFACE, BESIDE, skirtWidth } from './road.js';
 
 export const ROLE = { ASPHALT: 0, CONCRETE: 1, BRICK: 2, KERB: 3, VERGE: 4, STRIP: 5, DECK: 6, PIER: 7, GRAVEL: 8 };
@@ -39,6 +40,8 @@ const THICK = 1.0;      // of a deck
 const RAIL_H = 0.9, RAIL_W = 0.25; // a parapet: it stands outside the paving
 const PIER = 0.45;      // half its side
 const NONE = [0, 0, 0, 0];
+const MAIN = CLASSES.indexOf('tertiary'); // this class and those before it are seen on distant land too (far-roads.js)
+const TONGUE = { most: 60, step: 8, whole: 2.5, under: 0.03, margin: 4 }; // metres, see tongues
 
 // Vertices and triangles being collected, in typed arrays from the start: turning a big tile's plain arrays into them at
 // the end would take longer than one slice of a frame.
@@ -306,6 +309,8 @@ function* edgeParts(ground, deck, e, covered, walled, heightAt) {
     }
   }
 
+  if (e.cls <= MAIN) tongues(ground, e);
+
   if (!bridge) return;
   for (const s of e.piers) {
     if (s < e.o[0] - 1e-3 || s > e.o[1] + 1e-3) continue;
@@ -326,6 +331,64 @@ const surfaceRole = (flags) => (flags & FLAG.GRAVEL ? ROLE.GRAVEL : flags & FLAG
 const roleOf = (c) => (c === SURFACE.GRAVEL ? ROLE.GRAVEL : c);
 // a skirt beside gravel says so, for the loose stones it starts with
 const skirtInfo = (gravel) => (gravel ? [FLAG.GRAVEL, 0, 0, 0] : NONE);
+
+// What a main road draws beyond its own stretches, so that no grass shows between it and the ribbons of a far tile
+// (far-roads.js), which stop at that tile's edge or short of this road's end: whatever else of its line lies over its own
+// tile, or within TONGUE.margin of it. That is the wedge a road leaves where it ends square to itself and crosses the edge
+// at a slant, the inside of a junction that is the next tile's and reaches back over the edge, and a short stretch that
+// is the next tile's to draw. All of it lies a little under the road that covers it when the other tile is near.
+//
+// Past a tile cut it also goes on at its whole width, TONGUE.whole metres the more the more it slants, since the far
+// ribbon may begin that much short of the cut or beyond it.
+function tongues(ground, e) {
+  const line = e.line, first = line.s[0], last = line.s[line.n - 1];
+  const runs = edgeRuns(e).map(([from, to]) => [...owned(e.o, from, to), from, to]).filter(([p, q]) => q - p > 1e-3);
+  // the tile the record is of: that of the stretch it owns, else of the middle of the line
+  const mid = sample(line, runs.length ? (runs[0][0] + runs[0][1]) / 2 : (first + last) / 2);
+  // the sides of the tile, moved out by TONGUE.margin: the far tile's ribbon is not quite where this road is
+  const sides = [mid.x, mid.z].flatMap((v, i) => {
+    const lo = TILE_SIZE * Math.floor(v / TILE_SIZE);
+    return [[i, 1, lo - TONGUE.margin], [i, -1, -lo - TILE_SIZE - TONGUE.margin]];
+  });
+  // past each tile cut: [from, to] of the stretch at the whole width
+  const whole = [];
+  for (const [p, q, from, to] of runs) {
+    for (const [cut, way, more] of [[q, 1, to - q], [p, -1, p - from]]) {
+      const c = sample(line, cut);
+      const off = [c.x, c.z].map((v) => Math.abs(v - TILE_SIZE * Math.round(v / TILE_SIZE)));
+      if (more <= 0.01 || Math.min(...off) > 0.5) continue; // no tile edge here
+      const slant = off[0] < off[1] ? Math.abs(c.tz / c.tx) : Math.abs(c.tx / c.tz);
+      const end = cut + way * Math.min(more, TONGUE.whole * Math.min(slant, 3) + 0.5);
+      whole.push([Math.min(cut, end), Math.max(cut, end)]);
+    }
+  }
+  const breaks = [e.ends[0], e.ends[1], ...whole.flat()];
+  for (let s = first + TONGUE.step; s < last; s += TONGUE.step) breaks.push(s);
+  const S = sectionsOf(line, first, last, [...breaks, ...runs.flatMap(([p, q]) => [p, q])]);
+  const lanes = e.lanes[0] * 8 + e.lanes[1], role = surfaceRole(e.flags);
+  for (let k = 0; k + 1 < S.length; k++) {
+    const m = (S[k] + S[k + 1]) / 2;
+    if (runs.some(([p, q]) => m > p && m < q)) continue; // the road itself is there
+    const q0 = sample(line, S[k]), q1 = sample(line, S[k + 1]);
+    // inside a junction: without paint, and lower, under the junction's own surface
+    const junction = m < e.ends[0] || m > e.ends[1], under = junction ? 2 * TONGUE.under : TONGUE.under;
+    // [x, z, y, offset, s] round the section
+    const corner = (q, off, s) => { const [x, z] = offsetPoint(q, off); return [x, z, q.y - under, off, s]; };
+    let poly = [corner(q0, -q0.hl, S[k]), corner(q0, q0.hr, S[k]), corner(q1, q1.hr, S[k + 1]), corner(q1, -q1.hl, S[k + 1])];
+    for (const [i, sign, min] of whole.some(([p, q]) => m > p && m < q) ? [] : sides) {
+      const out = [];
+      poly.forEach((p, n) => {
+        const r = poly[(n + poly.length - 1) % poly.length], d = sign * p[i] - min, was = sign * r[i] - min;
+        if ((d >= 0) !== (was >= 0)) out.push(r.map((v, j) => v + (p[j] - v) * (was / (was - d))));
+        if (d >= 0) out.push(p);
+      });
+      poly = out;
+    }
+    const info = [junction ? e.flags & ~LINES : e.flags, lanes, 0, 0];
+    const ids = poly.map(([x, z, y, off, s]) => ground.vert([x, y, z], [off, s, e.nom, role], info));
+    for (let n = 1; n + 1 < ids.length; n++) ground.tri(ids[0], ids[n], ids[n + 1], UP);
+  }
+}
 
 function* walkParts(ground, deck, w, covered, walled) {
   const line = w.line, first = line.s[0], last = line.s[line.n - 1];

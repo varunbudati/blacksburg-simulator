@@ -13,15 +13,19 @@ import { addTouch, createTouch } from './player/touch.js';
 import { buildAvatar } from './player/avatar.js';
 import { PROFILES, createScaler, pixelRatio, quality, resolveProfile } from './quality.js';
 import { loadWorld } from './world/store.js';
-import { resolveCircle } from './shared/collide.js';
 import { groundAt } from './shared/move.js';
 import { landmarkSkipIds, landmarksLayer } from './landmarks/index.js';
-import { TileStreamer } from './world/streamer.js';
+import { LEAD_S, TileStreamer } from './world/streamer.js';
 import { terrainLayer, groundPaintLayer, buildFloorDisc } from './world/terrain.js';
 import { buildingsLayer, buildingMaterial } from './world/buildings.js';
 import { treesLayer } from './world/trees.js';
 import { roadsLayer } from './world/roads.js';
+import { parkedLayer } from './world/parked.js';
+import { keepPoints } from './shared/parking.js';
+import { noCars, noParked } from './no-cars.js';
 import { roadMaterial } from './world/road-material.js';
+import { buildVehicle } from './world/vehicle-mesh.js';
+import { createVehicles, allowed, HINT, HINT_TOUCH } from './vehicles.js';
 import { makeProjector } from './shared/geo.js';
 import { installDebug } from './debug.js';
 import { indexOverview, paintOverview, townScale } from './ui/mapdata.js';
@@ -29,7 +33,7 @@ import { createMinimap } from './ui/minimap.js';
 import { createMapScreen } from './ui/mapscreen.js';
 import { PLACES, arrivalBlocked, arrivalPoint, listedPlaces, standingSpot } from './ui/places.js';
 import worldConfig from '../world.config.json';
-import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireChoice, setAreaLoading, wireCameraButton, setCameraButton, markChoice } from './ui/hud.js';
+import { showHud, showLoading, wireMapButton, setProgress, hideLoading, showError, toast, onStart, wireReload, wireCredits, wireChoice, setAreaLoading, wireCameraButton, setCameraButton, showCar, dropToast, markChoice } from './ui/hud.js';
 
 window.__mainRan = true; // from here on failures are handled below; index.html reports a script that never got this far
 
@@ -41,6 +45,12 @@ const STORAGE_KEY = 'blacksburg-simulator';
 const SETTLE_SIZE_MS = 300;                 // after a rotation, some browsers report the new size late
 const START = [0, 0];                       // x, z where the player first stands
 const CHUNK_LIMIT_MS = 25_000;              // how long the Realistic look's script may take to arrive
+const HINT_MS = 7000;                       // how long the line about the pickup stays
+const MY_PICKUP = { id: 'my-pickup', name: 'My pickup', mine: 'pickup' }; // a place of the player's own on the map
+const NO_LOOK = { lookYaw: 0, lookPitch: 0 };
+let hintTimer = 0; // the line about the pickup, while it waits for another to have been read
+// The pickup has been found, or the player is elsewhere: the line is neither shown nor still to come.
+const dropHint = () => { clearTimeout(hintTimer); dropToast(HINT); dropToast(HINT_TOUCH); };
 
 function storedChoice() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {}; } catch { return {}; }
@@ -169,9 +179,11 @@ async function main() {
   if (realistic) scene.add(realistic.blob.object);
 
   const wb = store.worldBounds;
+  let vehicles; // made below, after the player it carries
   const env = {
     heightAt: store.heightAt,
-    resolve: (x, z, r, y) => resolveCircle(x, z, r, store.wallsNear(x, z, y)), // y: a deck's parapet holds only its own height
+    // y: a deck's parapet holds only its own height, and a car only one who is level with it
+    resolve: (x, z, r, y, fromX, fromZ) => vehicles.resolve(x, z, r, y, fromX, fromZ),
     inside: store.inside,
     wallsNear: store.wallsNear,
     surfaces: store.surfacesNear,
@@ -180,6 +192,25 @@ async function main() {
   };
   const faceYaw = Math.atan2(BURRUSS.x, -BURRUSS.z); // viewYaw 0 looks north; this turns toward Burruss Hall
   const player = createPlayer({ env, x: START[0], z: START[1], faceYaw });
+  // a touch screen on which no key has been pressed has no keys to get into a car with
+  const hasKeys = () => input.keyed || !matchMedia('(pointer: coarse)').matches;
+  // Where the cars cannot be made, the page starts without them.
+  let carMeshes = [];
+  try {
+    vehicles = createVehicles({ store, config: worldConfig, player, say: toast, hasKeys, release: () => input.release() });
+    carMeshes = vehicles.cars.map(({ kind }) => buildVehicle(kind, palette, realistic?.avatarMaterial));
+  } catch (e) {
+    console.warn(`driving is not available: ${e.message}`);
+    vehicles = noCars(store);
+  }
+  for (const mesh of carMeshes) scene.add(mesh.object);
+  const drawCars = dt => {
+    for (let i = 0; i < carMeshes.length; i++) {
+      const car = vehicles.drawn(i);
+      carMeshes[i].object.visible = vehicles.shown(car.kind);
+      carMeshes[i].update(car, dt, vehicles.wheelAngle(car, dt));
+    }
+  };
   let lastFailToast = -Infinity, atEdge = false, holding = false;
   const trees = realistic ? realistic.trees : treesLayer(store.heightAt, worldConfig.treeCap?.full);
   const landmarks = landmarksLayer({
@@ -194,12 +225,26 @@ async function main() {
   const buildings = realistic ? realistic.layer(landmarkSkipIds()) : buildingsLayer(landmarkSkipIds(), store.heightAt);
   // after the landmarks: both add to what can be walked on
   const roads = roadsLayer({ heightAt: store.heightAt, material: realistic?.roadMaterial ?? roadMaterial(palette), dirty: realistic?.shadowDirty });
+  const projector = makeProjector(worldConfig);
+  let parkedCars;
+  try {
+    parkedCars = parkedLayer({
+      store, palette, cap: profile.parkedCars, tileCap: profile.parkedPerTile, own: () => vehicles.cars,
+      areas: { noDrive: worldConfig.noDrive, plain: worldConfig.plainGround, keep: keepPoints(worldConfig, PLACES, projector) },
+    });
+  } catch (e) {
+    console.warn(`parked cars are not available: ${e.message}`);
+    parkedCars = noParked();
+  }
+  scene.add(parkedCars.object);
+  // parked cars last: they read the walls, floors and road surfaces of the layers before them
   const streamer = new TileStreamer({
-    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(texture => renderer.initTexture(texture)), buildings, trees, landmarks, roads],
+    store, scene, quality, layers: [terrainLayer(store), realistic ? realistic.ground : groundPaintLayer(texture => renderer.initTexture(texture)), buildings, trees, landmarks, roads, parkedCars],
     needs: realistic?.needs, onCentre: realistic?.onCentre,
     onTileReady: tileData => {
       realistic?.tileReady(tileData);
-      player.refit(); player.recover(); // the ground, and the walls, under the player may have changed
+      // the ground, and the walls, under a walker may have changed; a car looks after itself
+      if (!vehicles.active) { player.refit(); player.recover(); }
     },
     onTileFailed: (key, error) => {
       if (error && !booted && failStart(error)) return;
@@ -208,7 +253,6 @@ async function main() {
       toast("Part of the map couldn't load, so the ground there is simplified. Trying again soon.", 6000);
     },
   });
-  const projector = makeProjector(worldConfig);
   const input = createInput(canvas, { onNotice: toast });
   const touch = createTouch(canvas, document.getElementById('touch'));
   wireCameraButton(() => input.requestToggleCamera());
@@ -227,35 +271,52 @@ async function main() {
   const minimapCanvas = document.getElementById('minimap');
   const minimap = createMinimap(minimapCanvas, palette, store.worldBounds);
   let overviewPart = null, nearPicture; // the overview's index, and the canvas round the player
+  const carMarks = []; // the cars the player is not in
   const drawMinimap = () => {
     const { x, z } = player.state;
+    carMarks.length = 0;
+    for (const car of vehicles.cars) if (car !== vehicles.active) carMarks.push(car);
     if (overviewPart && minimap.needs(x, z)) {
       const area = minimap.around(x, z);
       nearPicture = paintOverview(overviewPart(area), palette, profile.mapPx, area, nearPicture);
       minimap.setPicture(nearPicture, area);
     }
-    minimap.draw(x, z, player.view.yaw);
+    minimap.draw(x, z, player.view.yaw, carMarks);
   };
   const isBlocked = arrivalBlocked(store);
 
   // Jump to a place. A second jump asked for while one is under way is ignored.
   const travel = place => {
     if (travelling) return travelling;
+    const driven = vehicles.active?.kind; // that car is brought to the arrival
+    const failed = () => toast(`Couldn't load ${place.name}. Try again in a moment.`, 6000);
     const go = async () => {
-      const [px, pz] = projector.toWorld(place.lat, place.lon);
+      const parked = place.mine && vehicles.car(place.mine);
+      const [px, pz] = parked ? [parked.x, parked.z] : projector.toWorld(place.lat, place.lon);
       await streamer.ensureNear(px, pz);
-      // A landmark says where it is best seen from; every other place is worked out from the map.
-      const spot = (place.landmark && landmarks.spawn(place.landmark, { aspect: camera.aspect })) || arrivalPoint(place, projector, isBlocked);
-      const { x, z, yaw } = standingSpot(store, spot); // out of car lanes, from under decks, off kerbs
-      // Without the tiles there are no walls to stand clear of, so the player stays put.
-      if (streamer.tileState(px, pz) === 'failed' || streamer.tileState(x, z) === 'failed') {
-        toast(`Couldn't load ${place.name}. Try again in a moment.`, 6000);
-        return;
+      let x, z, yaw;
+      if (parked) {
+        // beside the car, at its height, and facing it
+        if (streamer.tileState(px, pz) === 'failed') return failed();
+        vehicles.dismount();
+        let y;
+        ({ x, y, z, yaw } = vehicles.beside(place.mine));
+        player.place(x, z, yaw, y);
+      } else {
+        // A landmark says where it is best seen from; every other place is worked out from the map.
+        const spot = (place.landmark && landmarks.spawn(place.landmark, { aspect: camera.aspect })) || arrivalPoint(place, projector, isBlocked);
+        ({ x, z, yaw } = standingSpot(store, spot)); // out of car lanes, from under decks, off kerbs
+        // Without the tiles there are no walls to stand clear of, so the player stays put.
+        if (streamer.tileState(px, pz) === 'failed' || streamer.tileState(x, z) === 'failed') return failed();
+        vehicles.dismount();
+        player.place(x, z, yaw);
+        player.recover();
       }
-      player.place(x, z, yaw);
-      player.recover();
+      parkedCars.keepClear(player.state.x, player.state.z);
+      dropHint(); // the pickup is no longer behind the player
       setFogBase(store.heightAt(x, z));
       player.setView(yaw, 0);
+      if (driven && driven !== place.mine) vehicles.bring(driven, player.state.x, player.state.z, yaw);
       await realistic?.settled();
     };
     travelling = go().finally(() => {
@@ -275,6 +336,7 @@ async function main() {
 
   const mapscreen = createMapScreen({
     places: listedPlaces(PLACES, projector, store.worldBounds), projector, bounds: store.worldBounds, palette,
+    mine: MY_PICKUP, showMine: () => vehicles.cars.length > 0,
     whereAmI: () => ({ x: player.state.x, z: player.state.z, yaw: player.view.yaw }),
     choose: (place, byMouse) => {
       if (travelling) return;
@@ -294,8 +356,15 @@ async function main() {
   });
   wireMapButton(() => input.requestToggleMap());
 
-  // Not awaited: the game starts without the map picture, and goes on without it if it cannot be had.
-  store.fetchOverview().then(overview => {
+  // Not awaited: the game starts without the map picture or the far roads, and goes on without them if they cannot be had.
+  // Each file is asked for once. The road graph says how wide a far road is and how high its bridges are.
+  const overviewP = store.fetchOverview();
+  const roadsP = store.fetchRoads();
+  roadsP.catch(e => console.warn(`the road graph is not available: ${e.message}`));
+  Promise.all([overviewP, roadsP.catch(() => null)])
+    .then(([overview, graph]) => streamer.setRoads(overview, graph))
+    .catch(e => console.warn(`the far roads are not available: ${e.message}`));
+  overviewP.then(overview => {
     overviewPart = indexOverview(overview);
     drawMinimap();
     updateHud();
@@ -317,7 +386,7 @@ async function main() {
   addEventListener('orientationchange', () => { resize(); setTimeout(resize, SETTLE_SIZE_MS); });
   resize();
 
-  const camDeps = cameraDeps(store, player);
+  const camDeps = cameraDeps(store, player, () => vehicles.cars);
   const switchView = () => { setCameraButton(rig.mode); avatar.object.visible = rig.mode === 'third'; };
   // Every press of V or the button flips the view (even two on consecutive frames); a held debug flag flips it once.
   const switchViews = (presses, held) => {
@@ -327,37 +396,76 @@ async function main() {
     if (flipped) switchView();
   };
   // `force`: with the shadows as they are at this moment, for pictures that are kept
+  let carView = false; // the camera has a car's field of view
+  // a short screen with the car's buttons on it, as a phone held sideways (the rule in index.html)
+  const shortScreen = matchMedia('(max-height: 500px)');
+  const short = () => shortScreen.matches && document.body.classList.contains('driving-touch');
   const render = (force = false) => {
-    avatar.object.visible = rig.mode === 'third'; // in first person the camera is inside the head
+    const car = vehicles.active;
+    avatar.object.visible = !car && rig.mode === 'third'; // in first person the camera is inside the head
     avatar.update(player.state);
-    updateCamera(camera, player.state, player.view, camDeps, rig.mode);
+    if (car) {
+      const p = vehicles.pose ?? vehicles.view(NO_LOOK, rig.mode, camera.aspect, 0, short());
+      camera.position.set(p.x, p.y, p.z);
+      camera.lookAt(p.px, p.py, p.pz);
+      if (camera.fov !== p.fov) { camera.fov = p.fov; camera.updateProjectionMatrix(); }
+      carView = true;
+    } else {
+      if (carView) { carView = false; resizeCamera(camera, innerWidth || 1280, innerHeight || 720); }
+      updateCamera(camera, player.state, player.view, camDeps, rig.mode);
+    }
     sky.update(camera.position);
+    parkedCars.update(player.state.x, player.state.z);
     trees.follow?.(player.state.x, player.state.z); // Classic's; the Realistic trees follow in realistic.frame
     if (realistic) {
       realistic.blob.object.visible = avatar.object.visible;
-      realistic.frame(player.state, camera, streamer.busy(), force);
+      realistic.frame(player.state, camera, streamer.busy(), force, car && rig.mode === 'third' ? car : null);
     }
     renderer.render(scene, camera);
   };
+  // In a car the tiles are chosen round the place it will be in LEAD_S seconds.
+  const streamAhead = () => {
+    const { x, z } = player.state, car = vehicles.active;
+    if (!car) return streamer.update(x, z);
+    const fx = Math.sin(car.yaw), fz = -Math.cos(car.yaw); // forward; (-fz, fx) is to the right
+    streamer.update(x, z, x + LEAD_S * (fx * car.u - fz * car.w), z + LEAD_S * (fz * car.u + fx * car.w));
+  };
   const update = dt => {
     const s = player.state;
-    streamer.update(s.x, s.z);
-    const base = addTouch(input.read(), touch.read());
+    if (!vehicles.active) streamer.update(s.x, s.z);
+    const base = addTouch(input.read(dt), touch.read());
     if (base.openMap && started && mapAllowed()) mapscreen.toggle();
     const intent = mergeIntent(base, override);
     if (held()) { intent.moveX = 0; intent.moveZ = 0; intent.run = false; intent.lookYaw = 0; intent.lookPitch = 0; }
-    switchViews(base.toggleCount, override && override.toggleCamera);
-    const wants = intent.moveX !== 0 || intent.moveZ !== 0;
     // The ground under the player is still arriving: say so, and hold movement.
     const loading = !travelling && streamer.tileState(s.x, s.z) === 'loading'; // a jump has its own loading screen
+    const hold = !document.getElementById('error').hidden ? 'error' : travelling ? 'travel' : mapscreen.isOpen() ? 'map' : loading ? 'loading' : null;
+    const mode = vehicles.mode;
+    switchViews(allowed(mode, hold).view ? base.toggleCount : 0, override && override.toggleCamera);
+    vehicles.frame(intent, dt, hold);
+    input.setDriving(!!vehicles.active);
+    // no key that walked drives, and none that drove walks
+    if (vehicles.mode !== mode) { intent.moveX = 0; intent.moveZ = 0; intent.run = false; }
+    if (vehicles.active) dropHint(); // the pickup has been found
+    const wants = intent.moveX !== 0 || intent.moveZ !== 0;
     if (loading) { intent.moveX = 0; intent.moveZ = 0; }
-    if (loading !== holding) { holding = loading; setAreaLoading(loading); }
-    player.update(intent, dt);
-    const p = player.state, b = env.worldBounds;
-    updateFogBase(store.heightAt(p.x, p.z), dt);
-    const edge = wants && (p.x <= b.minX || p.x >= b.maxX || p.z <= b.minZ || p.z >= b.maxZ);
-    if (edge && !atEdge) toast('This is the edge of the map for now.');
-    atEdge = edge;
+    const waiting = loading || vehicles.waiting;
+    if (waiting !== holding) { holding = waiting; setAreaLoading(waiting); }
+    if (vehicles.active) {
+      streamAhead(); // the car has moved: the player with it
+      vehicles.view(intent, rig.mode, camera.aspect, dt, short());
+      atEdge = false;
+    } else {
+      player.update(intent, dt);
+      const p = player.state, b = env.worldBounds;
+      const edge = wants && (p.x <= b.minX || p.x >= b.maxX || p.z <= b.minZ || p.z >= b.maxZ);
+      if (edge && !atEdge) toast('This is the edge of the map for now.');
+      atEdge = edge;
+    }
+    updateFogBase(store.heightAt(player.state.x, player.state.z), dt);
+    drawCars(dt);
+    showCar(vehicles.prompt, vehicles.mph);
+    touch.show(hold === 'error' ? null : vehicles.mode, vehicles.atCar); // the car's controls for fingers
   };
 
   let paused = false, drawing = true, last = performance.now(), frames = 0;
@@ -369,6 +477,8 @@ async function main() {
     else {
       streamer.update(player.state.x, player.state.z);
       switchViews(input.read().toggleCount); // V and the button work behind the start panel too
+      vehicles.frame(null, dt, 'unstarted'); // the cars come to stand as their ground arrives
+      drawCars(dt);
     }
     // This frame's length was spent on what was going on last frame, and maybe on tile work started since.
     const busy = streamer.busy();
@@ -402,6 +512,7 @@ async function main() {
       return rec ? rec.gaps.map(g => ({ ax: g.ax, az: g.az, bx: g.bx, bz: g.bz, w: g.w })) : null;
     },
     tileLod: key => streamer.tileLod(key),
+    parked: () => parkedCars.count(),
     landmarks: () => landmarks.list(),
     topAt: (x, z) => {
       const meshes = [];
@@ -410,6 +521,9 @@ async function main() {
       const hit = new THREE.Raycaster(new THREE.Vector3(x, 500, z), new THREE.Vector3(0, -1, 0)).intersectObjects(meshes, false)[0];
       return hit ? hit.point.y : null;
     },
+    car: () => vehicles.info(),
+    putCar: (kind, x, z, yaw, fromY) => vehicles.put(kind, x, z, yaw, fromY),
+    enter: kind => vehicles.enter(kind),
     teleport: async (x, z) => {
       if (typeof x === 'string') {
         const place = PLACES.find(p => p.id === x);
@@ -419,8 +533,11 @@ async function main() {
       const b = env.worldBounds;
       x = Math.min(Math.max(x, b.minX), b.maxX); z = Math.min(Math.max(z, b.minZ), b.maxZ);
       await streamer.ensureNear(x, z);
+      vehicles.dismount();
+      dropHint();
       player.place(x, z);
       player.recover();
+      parkedCars.keepClear(player.state.x, player.state.z);
       setFogBase(store.heightAt(x, z));
     },
     state: () => ({ ...player.state, viewYaw: player.view.yaw, viewPitch: player.view.pitch, fov: camera.fov, mode: rig.mode, avatarVisible: avatar.object.visible, camera: camera.position.toArray(), swing: avatar.swing() }),
@@ -429,6 +546,7 @@ async function main() {
     setIntent: partial => { override = partial ? { ...override, ...partial } : null; },
     look: (yaw, pitch) => player.setView(yaw, pitch),
     choice: () => ({ style: choice.style, quality: choice.quality, profile: profileName }),
+    // draw false: many short runs of a driven test cost no frames
     step: (n, draw = true) => {
       paused = true;
       try {
@@ -438,10 +556,17 @@ async function main() {
     },
   });
 
+  const hint = () => {
+    const text = vehicles.hint();
+    if (text) toast(text, HINT_MS);
+  };
+  let notice = null; // what there is to say about the look this start has
   onStart(byTouch => {
     started = true;
     updateHud();
     input.enable({ lock: !byTouch });
+    // after the word about the look, when there is one to read
+    if (notice) hintTimer = setTimeout(hint, 8000); else hint();
   });
   setFogBase(store.heightAt(player.state.x, player.state.z));
   setProgress(0.6, 'Building the ground');
@@ -449,13 +574,16 @@ async function main() {
   // The start, now that its roads are here: on top of them, and not in a car lane or against a kerb.
   const first = standingSpot(store, { x: player.state.x, z: player.state.z, yaw: faceYaw });
   player.place(first.x, first.z);
+  parkedCars.keepClear(first.x, first.z);
   await realistic?.settled();
+  vehicles.frame(null, 0, 'unstarted');
+  drawCars(0);
   render(true);
   hideLoading();
   booted = true;
   updateHud();
   start.ready();
-  const notice = materialsFailed ? 'The materials could not be loaded, so this is the Classic look.' : start.message(autoProfile, choice.quality);
+  notice = materialsFailed ? 'The materials could not be loaded, so this is the Classic look.' : start.message(autoProfile, choice.quality);
   if (notice) toast(notice, 8000);
   finish();
 }

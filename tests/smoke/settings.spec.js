@@ -30,7 +30,7 @@ async function choose(page, name) {
 }
 
 // Without a graphics card a frame is slow, and every test here waits for some.
-test.describe.configure({ timeout: 180_000 });
+test.describe.configure({ timeout: 300_000 });
 
 // These tests begin in Classic. A machine with a graphics card would open in Realistic, so it says it draws in software,
 // as CI does; first-look.spec.js tries the other side.

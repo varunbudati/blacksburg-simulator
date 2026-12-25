@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cameraDeps } from '../../src/player/camera-deps.js';
+import { CARS } from '../../src/shared/drive.js';
 
 // Some walls are looked over only from a player's height (a parapet from its own deck, not from below it).
 test('the camera asks the store about walls with the height the player stands at', () => {
@@ -40,4 +41,14 @@ test('the camera asks for ceilings with the height the player stands at', () => 
   const player = { state: { y: 4 } };
   cameraDeps(store, player).ceilingAt(0, 0);
   assert.deepEqual(asked, [4]);
+});
+
+// The camera takes account of the parked cars and the player's own, those that are about level with him.
+test('the camera is told of the cars near the player at his height', () => {
+  const parked = [{ x: 1, z: 2, y: 0, yaw: 0, halfLength: 2, halfWidth: 0.9, roof: 1.5 }, { x: 1, z: 2, y: 6, yaw: 0, halfLength: 2, halfWidth: 0.9, roof: 7.5 }];
+  const store = { parkedWithin: (x, z, reach, out) => { out.push(...parked); return out; } };
+  const own = () => [{ kind: 'pickup', x: 3, y: 0, z: 4, yaw: 1 }, { kind: 'small', x: 3, y: 9, z: 4, yaw: 1 }];
+  const cars = cameraDeps(store, { state: { y: 0 } }, own).cars(0, 0);
+  assert.deepEqual(cars.map((c) => c.roof), [1.5, CARS.pickup.height]);
+  assert.deepEqual([cars[1].x, cars[1].z, cars[1].halfLength, cars[1].halfWidth], [3, 4, CARS.pickup.length / 2, CARS.pickup.width / 2]);
 });

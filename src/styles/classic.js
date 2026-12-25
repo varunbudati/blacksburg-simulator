@@ -22,6 +22,12 @@ export default {
     trunk: '#6e5a46', leaf: ['#7fae55', '#6d9c4c', '#93b85c'], leafWarm: ['#d9822b', '#b9472f'], needle: '#4d7a52',
     // sky
     skyTop: '#5f9fe0', skyMid: '#9cc7ec', horizon: '#d6e4ea', horizonSun: '#f3e6c8', sun: '#fff1cf',
+    // the two cars: their paint (neither orange nor maroon), their parts and lamps, and the shade painted under them
+    pickupPaint: '#386690', smallPaint: '#a3c4ae',
+    carTrim: '#33373c', tyre: '#232528', rim: '#c3c8cc', carGlass: '#5d7a8c', carCabin: '#50545b', carSeat: '#857d72',
+    lampHead: '#f2efdc', lampTail: '#a3242a', lampBrake: '#ff4636', lampReverse: '#f4f6f0', carShade: '#14161a',
+    // the paint of parked cars: white, grey, black, silver, blue and red, in the order shared/parking.js draws them
+    parkedPaint: ['#e6e7e3', '#8d9398', '#2a2d31', '#bcc2c7', '#2f578a', '#a63a32'],
     // character and interface only
     // the hand-built library, Squires and stadium: red brick, bare metal, goalpost yellow
     redBrick: '#9a5540', metal: '#b4b8bc', gold: '#d8b23a',

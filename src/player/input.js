@@ -1,23 +1,39 @@
-// input.js: keyboard and mouse to an Intent { moveX, moveZ, run, lookYaw, lookPitch, toggleCamera, openMap }.
+// input.js: keyboard and mouse to an Intent { moveX, moveZ, run, lookYaw, lookPitch, toggleCamera, openMap, handbrake,
+// useCount, resetCount }.
 // WASD and the arrow keys walk, Shift runs, V switches between first and third person, M opens and closes the map. Mouse movement looks around at 0.0025 radians per pixel while the pointer
 // is captured. While the pointer is not captured, dragging looks instead, and each click tries to capture it again.
+// E gets in or out of a car, R puts it back on the road and Space is its handbrake. A game controller (gamepad.js) adds
+// to all of it but the map.
+import { createGamepad } from './gamepad.js';
+import { addTouch } from './touch.js';
 
 const LOOK_SPEED = 0.0025;
 const FORWARD = ['KeyW', 'ArrowUp'], BACK = ['KeyS', 'ArrowDown'], LEFT = ['KeyA', 'ArrowLeft'], RIGHT = ['KeyD', 'ArrowRight'];
 const MOVEMENT_KEYS = new Set([...FORWARD, ...BACK, ...LEFT, ...RIGHT]);
 
-export function createInput(canvas, { onNotice = () => {} } = {}) {
+export function createInput(canvas, { onNotice = () => {}, pads } = {}) {
+  const gamepad = createGamepad({ pads });
   const down = new Set();
   let lookYaw = 0, lookPitch = 0;
   let enabled = false, dragging = false, noticed = false, toggles = 0;
   let maps = 0, blocked = false, quiet = false; // blocked: the map is up, so only M counts
+  let uses = 0, resets = 0, driving = false, keyed = false;
   const locked = () => document.pointerLockElement === canvas;
+  // a button of the error panel is pressed by Space, in a car as on foot
+  const ofPanel = (e) => !!e.target?.closest?.('#error');
 
   addEventListener('keydown', e => {
+    keyed = true;
     const plain = !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey;
     if (e.code === 'KeyM' && plain) maps++; // M: the map
     if (blocked) return;
     if (e.code === 'KeyV' && plain) toggles++; // V: switch view
+    if (e.code === 'KeyE' && plain) uses++;    // E: get in or out
+    if (e.code === 'KeyR' && plain) resets++;  // R: back to the road
+    if (e.code === 'Space') {
+      if (!e.repeat) down.add('Space');
+      if (driving && enabled && !ofPanel(e)) e.preventDefault(); // it would press the focused button, or scroll
+    }
     // A key counts from its press: the repeats of one that was let go (by the map, or by leaving the window) do not.
     const name = e.code === 'ShiftLeft' || e.code === 'ShiftRight' ? 'Shift' : MOVEMENT_KEYS.has(e.code) ? e.code : null;
     if (!name) return;
@@ -26,9 +42,10 @@ export function createInput(canvas, { onNotice = () => {} } = {}) {
   });
   addEventListener('keyup', e => {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') down.delete('Shift');
+    if (e.code === 'Space' && driving && enabled && !blocked && !ofPanel(e)) e.preventDefault(); // a button is pressed as the key comes up
     down.delete(e.code);
   });
-  addEventListener('blur', () => down.clear());
+  addEventListener('blur', () => { down.clear(); gamepad.release(); });
 
   const look = (dx, dy) => { lookYaw += dx * LOOK_SPEED; lookPitch -= dy * LOOK_SPEED; };
 
@@ -78,20 +95,36 @@ export function createInput(canvas, { onNotice = () => {} } = {}) {
     requestToggleMap() { maps++; },
     // While blocked, held keys and drags are let go and do nothing; they count again from the next press.
     setBlocked(on) {
-      if (on && !blocked) { down.clear(); dragging = false; lookYaw = 0; lookPitch = 0; }
+      if (on && !blocked) { down.clear(); dragging = false; lookYaw = 0; lookPitch = 0; uses = 0; resets = 0; }
       blocked = on;
+      if (on) gamepad.release();
     },
     // Try to capture the pointer again after the map, without a message if the browser refuses.
     relock() { requestLock(true); },
+    // In a car, Space is the handbrake and nothing else.
+    setDriving(on) { driving = on; },
+    // Let every held key go, and drop what has not been read: each counts again from its next press.
+    release() { down.clear(); uses = 0; resets = 0; gamepad.release(); },
+    // Whether a key has ever been pressed: the sign of a keyboard on a touch screen.
+    get keyed() { return keyed; },
     // Turn input on (after the start overlay) and, unless it was started by touch, try to capture the pointer.
     enable({ lock = true } = {}) { enabled = true; if (lock) requestLock(); },
-    // The intent for this frame. The look amounts are consumed.
-    read() {
+    // The intent for this frame, `dt` seconds after the last. The look amounts are consumed.
+    read(dt) {
       const intent = {
         moveX: axis(RIGHT, LEFT), moveZ: axis(FORWARD, BACK), run: down.has('Shift'),
         lookYaw, lookPitch, toggleCamera: toggles > 0, toggleCount: toggles, openMap: maps > 0,
+        handbrake: down.has('Space'), useCount: uses, resetCount: resets,
       };
-      lookYaw = 0; lookPitch = 0; toggles = 0; maps = 0;
+      lookYaw = 0; lookPitch = 0; toggles = 0; maps = 0; uses = 0; resets = 0;
+      // read while blocked too, so that a button held through the map is not a new press after it
+      if (blocked) gamepad.release();
+      const pad = gamepad.read(driving, dt);
+      if (pad && !blocked) {
+        if (!enabled) { pad.lookYaw = 0; pad.lookPitch = 0; }
+        pad.driving = driving;
+        addTouch(intent, pad);
+      }
       return intent;
     },
   };

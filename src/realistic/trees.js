@@ -16,6 +16,7 @@ const SHAPES = 5, LEVELS = 3;
 const REFILL = 2;                       // m the camera moves before the trees are sorted into their levels again
 const CUT = 0.42, THICKEN = 0.24;       // where a leaf's edge is cut, and how much the alpha is raised per mipmap level
 const FAR_AWAY = 1e9;
+const SEE = 3, SHORT = 1.5;             // m: how wide a way through the crowns is kept to a car, and where short of it it ends
 
 // The picture's alpha where this pixel sees it. Small mipmaps average holes and leaves together, so a far crown would
 // thin out: the alpha is raised with the level, up to the fourth, where a card is a few pixels and more would close it.
@@ -60,8 +61,14 @@ const fragmentShader = /* glsl */`
 varying vec3 vCol, vN, vWorld;
 varying float vAo, vLeaf;
 varying vec2 vBand;
+uniform vec4 uSee;                      // a point to be seen through the trees, and how wide a way to it is kept clear
 ${LEAF_ALPHA}
 void main() {
+  if (uSee.w > 0.0) { // nothing of a tree is drawn between the camera and that point
+    vec3 to = uSee.xyz - cameraPosition, at = vWorld - cameraPosition;
+    float far = length(to), along = dot(at, to) / far;
+    if (along < far - ${SHORT.toFixed(1)} && length(at - to * (max(along, 0.0) / far)) < uSee.w) discard;
+  }
   vec4 texel = texture(uMap, vUv, -0.5);
   // bark is solid, whatever the picture's alpha says
   float a = mix(1.0, leafAlpha(texel.a), step(0.5, vLeaf));
@@ -110,14 +117,14 @@ void main() {
 
 // Smooth has no multisampling: leaves are cut hard there. Detailed turns the alpha into how many samples are covered;
 // the canvas has an alpha channel, so the samples' own alpha is left as it is, or the page would show through.
-function leafMaterial(atlas, detail, band) {
+function leafMaterial(atlas, detail, band, see) {
   return rlMaterial({
     side: THREE.DoubleSide,
     ...(detail ? {
       alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor,
       blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, defines: { COVERAGE: 1 },
     } : {}),
-    uniforms: { uMap: { value: atlas }, uBark: { value: new THREE.Color(style.foliage.bark) }, uBand: { value: new THREE.Vector2(...band) } },
+    uniforms: { uMap: { value: atlas }, uBark: { value: new THREE.Color(style.foliage.bark) }, uBand: { value: new THREE.Vector2(...band) }, uSee: see },
     vertexShader,
     fragmentShader, // cut hard, cover is 1 wherever anything is left to draw
   });
@@ -219,12 +226,13 @@ function plant(tileData, heightAt) {
   return tile;
 }
 
-// { layer (the streamer's, with count()), show(key), update(camPos) -> true when the meshes were refilled, cast(inBox) }
+// { layer (the streamer's, with count()), seeTo(car), show(key), update(camPos) -> true when the meshes were refilled, cast(inBox) }
 export function realTrees({ scene, atlas, heightAt, profileName }) {
   const detail = profileName === 'smooth' ? 0 : 1;
   const [near, far] = LOD[profileName];
   const bands = [[-FAR_AWAY, near], [near, far], [far, FAR_AWAY]];
-  const materials = bands.map(band => leafMaterial(atlas, detail, band));
+  const see = { value: new THREE.Vector4() }; // uSee, one for all levels
+  const materials = bands.map(band => leafMaterial(atlas, detail, band, see));
   const depth = depthMaterial(atlas);
   const casterLevel = detail ? 1 : 2;
   const views = [], casters = [];
@@ -266,6 +274,11 @@ export function realTrees({ scene, atlas, heightAt, profileName }) {
       },
       dispose: object => remove(object.userData.key),
       count: () => total,
+    },
+    // The car that is looked at from behind (crowns between it and the camera are not drawn), or null.
+    seeTo(car) {
+      if (car) see.value.set(car.x, car.y + 1, car.z, SEE);
+      else see.value.w = 0;
     },
     // a built tile has joined the scene
     show(key) {

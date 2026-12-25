@@ -3,13 +3,34 @@
 An open, community-built 3D simulator of Blacksburg, Virginia and the Virginia Tech campus that runs in the browser.
 It starts with campus and grows to cover the whole town. Walk the Drillfield, head down Main Street, and add the Hokie traditions you care about.
 
-> **Status:** All of Blacksburg can be walked at https://varunbudati.github.io/blacksburg-simulator/ on a computer or a phone: every street, hill and building inside the town limits and 300 m past them. Burruss Hall, the War Memorial, Lane Stadium, Torgersen Bridge, Newman Library and Squires Student Center are modelled by hand; the other buildings are generated from map data, with heights and roof shapes from a public laser scan and the Town of Blacksburg's building list. The streets have lanes, junctions, road markings and bridges, and kerbed sidewalks beside many of them. 
+> **Status:** All of Blacksburg can be walked, and its roads driven, at https://varunbudati.github.io/blacksburg-simulator/ on a computer or a phone: every street, hill and building inside the town limits and 300 m past them. Burruss Hall, the War Memorial, Lane Stadium, Torgersen Bridge, Newman Library and Squires Student Center are modelled by hand; the other buildings are generated from map data, with heights and roof shapes from a public laser scan and the Town of Blacksburg's building list. The streets have lanes, junctions, road markings and bridges, and kerbed sidewalks beside many of them. 
 >
 > There are two looks. Realistic has an afternoon sun that casts shadows, textured ground, leafy trees, a clouded sky, materials, windows, doors and porches on the generated buildings, and more detail on the hand-built places. Classic is plainer and lighter to run. A computer or phone that can run Realistic starts in it; others start in Classic, and so does one where Realistic has crashed or was slow. The start screen switches between the two and remembers your choice. In Realistic the details of the generated buildings are chosen by rule rather than surveyed, and the wooded hills on the horizon are invented scenery.
 >
 > Ideas, issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > Unofficial fan project. Not affiliated with or endorsed by Virginia Tech.
+
+## Driving
+
+Two cars are parked on campus and downtown: a pickup on Drillfield Drive, behind you when you start, and a small car on College Avenue. Walk up to one and press E (on a touch screen, tap Enter). A dot on the minimap marks each, and "My pickup" on the map screen takes you to the pickup. Parked cars stand along some streets and in car parks; they are solid but cannot be driven.
+
+| Key | In a car |
+|---|---|
+| W or up | drive |
+| S or down | brake, then reverse |
+| A and D, or left and right | steer |
+| Space | handbrake |
+| E | get out (a rolling car is braked to a stop first) |
+| R | back to the road |
+| V | the view from behind, or from the driver's seat |
+| M | the map; choosing a place takes you there on foot, and your car to a road nearby |
+
+On a touch screen the left thumb steers, and Gas, Brake and Hand brake are under the right. Brake also reverses once stopped. Exit, Camera, Reset and Map are at the top.
+
+With a game controller (standard layout): the left stick steers, RT is gas, LT brakes and reverses, A is the handbrake, Y gets in or out, Back goes to the road and X changes the view. On foot the left stick walks and the right stick looks. The map is opened by keyboard, mouse or touch.
+
+Cars are slower off the road, and stop at buildings, trees, other cars, water, steep banks and ground kept for walking, such as the Drillfield lawn. They cannot enter the stadium. Nothing in a car breaks. Along a street, a car that meets the edge of ground kept for walking at a slant is turned along it and rolls on; only one that heads straight at it is stopped. One stretch of Drillfield Drive passes in front of Burruss Hall and stays open to cars.
 
 ## Goals
 
@@ -20,7 +41,7 @@ It starts with campus and grows to cover the whole town. Walk the Drillfield, he
 
 ## The area and what is not exact
 
-The detailed map is 1,078 square tiles of 256 m: every tile within 300 m of the town boundary. They hold about 11,200 buildings, about 10,400 of them with a roof shape from the laser scan. The hills go on for at least 2 km past the rectangle that holds them, as land only. The website is about 31 MB, of which a first visit loads about 8 MB; the rest arrives as you go.
+The detailed map is 1,078 square tiles of 256 m: every tile within 300 m of the town boundary. They hold about 11,200 buildings, about 10,400 of them with a roof shape from the laser scan. The hills go on for at least 2 km past the rectangle that holds them, as land only. The website is about 32 MB, of which a first visit loads about 8 MB; the rest arrives as you go.
 
 It is a model made from public data, not a survey:
 
@@ -63,5 +84,5 @@ AI tools helped with research and project setup. All contributions are reviewed 
 ## License
 
 Code is released under the [MIT License](LICENSE). Map data © OpenStreetMap contributors, available under the
-[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/trees.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json`, `tests/fixtures/roads/` and `tests/unit/records/`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Virginia Tech names, logos and marks belong to
+[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/trees.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json`, `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json), `tests/unit/records/` and the outlines in `world.config.json`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Virginia Tech names, logos and marks belong to
 Virginia Tech and are not covered by this license.

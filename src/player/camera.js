@@ -5,7 +5,7 @@ import { MOVE } from '../shared/move.js';
 import { pointInRing } from '../shared/poly.js';
 
 // FAR reaches the ridge beyond the land from any corner of the town, some 21 km: nearer, the horizon is cut away.
-export const CAMERA = { DISTANCE: 4.5, FOV_LANDSCAPE: 55, FOV_PORTRAIT: 72, NEAR: 0.15, WALL_GAP: 0.3, FAR: 24000, MIN_CLEARANCE: 0.3, HIT_GAP: 0.2, LOW_EASE: 1.5 };
+export const CAMERA = { DISTANCE: 4.5, FOV_LANDSCAPE: 55, FOV_PORTRAIT: 72, NEAR: 0.15, WALL_GAP: 0.3, FAR: 24000, MIN_CLEARANCE: 0.3, HIT_GAP: 0.2, LOW_EASE: 1.5, CAR_NEAR: 1.6, CAR_TOP: 3.8 };
 
 export function createCamera() {
   return new THREE.PerspectiveCamera(CAMERA.FOV_LANDSCAPE, 1, CAMERA.NEAR, CAMERA.FAR);
@@ -66,10 +66,48 @@ function overLowWalls(walls, y, ceil, px, pz, x, z) {
   return lifted;
 }
 
+// ---- Cars ----------------------------------------------------------------------------------------------------------------
+// A car { x, z, yaw, halfLength, halfWidth, roof (world y) } in the boom's way is come in front of. With the player too
+// near it for that, the camera stays CAR_NEAR back and rises until it sees him past the roof.
+
+// How far along the line from (px, pz), the unit way (ux, uz), a car's outline, `pad` wider all round, begins; or null.
+function carEntry(c, pad, px, pz, ux, uz) {
+  const fx = Math.sin(c.yaw), fz = -Math.cos(c.yaw), dx = px - c.x, dz = pz - c.z;
+  let from = 0, to = Infinity;
+  for (const [at, by, half] of [[dx * fx + dz * fz, ux * fx + uz * fz, c.halfLength + pad], [dz * fx - dx * fz, uz * fx - ux * fz, c.halfWidth + pad]]) {
+    if (Math.abs(by) < 1e-9) { if (Math.abs(at) > half) return null; continue; }
+    const a = (-half - at) / by, b = (half - at) / by;
+    from = Math.max(from, Math.min(a, b));
+    to = Math.min(to, Math.max(a, b));
+  }
+  return from <= to ? from : null;
+}
+
+// The first car the boom comes to within `length` m over the ground, where it passes under the roof: { s, roof, weight },
+// or null. `rise` is the boom's height gained per metre over the ground.
+function carInWay(cars, px, py, pz, ux, uz, length, rise) {
+  let best = null;
+  for (let i = 0; i < cars.length; i++) {
+    const s = carEntry(cars[i], CAMERA.WALL_GAP, px, pz, ux, uz);
+    if (s === null || s >= length || (best && s >= best.s)) continue;
+    const weight = Math.min(1, (cars[i].roof + 0.2 - (py + rise * s)) / 0.3); // by degrees as the boom goes over it
+    if (weight > 0) best = { s, roof: cars[i].roof, weight };
+  }
+  return best;
+}
+
+// The height that sees over that car from `back` m over the ground, for a player with his eyes at py.
+function overCar(y, car, back, py, feet) {
+  const chest = py - 0.4, w = car.weight * Math.min(1, Math.max(0, (CAMERA.CAR_NEAR + 0.5 - car.s) / 0.5));
+  const sees = chest + ((car.roof + 0.1 - chest) * back) / Math.max(car.s, 0.05);
+  const target = Math.min(feet + CAMERA.CAR_TOP, Math.max(car.roof + CAMERA.MIN_CLEARANCE, sees));
+  return y + Math.max(0, target - y) * w;
+}
+
 // Where the camera goes, written into `out` as { x, y, z, px, py, pz } (the pivot is p). deps = { heightAt(x, z),
 // hit(ax, az, bx, bz) -> the fraction along that line of the first wall, or null, ceilingAt(x, z) -> a passage ceiling or
 // null, clear(x, z, r) -> [x, z] (optional: the point moved out of every wall by r), low(x, z) -> the low wall rings near
-// (optional) }. After the boom is pulled in,
+// (optional), cars(x, z) -> the cars near (optional) }. After the boom is pulled in,
 // the camera is pushed to WALL_GAP from every wall, so at a grazing angle it still never touches one. The boom pulls in to HIT_GAP short of a wall. The camera stays CLEARANCE above the ground and CLEARANCE below the
 // lower passage ceiling at its point and at the player's, but the ground rule wins where the two conflict.
 // mode 'first' puts the camera at the eyes (MOVE.EYE above the player) looking along the view, with no boom and none of
@@ -88,11 +126,19 @@ export function cameraPose(out, state, view, deps, mode = 'third') {
   let dist = CAMERA.DISTANCE;
   const t = deps.hit(px, pz, px - dx * dist, pz - dz * dist);
   if (t !== null) dist = Math.max(0, Math.min(dist, t * dist - CAMERA.HIT_GAP));
+  const flat = dist * cp; // over the ground
+  const car = deps.cars && flat > 0.01 ? carInWay(deps.cars(px, pz), px, py, pz, -dx / cp, -dz / cp, flat, -sp / cp) : null;
+  let back = flat;
+  if (car) {
+    back += (Math.max(car.s, Math.min(CAMERA.CAR_NEAR, flat)) - flat) * car.weight;
+    dist = back / cp;
+  }
   let x = px - dx * dist, z = pz - dz * dist;
   if (deps.clear) [x, z] = deps.clear(x, z, CAMERA.WALL_GAP);
   let y = py - dy * dist;
   const here = deps.ceilingAt(x, z), at = deps.ceilingAt(px, pz);
   const ceil = here === null ? at : at === null ? here : Math.min(here, at);
+  if (car) y = overCar(y, car, back, py, state.y);
   if (ceil !== null) y = Math.min(y, ceil - CAMERA.MIN_CLEARANCE);
   y = Math.max(y, deps.heightAt(x, z) + CAMERA.MIN_CLEARANCE); // the ground rule wins
   if (deps.low) y = overLowWalls(deps.low(px, pz), y, ceil, px, pz, x, z);

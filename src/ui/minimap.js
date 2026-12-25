@@ -9,6 +9,19 @@ const DRIFT = 300;     // further than this from the picture's middle, a new one
 const TAU = 2 * Math.PI;
 const FONT = '700 12px system-ui, sans-serif';
 
+const DOT = 4;         // a car's mark: its radius, and how far inside the rim one that is farther off stays
+
+// Where on a map of `size` pixels, turned so that `yaw` is up, the thing at (mx, mz) is marked for one at (x, z): on the
+// rim, in its direction, when it is farther off than the map reaches.
+export function markSpot(x, z, yaw, mx, mz, size) {
+  const r = size / 2, k = size / SPAN, c = Math.cos(yaw), s = Math.sin(yaw);
+  let dx = (mx - x) * k, dz = (mz - z) * k;
+  [dx, dz] = [dx * c + dz * s, -dx * s + dz * c];
+  const d = Math.hypot(dx, dz), most = r - DOT - 2;
+  if (d > most) { dx *= most / d; dz *= most / d; }
+  return [r + dx, r + dz];
+}
+
 // Nothing is drawn outside `limit`, the area the player can walk in.
 export function createMinimap(canvas, palette, limit) {
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -35,7 +48,8 @@ export function createMinimap(canvas, palette, limit) {
       picture = image;
       minX = bounds.minX; minZ = bounds.minZ; width = bounds.maxX - bounds.minX; depth = bounds.maxZ - bounds.minZ;
     },
-    draw(x, z, yaw) {
+    // `marks` are things { x, z } shown as dots, none of them the one at the middle.
+    draw(x, z, yaw, marks = []) {
       if (!picture) return;
       const r = size / 2, northR = r - 13; // the north mark's distance from the centre
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -64,6 +78,16 @@ export function createMinimap(canvas, palette, limit) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('N', nx, ny + 0.5);
+      for (let i = 0; i < marks.length; i++) {
+        const [px, py] = markSpot(x, z, yaw, marks[i].x, marks[i].z, size);
+        ctx.beginPath();
+        ctx.arc(px, py, DOT, 0, TAU);
+        ctx.fillStyle = palette.accent;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = palette.trim;
+        ctx.stroke();
+      }
       drawArrow(ctx, r, r, 0, 8, palette);
     },
   };

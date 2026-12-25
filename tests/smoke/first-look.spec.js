@@ -308,6 +308,14 @@ test.describe('a capable machine', () => {
       await press(page, 'Realistic');
       expect(await look(page)).toBe('realistic');
     });
+
+    test('the word about a slow start stays up when play starts, and the pickup is told of after it', async ({ page }) => {
+      await seed(page, NOTE, { slow: 2 });
+      await boot(page);
+      await page.click('#start');
+      await expect(page.locator('#toast')).toContainText('was slow here');
+      await expect(page.locator('#toast')).toContainText('A pickup is parked behind you', { timeout: 30_000 });
+    });
   });
 });
 

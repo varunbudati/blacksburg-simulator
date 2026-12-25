@@ -10,12 +10,23 @@ const RING_STEP = 0.75;  // findOpenGround: spacing of its search rings, and of 
 const SEARCH_MAX = 12;   // findOpenGround: how far its ring search goes
 const WALK_MAX = 5000;   // findOpenGround: cap on steps toward the target, so it always ends
 
-// Push a circle of radius r out of every wall. Two passes over all the walls. A centre exactly on a wall is pushed to
-// the wall's left, which is arbitrary but rare.
-export function resolveCircle(x, z, r, wallSets) {
+// Push a circle of radius r out of every wall, and out of every circle of `circleSets`, flat arrays of x, z, r (tree
+// trunks, cars). Two passes over all of them, the walls having the last word in each. A centre exactly on a wall is
+// pushed to the wall's left, and one on a circle's centre toward +x, which is arbitrary but rare.
+export function resolveCircle(x, z, r, wallSets, circleSets = []) {
   const r2 = r * r;
   for (let pass = 0; pass < PASSES; pass++) {
     let moved = false;
+    for (let s = 0; s < circleSets.length; s++) {
+      const c = circleSets[s];
+      for (let i = 0; i + 2 < c.length; i += 3) {
+        const dx = x - c[i], dz = z - c[i + 1], reach = r + c[i + 2], d2 = dx * dx + dz * dz;
+        if (d2 >= reach * reach) continue;
+        const d = Math.sqrt(d2);
+        if (d > 1e-9) { const k = (reach - d) / d; x += dx * k; z += dz * k; } else x += reach;
+        moved = true;
+      }
+    }
     for (let s = 0; s < wallSets.length; s++) {
       const w = wallSets[s];
       for (let i = 0; i + 3 < w.length; i += 4) {

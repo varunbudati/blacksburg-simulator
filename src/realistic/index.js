@@ -117,7 +117,7 @@ export function tileContext(store, book, config, detail, material) {
 //
 // Gives { material, roadMaterial, shadowDirty, dress (for the hand-built landmarks), layer(skipIds) (in place of buildingsLayer),
 // fallback(tileData, skipIds), ground (onError hears of a map of it that cannot be drawn), trees (layers), sky, blob, avatarMaterial, floorMaterial, needs(tx, tz, signal) and onCentre(tx, tz) (the streamer's),
-// tileReady(tileData), frame(state, camera, busy, force), settled(), shadowStats() }.
+// tileReady(tileData), frame(state, camera, busy, force, seen), settled(), shadowStats() }.
 export async function loadRealistic({ base, store, config, profileName, renderer, scene, nearRadius, start, onError }) {
   const detail = profileName === 'smooth' ? 0 : 1;
   const book = createBook({ fetchTile: store.fetchTile, has: store.has });
@@ -148,7 +148,8 @@ export async function loadRealistic({ base, store, config, profileName, renderer
   const trees = realTrees({ scene, atlas, heightAt: store.heightAt, profileName });
   setSolid(rlSolid);
   setTerrainMaterial(distant);
-  setFarColours({ ...style.palette, ...style.farCover });
+  // road: the far ribbons take the near road's tint (road.js)
+  setFarColours({ ...style.palette, ...style.farCover, road: new THREE.Color(style.ground.asphalt).multiplyScalar(0.92) });
   scene.add(hills);
   let drawn = false; // whether the sun's picture has been drawn at all
 
@@ -185,8 +186,9 @@ export async function loadRealistic({ base, store, config, profileName, renderer
       shadow.dirty();
     },
     // Before each picture. `state` is the player's, `busy` the streamer's; `force` draws the shadows now. The trees go
-    // first, and a frame that refilled them leaves the shadows to the next one.
-    frame(state, camera, busy, force = false) {
+    // first, and a frame that refilled them leaves the shadows to the next one. `seen` is the car looked at from behind.
+    frame(state, camera, busy, force = false, seen = null) {
+      trees.seeTo(seen);
       const refilled = trees.update(camera.position);
       blob.update(state);
       shadow.follow(state.x, state.y, state.z); // every frame, redraw or not

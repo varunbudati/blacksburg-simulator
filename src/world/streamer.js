@@ -3,17 +3,18 @@
 //
 // A tile moves queued -> downloading -> building -> ready, or to failed. Within `nearRadius` tiles of the player it is
 // wanted; once it is more than nearRadius + 1 away it is released: its meshes are disposed, its heights leave the store
-// and it is drawn coarse again. At most two tiles download at once. Building is one job per layer (terrain, ground paint,
-// buildings, trees, landmarks), run within a
-// 4 ms budget a frame; a layer that offers its build in pieces goes on over as many frames as it needs. The first load of a tile is tried 4 times (pauses of 1, 2 and 4 s, during which it holds no
-// download slot), then the tile is failed. An attempt that stalled (its error says `stalled`) is not repeated like that:
-// the tile is failed at once, so that nobody waits out four of them. A failed tile gets one single attempt every 10 s while it is wanted, and
-// stays failed until one succeeds. The player stands on the coarse ground while a tile is failed. A layer that throws
-// fails its tile the same way, unless it can forsake the part of the tile's JSON it was made from (the roads): then the
-// tile is made again without that part.
+// and it is drawn coarse again. At most two tiles download at once. Building is one job per layer (terrain, ground
+// paint, buildings, trees, landmarks, roads, parked cars), run within a 4 ms budget a frame; a layer that offers its
+// build in pieces goes on over as many frames as it needs. The first load of a tile is tried 4 times (pauses of 1, 2
+// and 4 s, during which it holds no download slot), then the tile is failed. An attempt that stalled (its error says
+// `stalled`) is not repeated like that: the tile is failed at once, so that nobody waits out four of them. A failed
+// tile gets one single attempt every 10 s while it is wanted, and stays failed until one succeeds. The player stands on
+// the coarse ground while a tile is failed. A layer that throws fails its tile the same way, unless it can forsake the
+// part of the tile's JSON it was made from (the roads): then the tile is made again without that part.
 import * as THREE from 'three';
-import { tileOf, tileKey, parseKey, inRange, updateLoaded } from '../shared/tilegrid.js';
+import { tileOf, tileKey, parseKey, inRange, updateLoaded, TILE_SIZE } from '../shared/tilegrid.js';
 import { FarLand } from './far.js';
+import { ribbonIndex } from './far-roads.js';
 import { decodeBuildings } from '../shared/tiledata.js';
 import { buildTileWalls } from '../shared/collide.js';
 
@@ -21,6 +22,7 @@ const MAX_DOWNLOADS = 2;
 const BUDGET_MS = 4;
 const PAUSES = [1000, 2000, 4000];
 const RETRY_MS = 10_000;
+export const LEAD_S = 3; // how far ahead of a car its tiles are chosen: the place it will be in this many seconds
 
 export class TileStreamer {
   // `layers` is [{ name, build(tileData) -> Object3D, dispose(object), refresh?(object), prepare?(tileData),
@@ -52,14 +54,22 @@ export class TileStreamer {
   }
 
   // Call every frame with the player's position: it decides what is wanted, starts downloads and runs build jobs.
-  update(x, z) {
-    if (this.focus) { x = this.focus.x; z = this.focus.z; }
-    const [tx, tz] = tileOf(x, z);
+  // In a car, (aheadX, aheadZ) is where it will be in LEAD_S seconds: the wanted tiles are round that place, but round a
+  // tile no more than one from the player's, so that the player's own stays wanted.
+  update(x, z, aheadX = x, aheadZ = z) {
+    if (this.focus) { x = aheadX = this.focus.x; z = aheadZ = this.focus.z; }
+    const [px, pz] = tileOf(x, z), [ax, az] = tileOf(aheadX, aheadZ);
+    const tx = Math.min(Math.max(ax, px - 1), px + 1), tz = Math.min(Math.max(az, pz - 1), pz + 1);
     if (tx !== this.centre.tx || tz !== this.centre.tz) { this.centre.tx = tx; this.centre.tz = tz; this._retarget(tx, tz); this.onCentre(tx, tz); }
     this._pump();
     const unfinished = !this.far.complete;
-    this.far.update(x, z, BUDGET_MS, this.quality.nearRadius);
+    this.far.update((tx + 0.5) * TILE_SIZE, (tz + 0.5) * TILE_SIZE, BUDGET_MS, this.quality.nearRadius); // fine round the wanted tiles
     if (unfinished && this.far.complete) this._notify();
+  }
+
+  // The main roads for the distant land: the overview, and the road graph for the width of each where there is one.
+  setRoads(overview, graph = null) {
+    this.far.setRoads(ribbonIndex(overview, graph, this.store.farRange));
   }
 
   _retarget(tx, tz) {

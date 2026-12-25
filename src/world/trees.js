@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { palette, solidMaterial } from './look.js';
 import { tileOrigin, tileOf } from '../shared/tilegrid.js';
+import { widthAt } from '../shared/trunks.js';
 
 export const BROADLEAF = 0, CONIFER = 1;
 const WARM_SHARE = 0.18; // share of broadleaf trees that are autumn orange or red
@@ -106,10 +107,6 @@ function crownColour({ kind, warm, pick, bright }) {
   }
   return tmpColour.multiplyScalar(bright);
 }
-
-// Over FULL metres a tree grows in width by only SLIM of what it grows in height: tall ones stand close and are slender.
-const FULL = 14, SLIM = 0.5;
-const widthAt = h => Math.min(h, FULL) + Math.max(h - FULL, 0) * SLIM;
 
 // What stands at entry i (the index of its first number) of a tile's `t` list, the tile's corner at (ox, oz): its place,
 // height h, the width and height it is drawn at, its turn and kind, and three of the rolls that make it itself: how

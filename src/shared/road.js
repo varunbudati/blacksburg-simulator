@@ -314,7 +314,7 @@ export function* surfacing(decoded) {
   for (const p of decoded.polys ?? []) {
     if (tris.length >= next) { next = tris.length + PIECE; yield; }
     const v = (i) => [p.p[2 * i], p.y[i], p.p[2 * i + 1]];
-    for (let i = 0; i + 2 < p.t.length; i += 3) add(v(p.t[i]), v(p.t[i + 1]), v(p.t[i + 2]), p.deck ? 'deck' : 'junction', null, null);
+    for (let i = 0; i + 2 < p.t.length; i += 3) add(v(p.t[i]), v(p.t[i + 1]), v(p.t[i + 2]), p.deck ? 'deck' : p.walk ? 'walk' : 'junction', null, null);
     for (const sk of polySkirts(p)) quad(sk.p, 'skirt', null, null);
   }
 

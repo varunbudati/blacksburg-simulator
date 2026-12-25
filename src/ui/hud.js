@@ -34,6 +34,7 @@ export function showHud({ view, map, minimap }) {
   $('btn-camera').hidden = !view;
   $('btn-map').hidden = !map;
   $('minimap').hidden = !minimap;
+  $('hud-car').hidden = !view;
 }
 
 let toastTimer = 0;
@@ -43,6 +44,12 @@ export function toast(message, ms = 4000) {
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+
+// Take the message down if it is the one showing: it no longer holds.
+export function dropToast(message) {
+  const el = $('toast');
+  if (el.textContent === message) el.hidden = true;
 }
 
 // A small note while the ground under the player is still arriving.
@@ -118,6 +125,21 @@ export function wireTap(b, press, { blur = false } = {}) {
     if (!ignore) press(byMouse);
     if (blur) b.blur();
   });
+}
+
+// What a car shows: the key to press beside one (`prompt`), and the speed while in one (`mph`). null hides each.
+const shownCar = { prompt: undefined, mph: undefined };
+export function showCar(prompt, mph) {
+  if (prompt !== shownCar.prompt) {
+    shownCar.prompt = prompt;
+    $('prompt').textContent = prompt ?? '';
+    $('prompt').hidden = !prompt;
+  }
+  if (mph !== shownCar.mph) {
+    shownCar.mph = mph;
+    $('speed').textContent = mph === null ? '' : `${mph} mph`;
+    $('speed').hidden = mph === null;
+  }
 }
 
 // The on-screen view switch and map button.
