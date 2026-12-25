@@ -42,6 +42,8 @@ npm run bake -- --stage=all
 npm run check:data
 ```
 
+After a bake, run `npm run food` again: the places to eat are made apart from the bake.
+
 An override in `tools/overrides.json` changes one building, by its id:
 
 - `h` draws it with a flat roof at that height, whatever the scan says. Add one only where the roof from the scan is wrong.

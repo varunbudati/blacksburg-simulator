@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fitTransform, worldToMap, mapToWorld, clearSpot, arrowSpot, indexOverview, paintOverview, townScale, labelSide } from '../../src/ui/mapdata.js';
+import { fitTransform, worldToMap, mapToWorld, clearSpot, arrowSpot, indexOverview, paintOverview, townScale, labelSide, foodList, groupBounds, placeLabels } from '../../src/ui/mapdata.js';
 import { createMinimap } from '../../src/ui/minimap.js';
 
 const bounds = { minX: -1024, maxX: 1024, minZ: -768, maxZ: 1280 }; // Phase 1
@@ -127,4 +127,72 @@ test('the word on a pin stands on the other side of its point from the player', 
   assert.equal(labelSide(-300, 0), 'below'); // the player is to the north
   assert.equal(labelSide(300, 0), 'above');
   assert.equal(labelSide(0, 0), 'above');
+});
+
+// ---- The places to eat ------------------------------------------------------------------------------------------------
+
+// [name, kind, area, where, x, z, ax, az, yaw, group]
+const spot = (name, area, x, z, more = {}) => [name, more.kind ?? 'cafe', area, more.where ?? '', x, z, x + 1, z + 2, 0.5, more.group ?? ''];
+const food = {
+  v: 1,
+  date: '2026-12-24',
+  spots: [
+    spot('Zed', 'downtown', 500, -200),
+    spot('Amber', 'downtown', 600, -100, { kind: 'pub', where: 'Elm Street' }),
+    spot('Two', 'campus', 10, 20, { group: 'Made Hall' }),
+    spot('One', 'campus', 14, 24, { group: 'Made Hall' }),
+    spot('Nook', 'campus', 100, 100),
+    spot('Aside', 'campus', -100, -100),
+  ],
+};
+
+test('the places to eat are listed by area, A to Z, a building of several as one row', () => {
+  const list = foodList(food);
+  assert.equal(list.source, 'From OpenStreetMap, 24 December 2026');
+  assert.deepEqual(list.areas.map(a => [a.id, a.name, a.count]), [['campus', 'Campus', 4], ['downtown', 'Downtown', 2]]);
+  const [campus, downtown] = list.areas;
+  assert.deepEqual(campus.rows.map(r => r.name), ['Aside', 'Made Hall', 'Nook']);
+  assert.deepEqual(campus.rows[1].rows.map(r => r.name), ['One', 'Two']);
+  assert.deepEqual(downtown.rows.map(r => [r.name, r.note]), [['Amber', 'pub, Elm Street'], ['Zed', 'cafe']]);
+  assert.deepEqual(downtown.rows[1].place, { id: 'food-0', name: 'Zed', at: { x: 501, z: -198, yaw: 0.5 } });
+  // on the picture a building has one dot, in the middle of its places, and comes first
+  assert.deepEqual(campus.marks, [{ name: 'Made Hall', x: 12, z: 22 }, { name: 'Aside', x: -100, z: -100 }, { name: 'Nook', x: 100, z: 100 }]);
+});
+
+test("a group's bounds hold its spots and are 300 m or more", () => {
+  const near = groupBounds([{ x: 10, z: 20 }, { x: 14, z: 24 }]);
+  assert.deepEqual(near, { minX: -138, maxX: 162, minZ: -128, maxZ: 172 });
+  const wide = groupBounds([{ x: 0, z: 0 }, { x: 1000, z: 100 }]);
+  assert.equal(wide.maxX - wide.minX, 1200, 'a tenth to spare on each side');
+  assert.equal(wide.maxZ - wide.minZ, 1200, 'square, as the first view is');
+  assert.deepEqual([wide.minX, wide.minZ], [-100, -550]);
+  // wider than it is deep, for an upright screen
+  const flat = groupBounds([{ x: 0, z: 0 }, { x: 100, z: 1000 }], 4 / 3);
+  assert.deepEqual([flat.maxX - flat.minX, flat.maxZ - flat.minZ], [1600, 1200]);
+  assert.deepEqual(groupBounds([{ x: 10, z: 20 }], 4 / 3), { minX: -190, maxX: 210, minZ: -130, maxZ: 170 });
+});
+
+const overlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+
+test('labels do not overlap, and a crowded one keeps its dot', () => {
+  const items = Array.from({ length: 6 }, () => ({ x: 100, y: 100, w: 40, h: 12 }));
+  items.push({ x: 4, y: 4, w: 40, h: 12 });
+  const at = placeLabels(items, 200, 200);
+  assert.equal(at.length, items.length);
+  // right, left, above, below: four of the six on one point, and the rest keep their dot alone
+  assert.equal(at.slice(0, 6).filter(Boolean).length, 4);
+  assert.deepEqual(at.slice(4, 6), [null, null]);
+  assert.ok(at[0][0] > 100 && at[1][0] + 40 < 100 && at[2][1] + 12 < 100 && at[3][1] > 100, JSON.stringify(at));
+  const boxes = at.flatMap((p, i) => (p ? [[p[0], p[1], items[i].w, items[i].h]] : []));
+  for (let i = 0; i < boxes.length; i++) {
+    const [x, y, w, h] = boxes[i];
+    assert.ok(x >= 0 && y >= 0 && x + w <= 200 && y + h <= 200, `inside: ${boxes[i]}`);
+    for (let j = 0; j < i; j++) assert.ok(!overlap(boxes[i], boxes[j]), `${boxes[i]} on ${boxes[j]}`);
+    for (const item of items) assert.ok(!overlap(boxes[i], [item.x - 3, item.y - 3, 6, 6]), `${boxes[i]} on a dot`);
+  }
+});
+
+test('a label keeps off a box that is taken', () => {
+  const [at] = placeLabels([{ x: 100, y: 100, w: 40, h: 12 }], 200, 200, [[104, 80, 40, 40]]);
+  assert.ok(at[0] + 40 < 100, `to the left: ${at}`);
 });

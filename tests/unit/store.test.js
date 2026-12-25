@@ -314,7 +314,7 @@ async function withNetwork(files, run, { streams = true } = {}) {
   globalThis.fetch = (url, { signal } = {}) => {
     const name = url.split('?')[0].replace('/data/', '');
     let file = files[name];
-    asked.push({ name, signal });
+    asked.push({ name, signal, url });
     if (file?.never) return stall(signal);
     if (file === undefined) return Promise.resolve({ ok: false, status: 404 });
     const how = file.half ? { parts: 4, stopAt: 2 } : file.slow ? { parts: 12, every: 40 } : {};
@@ -566,4 +566,17 @@ test('a query takes under 0.01 ms in a wood as thick as the thickest tile', () =
   };
   assert.ok(store.solidsNear(40, 40, 0).circles.length > 1500, 'the wood is there');
   for (const [name, ms] of [['trunksNear', time(store.trunksNear)], ['solidsNear', time((x, z) => store.solidsNear(x, z, 0))]]) assert.ok(ms < 0.01, `${name}: ${ms.toFixed(4)} ms`);
+});
+
+test('fetchFood asks with the data version, and refuses a file of another shape', async () => {
+  const good = { v: 1, date: '2026-12-24', spots: [] };
+  await withNetwork({ ...files(), 'food.json': JSON.stringify(good) }, async asked => {
+    const store = await loadWorld('/');
+    assert.deepEqual(await store.fetchFood(), good);
+    assert.match(asked.find(a => a.name === 'food.json').url, /food\.json\?v=./);
+  });
+  await withNetwork({ ...files(), 'food.json': JSON.stringify({ v: 2, spots: [] }) }, async () => {
+    const store = await loadWorld('/');
+    await assert.rejects(store.fetchFood(), /food\.json: bad json/);
+  });
 });

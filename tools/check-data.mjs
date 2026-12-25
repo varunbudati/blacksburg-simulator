@@ -363,6 +363,19 @@ if (manifest.roads || decoded.length || existsSync(GRAPH)) {
     else if (n > most) fail(`${n} ${name}, expected at most ${most}`);
   }
 }
+// the food list of the map screen, made by tools/food.mjs: [name, kind, area, where, x, z, ax, az, yaw, group]
+const FOOD_KINDS = ['restaurant', 'cafe', 'bar', 'pub', 'fast food', 'ice cream', 'bakery', 'food court'];
+const FOOD_AREAS = ['campus', 'downtown', 'north', 'south', 'west', 'other'];
+const FOOD_LEAST = 120;
+if (existsSync(`${DATA}food.json`)) {
+  const food = JSON.parse(readFileSync(`${DATA}food.json`, 'utf8'));
+  const spots = Array.isArray(food.spots) ? food.spots : [];
+  if (food.v !== 1 || !/^\d{4}-\d\d-\d\d$/.test(food.date ?? '')) fail('food.json has no version 1 or no date');
+  if (spots.length < FOOD_LEAST) fail(`food.json has ${spots.length} places, expected at least ${FOOD_LEAST}`);
+  const bad = spots.findIndex((s) => !(Array.isArray(s) && s.length === 10 && s[0] && FOOD_KINDS.includes(s[1]) && FOOD_AREAS.includes(s[2])
+    && typeof s[3] === 'string' && typeof s[9] === 'string' && s.slice(4, 9).every(Number.isFinite)));
+  if (bad >= 0) fail(`food.json place ${bad} is not [name, kind, area, where, x, z, ax, az, yaw, group]`);
+} else fail('food.json is missing: run `npm run food`');
 if (!manifest.osmBase) fail('manifest.json has no osmBase');
 const CREDITS = ['\u00A9 OpenStreetMap contributors', 'Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).', 'Building heights: Town of Blacksburg (CC0)'];
 if (JSON.stringify(manifest.credits) !== JSON.stringify(CREDITS)) fail(`manifest.json credits are ${JSON.stringify(manifest.credits)}`);

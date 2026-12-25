@@ -27,6 +27,7 @@ test('paints near tiles', async ({ page }) => {
 
 test('frees textures', async ({ page }) => {
   await boot(page);
+  await page.evaluate(() => window.__sim.setDrawing(false)); // each stop is drawn once, by step
   const hop = async (x, z) => {
     await page.evaluate(([a, b]) => window.__sim.teleport(a, b), [x, z]);
     await page.evaluate(() => window.__sim.settled());

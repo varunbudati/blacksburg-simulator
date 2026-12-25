@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { surroundings, frontOf } from '../../src/realistic/site.js';
-import { encodeRoads } from '../../src/shared/road.js';
+import { encodeRoads, decodeRoads, roadSurface } from '../../src/shared/road.js';
 import { handRoads } from './hand-roads.js';
 
 const flat = () => 0;
@@ -89,4 +89,30 @@ test('a door faces a road from the record', () => {
   assert.ok(around.roads.length > 0);
   const f = frontOf(house(10, -16, { id: 'w1' }), around, flat);
   assert.deepEqual([f.nx, f.nz, f.road], [0, 1, true]);
+});
+
+test('paving is the walk, or the ground where there is none', () => {
+  // the made-up road with a walk beside it runs west to east along z = 0
+  const decoded = handRoads('walk');
+  const r = encodeRoads(decoded, 0, -1);
+  const surface = roadSurface(decodeRoads(r, 0, -1));
+  const near = surroundings([{ tx: 0, tz: -1, json: { b: [], p: [], r } }])(0, -1);
+  let walks = 0;
+  for (let z = -20; z <= 20; z += 0.25) {
+    for (let x = 10; x <= 40; x += 5) {
+      const hit = surface.at(x, z, 1.5);
+      const walk = hit?.kind === 'walk' || hit?.kind === 'junction';
+      if (walk) walks++;
+      close(near.paving(x, z, 0), walk ? hit.h : 0, `at ${x}, ${z}`);
+    }
+  }
+  assert.ok(walks > 10, `${walks} points on a walk`);
+  close(near.paving(0, -200, 3.25), 3.25, 'far from any road');
+});
+
+test('the road surface already made for a tile is the one its walks are read from', () => {
+  const around = surroundings([{ tx: 0, tz: 0, json: { b: [], p: [], a: [], t: [] } }]);
+  const tile = around(0, 0);
+  tile.use({ at: () => ({ h: 1, kind: 'walk' }) });
+  assert.equal(tile.paving(50, 50, 0), 1);
 });

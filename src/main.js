@@ -289,10 +289,12 @@ async function main() {
   const travel = place => {
     if (travelling) return travelling;
     const driven = vehicles.active?.kind; // that car is brought to the arrival
-    const failed = () => toast(`Couldn't load ${place.name}. Try again in a moment.`, 6000);
+    // the name of a place to eat is read on the map screen only
+    const failed = () => toast(`Couldn't load ${place.at ? 'that place' : place.name}. Try again in a moment.`, 6000);
     const go = async () => {
       const parked = place.mine && vehicles.car(place.mine);
-      const [px, pz] = parked ? [parked.x, parked.z] : projector.toWorld(place.lat, place.lon);
+      // `at`: a place that says where to stand itself, such as one to eat at
+      const [px, pz] = parked ? [parked.x, parked.z] : place.at ? [place.at.x, place.at.z] : projector.toWorld(place.lat, place.lon);
       await streamer.ensureNear(px, pz);
       let x, z, yaw;
       if (parked) {
@@ -304,7 +306,7 @@ async function main() {
         player.place(x, z, yaw, y);
       } else {
         // A landmark says where it is best seen from; every other place is worked out from the map.
-        const spot = (place.landmark && landmarks.spawn(place.landmark, { aspect: camera.aspect })) || arrivalPoint(place, projector, isBlocked);
+        const spot = place.at || (place.landmark && landmarks.spawn(place.landmark, { aspect: camera.aspect })) || arrivalPoint(place, projector, isBlocked);
         ({ x, z, yaw } = standingSpot(store, spot)); // out of car lanes, from under decks, off kerbs
         // Without the tiles there are no walls to stand clear of, so the player stays put.
         if (streamer.tileState(px, pz) === 'failed' || streamer.tileState(x, z) === 'failed') return failed();
@@ -328,7 +330,7 @@ async function main() {
       if (document.getElementById('error').hidden) canvas.focus({ preventScroll: true }); // again: a tap's late mouse events can take focus from the game
     });
     mapscreen.close();
-    showLoading(`Going to ${place.name}`);
+    showLoading(`Going ${place.at ? 'there' : `to ${place.name}`}`);
     holdInput();
     updateHud();
     return travelling;
@@ -370,9 +372,14 @@ async function main() {
     updateHud();
     mapscreen.setPainter((view, area) => {
       const town = view === 'town';
-      return paintOverview(overviewPart(area), palette, town ? townScale(area, profile.townPx) : profile.mapPx, area, undefined, { town });
+      // an area with places to eat may be kilometres across: its picture is kept to the town picture's smaller size
+      const scale = town ? townScale(area, profile.townPx) : Math.min(profile.mapPx, townScale(area, PROFILES.smooth.townPx));
+      return paintOverview(overviewPart(area), palette, scale, area, undefined, { town });
     });
   }).catch(e => console.warn(`the map picture is not available: ${e.message}`));
+  store.fetchFood()
+    .then(food => mapscreen.setFood(food))
+    .catch(e => console.warn(`the places to eat are not available: ${e.message}`));
 
   const scaler = createScaler();
   let renderScale = 1, wasBusy = true;
