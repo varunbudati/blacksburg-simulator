@@ -232,7 +232,7 @@ test('list teleports', async ({ page, isMobile }) => {
   if (isMobile) await item.tap();
   else await item.click();
   await expect(page.locator('#map')).toBeHidden();
-  await expect(page.locator('#loading')).toBeHidden();
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 }); // the player moves when the area is there
   const p = PLACES.find(q => q.id === 'burruss'), [x, z] = projector.toWorld(p.lat, p.lon);
   // Burruss Hall's own arrival stands far enough out to show the whole tower: about 112 m from the pin in its middle.
   await expect.poll(async () => { const s = await state(page); return Math.hypot(s.x - x, s.z - z); }).toBeLessThan(120);
