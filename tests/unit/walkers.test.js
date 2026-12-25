@@ -111,3 +111,19 @@ test('trunks and parked cars reach the crowd as circles that cover the car', () 
     }
   }
 });
+
+test('the walkers ask the walk lights where there are any, and stream at a class change', async () => {
+  let asked = 0, lights = null;
+  const s = make(fakeStore(), { signal: () => lights });
+  await s.walkers.load();
+  s.walkers.reset(at(0, 12), true, [], s.camera);
+  run(s, 1);
+  assert.equal(asked, 0);
+  lights = () => { asked++; return 'wait'; };
+  run(s, 30);
+  assert.ok(asked > 0, 'nobody asked');
+  const crowd = s.walkers.crowd();
+  assert.equal(crowd.changing, false);
+  s.walkers.classChange();
+  assert.equal(crowd.changing, true);
+});

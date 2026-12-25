@@ -246,11 +246,11 @@ for (const [name, fail] of [['is missing', route => route.fulfill({ status: 404 
   test(`the ground is drawn when its Worker ${name}`, async ({ page }) => {
     // at full size: in a small window the game may lower the size it draws at, and the two pictures could not be compared
     test.slow();
-    await boot(page, './?style=realistic&quality=smooth');
+    await boot(page, './?style=realistic&quality=smooth&traffic=0');
     const usual = await snap(page);
     let asked = 0;
     await page.route(/ground-worker[^/]*\.js$/, route => { asked++; return fail(route); });
-    await boot(page, './?style=realistic&quality=smooth');
+    await boot(page, './?style=realistic&quality=smooth&traffic=0');
     await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
     expect(asked).toBe(1);
     expect((await choice(page)).style).toBe('realistic');

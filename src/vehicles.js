@@ -128,11 +128,19 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
     return j >= 0 && Math.abs(cars[j].y - cars[i].y) < SAME_LEVEL ? circles(j) : undefined;
   };
 
-  // what the car sat in is pushed off, the other car and the traffic round it, in one list that is used again
-  const round = [];
+  // what the car sat in is pushed off, the other car and the traffic round it, in one list that is used again. The
+  // circles of the traffic leave its corners open to yours, so its outlines go too.
+  const round = [], outlines = [], spare = [];
   const around = (i) => {
     const car = cars[i], other = others(i), moving = traffic();
+    outlines.length = 0;
     if (!moving) return other;
+    for (const c of moving.cars ?? []) {
+      if (!c.on || Math.abs(c.y - car.y) >= SAME_LEVEL || Math.hypot(c.x - car.x, c.z - car.z) > 20) continue;
+      const box = (spare[outlines.length] ??= [0, 0, 0, 0, 0]);
+      box[0] = c.x; box[1] = c.z; box[2] = c.yaw; box[3] = c.length / 2; box[4] = c.width / 2;
+      outlines.push(box);
+    }
     moving.circles(round, car.x, car.z, car.y);
     if (other) for (let n = 0; n < other.length; n++) round.push(other[n]);
     return round;
@@ -141,6 +149,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
   // A second of standing on its springs: the body takes the ground's height and tilt.
   const stand = (i) => {
     env.others = others(i);
+    env.boxes = undefined;
     for (let n = 0; n < 4; n++) stepCar(cars[i], {}, 0.25, env);
     const car = cars[i];
     car.u = car.w = car.vy = car.vpitch = car.vroll = car.acc = 0;
@@ -413,6 +422,7 @@ export function createVehicles({ store, config, player, say = () => {}, hasKeys 
         // the keys of the frame the player got in with were walking keys
         if (allowed('car', hold).drive && sat) {
           env.others = around(last);
+          env.boxes = outlines;
           const throttle = leaving ? (Math.abs(active.u) > 0.5 ? -Math.sign(active.u) : 0) : intent.moveZ;
           stepCar(active, leaving ? { throttle } : { throttle, steer: intent.moveX, handbrake: intent.handbrake }, dt, env);
           report(leaving ? 0 : throttle, dt);

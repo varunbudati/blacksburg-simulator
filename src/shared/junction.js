@@ -29,6 +29,9 @@ const BEHIND = -1, ON = 0, AHEAD = 1;
 const holdOf = (path) => path.hold ?? path.boxFrom;
 const exitFree = ({ car, at }) => (at === AHEAD ? car.nextExitFree !== false : car.exitFree);
 
+// the name a movement's geometry is kept under: the town bus drives its movements wider than a car does, and says so
+const nameOf = (path) => path.key ?? path.move;
+
 // -- the geometry of a movement -------------------------------------------------------------
 
 // The part of a path inside its box, and where that leads, into out. Arrays are kept and grown.
@@ -78,9 +81,9 @@ function meet(A, B) {
 }
 
 // -> boolean: their paths between boxFrom and boxTo come within 2.5 m of each other in plan, or end in the same lane.
-// A movement never conflicts with itself (same path.move).
+// A movement never conflicts with itself (same path.move, or path.key where a path has one).
 export function conflicts(pathA, pathB) {
-  return pathA.move !== pathB.move && meet(boxOf(pathA, {}), boxOf(pathB, {}));
+  return nameOf(pathA) !== nameOf(pathB) && meet(boxOf(pathA, {}), boxOf(pathB, {}));
 }
 
 // -- grants -----------------------------------------------------------------------------------
@@ -95,7 +98,8 @@ export function createJunctions(traffic) {
   const busy = new Set();       // crossings with a ticket
   const cars = new Map();       // car id -> its tickets, oldest first: one a crossing
   const spare = [];
-  const moves = new Map();      // move -> a small number
+  const waited = new Map();     // car id -> what it had waited for an arm when its light took the asking back
+  const moves = new Map();      // a movement's name -> a small number
   const met = new Map();        // two of those -> do they conflict
   const queue = [], waiting = []; // scratch for tick
   let now = 0;
@@ -113,8 +117,8 @@ export function createJunctions(traffic) {
   // the movement and what follows from it
   function read(ticket, path) {
     boxOf(path, ticket);
-    let num = moves.get(path.move);
-    if (num === undefined) moves.set(path.move, (num = moves.size));
+    let num = moves.get(nameOf(path));
+    if (num === undefined) moves.set(nameOf(path), (num = moves.size));
     ticket.num = num;
     const { n, x, z } = ticket;
     const inX = n > 1 ? x[1] - x[0] : 1, inZ = n > 1 ? z[1] - z[0] : 0, outX = n > 1 ? x[n - 1] - x[n - 2] : 1, outZ = n > 1 ? z[n - 1] - z[n - 2] : 0;
@@ -170,6 +174,8 @@ export function createJunctions(traffic) {
     if (ticket.still >= 0 && t - ticket.still >= HELD) {
       ticket.granted = false;
       ticket.stood = t; // its place stays, but it has 20 s to wait again before it may hold others off
+      // a bus is held short of a crossing until it has the next one too: both go back together, or they take turns for ever
+      if (car.bus) for (const o of cars.get(car.id)) if (!o.entered) { o.granted = false; o.stood = t; }
     } else if (!exitFree(ticket) && (car.v * car.v) / GENTLE <= ticket.room) {
       ticket.granted = false;
     }
@@ -186,7 +192,8 @@ export function createJunctions(traffic) {
 
   function rank(ticket) {
     if (now - Math.max(ticket.since, ticket.stood) >= LONG) return 0;
-    if (ticket.control === 0) return ticket.left ? 2 : 1;
+    // at the lights only the green ask: straight and right turns go first, and a left turn yields
+    if (ticket.control === 0 || ticket.control === 4) return ticket.left ? 2 : 1;
     return ticket.control === 2 ? 3 : 4;
   }
 
@@ -218,6 +225,10 @@ export function createJunctions(traffic) {
     }
   }
 
+  // A car let in that still stands short of the box, and stands for this bus: it cannot pass the bus, nor the bus wait for
+  // it, so its grant does not hold the bus. The car follows, by the rules of following.
+  const waitsFor = (o, bus) => !!bus.bus && o.at === ON && o.car.v < STILL && o.car.leader === bus && o.car.s < o.car.path.boxFrom;
+
   function give(at) {
     const all = at.tickets;
     queue.length = 0; waiting.length = 0;
@@ -230,7 +241,7 @@ export function createJunctions(traffic) {
     for (const ticket of queue) {
       let free = true, stuck = false;
       for (const o of all) {
-        if (!o.granted || o.car === ticket.car || !clash(ticket, o)) continue;
+        if (!o.granted || o.car === ticket.car || !clash(ticket, o) || waitsFor(o, ticket.car)) continue;
         free = false;
         if (o.still >= 0 && now - o.still >= HELD) stuck = true;
       }
@@ -261,7 +272,9 @@ export function createJunctions(traffic) {
       if (list) for (const ticket of list) if (ticket.at === at && ticket.move === move) return;
       const arm = armOf(move);
       if (!arm) return;
-      let since = t;
+      const prefix = move.slice(0, move.indexOf('>') + 1), kept = waited.get(car.id);
+      let since = kept?.prefix === prefix ? t - kept.s : t;
+      if (kept?.prefix === prefix) waited.delete(car.id);
       // the same road another way: the old asking goes, its time is kept
       for (let i = list ? list.length - 1 : -1; i >= 0; i--) {
         const old = list[i];
@@ -289,10 +302,22 @@ export function createJunctions(traffic) {
       if (list) for (const ticket of list) if (ticket.at === at && ticket.move === path.move) return ticket.granted;
       return !armOf(path.move);
     },
+    // gives up what the car asked for the crossing at the end of path, while it is not in it: its light has gone. What it
+    // has waited is kept for the next asking, or a left turner behind a steady stream would start over at every green.
+    cancel(car, path = car.path) {
+      const list = ticketsOf(car), at = path === car.path ? ON : AHEAD;
+      for (let i = list ? list.length - 1 : -1; i >= 0; i--) {
+        const ticket = list[i];
+        if (ticket.at !== at || ticket.entered) continue;
+        if (!ticket.granted) waited.set(car.id, { prefix: ticket.prefix, s: now - ticket.since });
+        drop(list, i);
+      }
+    },
     // gives up all the car's grants and requests: it is gone
     release(car) {
       const list = cars.get(car.id);
       while (list?.length) drop(list, list.length - 1);
+      waited.delete(car.id);
     },
     // the car's tail is on its current path: gives up the grants of the boxes behind it, and keeps what it has asked ahead
     passed(car) {

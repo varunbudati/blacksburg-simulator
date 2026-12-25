@@ -12,6 +12,47 @@
 // HALL: that door is a campus hall's. A door end lies on its wall: a test for walls across a walk leaves that end out.
 export const WALK_FLAG_BITS = { STEPS: 1, CROSSING: 2, BRIDGE: 4, PASSAGE: 8, NOSTAND: 16, KEEP: 32, DOOR_A: 64, DOOR_B: 128, HALL: 256 };
 
+const BEND = Math.cos((35 * Math.PI) / 180); // a crosswalk goes on where the walk turns less than this (as the bake has it)
+
+// The crossing edge that goes straight on from crossing `id` at `node`, or -1.
+export function straightOn(graph, id, node) {
+  const E = graph.edges, G = graph.nodes, list = graph.at(node), m = 3 * (E[id].a === node ? E[id].b : E[id].a);
+  const ax = G[m] - G[3 * node], az = G[m + 2] - G[3 * node + 2];
+  let found = -1, most = BEND * Math.hypot(ax, az);
+  for (let i = 0; i < list.length; i++) {
+    const k = list[i];
+    if (k === id || !(E[k].flags & WALK_FLAG_BITS.CROSSING)) continue;
+    const o = 3 * (E[k].a === node ? E[k].b : E[k].a), bx = G[o] - G[3 * node], bz = G[o + 2] - G[3 * node + 2];
+    const along = -(ax * bx + az * bz) / (Math.hypot(bx, bz) || 1);
+    if (along > most) { most = along; found = k; }
+  }
+  return found;
+}
+
+// The crosswalk that crossing `id` is part of: the straight run of crossings both ways from it, over islands too. This is
+// what walkers ask the lights about. -> { ids, x, z (its middle), dx, dz (from end to end), len, a, b (the end nodes) }
+export function crosswalkOf(graph, id) {
+  const E = graph.edges, ids = [];
+  let x = 0, z = 0, len = 0;
+  const add = (k) => {
+    const q = E[k].pts, end = q.length - 3;
+    ids.push(k);
+    x += (E[k].len * (q[0] + q[end])) / 2; z += (E[k].len * (q[2] + q[end + 2])) / 2; len += E[k].len;
+  };
+  const to = (k, node) => { // to the far end, from edge k towards `node`
+    for (let n = 0; n < 8; n++) {
+      const on = straightOn(graph, k, node);
+      if (on < 0) break;
+      add(on);
+      k = on; node = E[on].a === node ? E[on].b : E[on].a;
+    }
+    return node;
+  };
+  add(id);
+  const b = to(id, E[id].b), a = to(id, E[id].a);
+  return { ids, x: x / (len || 1), z: z / (len || 1), dx: graph.nodes[3 * b] - graph.nodes[3 * a], dz: graph.nodes[3 * b + 2] - graph.nodes[3 * a + 2], len, a, b };
+}
+
 const CELL = 64; // metres a side of near()'s grid
 const cellKey = (i, j) => i * 65536 + j;
 

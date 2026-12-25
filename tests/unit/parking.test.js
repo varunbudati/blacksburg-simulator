@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { bays, parkingBays, PARKED, KINDS, ALLOWED } from '../../src/shared/parking.js';
-import { makeLine, roadSurface } from '../../src/shared/road.js';
+import { makeLine, MARK, roadSurface } from '../../src/shared/road.js';
 import { blockedAt } from '../../src/shared/nodrive.js';
 
 const config = JSON.parse(readFileSync(new URL('../../world.config.json', import.meta.url)));
@@ -262,4 +262,19 @@ test('a street bay on a narrow road keeps 2.25 m from the middle of a lane', () 
   // lanes 2.4 m wide: the middle of each 1.2 m from the middle of the road
   const list = bays(tile({ edges: [road({ nom: 2.4, half: 4.4 })] }), none);
   for (const c of list) assert.ok(Math.abs(Math.abs(c.z - 100) - 1.2) >= 2.25 - 1e-9, `at ${c.z - 100} from the middle`);
+});
+
+test('no street bay just before a stop or give way bar, or a crosswalk, on the side it is read from', () => {
+  // marks [s, kind, side]: side 1 for traffic running +x, whose right is the parking side 1, -1 the other way
+  const street = road();
+  street.marks = [[150, MARK.STOP, 1, 0], [50, MARK.GIVE, -1, 0], [100, MARK.LINES, 0, 0]];
+  const list = bays(tile({ edges: [street] }), none, { taken: 1, cap: Infinity });
+  const on = (side) => list.filter((c) => Math.sign(c.z - 100) === side).map((c) => c.x);
+  for (const [side, from, to] of [[1, 126, 150], [1, 90, 100], [-1, 50, 74], [-1, 100, 110]]) {
+    assert.ok(!on(side).some((x) => x > from && x < to), `${side}: a car in ${from}..${to}: ${on(side)}`);
+  }
+  // and only there: past a bar, and across the street from it, they park
+  assert.ok(on(1).some((x) => x > 150 && x < 170), 'past the bar');
+  assert.ok(on(-1).some((x) => x > 126 && x < 150), 'the other side');
+  assert.ok(on(1).some((x) => x > 50 && x < 74), 'the other side of the other bar');
 });

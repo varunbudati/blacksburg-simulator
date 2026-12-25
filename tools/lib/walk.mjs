@@ -1,6 +1,7 @@
 // walk.mjs: the graph of the mapped walks for walk.graph.json (format: src/shared/walk-graph.js). Bake only.
 // walksStage() makes the file from the raw map and the baked tiles; it needs no more of the bake.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { buildTileWalls } from '../../src/shared/collide.js';
 import { makeProjector } from '../../src/shared/geo.js';
 import { latticeHeight } from '../../src/shared/heightfield.js';
@@ -9,12 +10,13 @@ import { pointInRing, pointInRings, ringArea, ringCentroid, simplifyDP } from '.
 import { decodeRoads, FLAG, WALK_FLAG, roadSurface } from '../../src/shared/road.js';
 import { ceilingAt, decodeBuildings } from '../../src/shared/tiledata.js';
 import { tileKey } from '../../src/shared/tilegrid.js';
-import { WALK_FLAG_BITS as F } from '../../src/shared/walk-graph.js';
+import { decodeWalk, WALK_FLAG_BITS as F } from '../../src/shared/walk-graph.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
 import { metres, pathKind } from './classify.mjs';
 import { loadOsm } from './overpass.mjs';
 import { DATA, config } from './terrain.mjs';
 import { indexElements } from './world.mjs';
+import { lanesOf, signalWalks } from './roads/traffic.mjs';
 
 const HIGHWAYS = new Set(['footway', 'path', 'pedestrian', 'steps', 'cycleway']);
 const SNAP = 3;            // metres a sidewalk may lie from the drawn walk it moves onto
@@ -587,6 +589,12 @@ export function walksStage({ still = config.noDrive ?? [] } = {}) {
   });
   const text = JSON.stringify(graph);
   writeFileSync(`${DATA}walk.graph.json`, text);
+  // the lights of the signal crossings are timed by the walks over them
+  if (existsSync(`${DATA}traffic.json`)) {
+    const read = (name) => JSON.parse(readFileSync(`${DATA}${name}`, 'utf8'));
+    const traffic = read('traffic.json'), roads = read('roads.graph.json');
+    writeFileSync(`${DATA}traffic.json`, JSON.stringify(signalWalks(traffic, roads, decodeWalk(graph), lanesOf(roads, traffic, pathToFileURL(DATA)))));
+  }
   console.log(`walks: walk.graph.json ${text.length} bytes; ${JSON.stringify(report, (k, v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v))}`);
   return report;
 }

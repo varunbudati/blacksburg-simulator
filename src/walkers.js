@@ -46,8 +46,9 @@ function crowdEnv(store, tileSize) {
 }
 
 // cap, near, mid: quality.js. makeMaterial and makeSpot(capacity): the Realistic look's; without them, Classic's.
-// on false (?people=0): nothing is asked for until setOn(true). shape: see createPeople.
-export function createWalkers({ store, cap, near, mid, palette, scene, makeMaterial, makeSpot, on = true, warn = console.warn, shape, tileSize = TILE_SIZE }) {
+// on false (?people=0): nothing is asked for until setOn(true). shape: see createPeople. signal(): world.signal for the
+// crowd (the walk lights, traffic.js), or null where there are none and walkers look for cars.
+export function createWalkers({ store, cap, near, mid, palette, scene, makeMaterial, makeSpot, on = true, warn = console.warn, shape, signal = () => null, tileSize = TILE_SIZE }) {
   const env = crowdEnv(store, tileSize);
   const world = { player: { x: 0, y: 0, z: 0, vx: 0, vz: 0, onFoot: true }, cars: [], view: { x: 0, z: 0, dx: 0, dz: -1, cosHalf: 0.5 }, env };
   const dir = new THREE.Vector3();
@@ -57,6 +58,7 @@ export function createWalkers({ store, cap, near, mid, palette, scene, makeMater
     const p = world.player, view = world.view;
     p.x = player.x; p.y = player.y; p.z = player.z; p.vx = player.vx; p.vz = player.vz; p.onFoot = onFoot;
     world.cars = cars;
+    world.signal = signal();
     view.x = camera.position.x; view.z = camera.position.z;
     camera.getWorldDirection(dir);
     const flat = Math.hypot(dir.x, dir.z);
@@ -69,7 +71,7 @@ export function createWalkers({ store, cap, near, mid, palette, scene, makeMater
   const load = () => {
     if (!on) return Promise.resolve();
     loading ??= store.fetchWalk().then((json) => {
-      crowd = createCrowd(decodeWalk(json), { cap, seed: SEED });
+      crowd = createCrowd(decodeWalk(json), { cap, seed: SEED, classes: true });
       people = createPeople({ crowd, palette, makeMaterial, spot: makeSpot?.(cap), near, mid, shape });
       if (on) scene.add(people.object);
     }).catch((e) => warn(`people are not available: ${e.message}`));
@@ -81,6 +83,8 @@ export function createWalkers({ store, cap, near, mid, palette, scene, makeMater
     load,
     // the crowd that is there to be seen and driven round, or null
     crowd: () => (on && !held ? crowd : null),
+    // starts a class change now, as one does every few minutes by itself
+    classChange() { if (on && !held) crowd?.classChange(); },
     // a jump is under way: those of the place left are not stepped, and hold nothing back, until the next reset
     hold() { held = true; },
     reset(player, onFoot, cars, camera) {

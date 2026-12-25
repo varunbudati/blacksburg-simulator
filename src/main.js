@@ -185,6 +185,8 @@ async function main() {
   const walkers = createWalkers({
     store, palette, scene, cap: profile.people, near: profile.near, mid: profile.mid,
     makeMaterial: realistic?.people.material, makeSpot: realistic?.people.spot,
+    // the walk lights, which the traffic keeps (made just below)
+    signal: () => moving.signal(),
     on: new URLSearchParams(location.search).get('people') !== '0',
   });
   // The cars that drive the town. Their files are asked for after the start; ?traffic=0 leaves them out.
@@ -192,8 +194,9 @@ async function main() {
   let graphThere; // the road graph, asked for further down: null where it cannot be had
   const graphP = new Promise(r => { graphThere = r; });
   const moving = createMoving({
-    store, palette, scene, layer: trafficRoads, graph: () => graphP, people: walkers.crowd, cap: profile.traffic, radius: profile.trafficRadius,
-    makeMaterial: realistic?.avatarMaterial, on: new URLSearchParams(location.search).get('traffic') !== '0',
+    store, palette, scene, layer: trafficRoads, graph: () => graphP, people: walkers.crowd, cap: profile.traffic, radius: profile.trafficRadius, buses: profile.buses,
+    makeMaterial: realistic?.avatarMaterial, keep: [...worldConfig.noDrive, ...worldConfig.plainGround],
+    on: new URLSearchParams(location.search).get('traffic') !== '0',
   });
 
   const wb = store.worldBounds;
@@ -413,7 +416,7 @@ async function main() {
   // Filled at once only while nobody is looking; a graph that comes later fills the walks as they go.
   walkers.load().then(() => { if (booted && !started) resetPeople(); });
   // As the people: one that comes while somebody is playing fills the streets by itself, out of view.
-  moving.load().then(() => { if (booted && !started) moving.reset(...aboutTraffic()); });
+  moving.load().then(() => { if (booted && !started) resetAll(); });
   store.fetchFood()
     .then(food => mapscreen.setFood(food))
     .catch(e => console.warn(`the places to eat are not available: ${e.message}`));
@@ -460,7 +463,7 @@ async function main() {
     }
     sky.update(camera.position);
     walkers.draw(camera);
-    moving.draw();
+    moving.draw(camera);
     parkedCars.update(player.state.x, player.state.z);
     trees.follow?.(player.state.x, player.state.z); // Classic's; the Realistic trees follow in realistic.frame
     if (realistic) {
@@ -597,6 +600,7 @@ async function main() {
       if (on) resetPeople();
     },
     traffic: () => moving.info(),
+    classChange: () => walkers.classChange(),
     setTraffic: async on => {
       await moving.setOn(!!on);
       if (on) moving.reset(...aboutTraffic());

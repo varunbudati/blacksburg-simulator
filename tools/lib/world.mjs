@@ -1,5 +1,6 @@
 // The outline simplifying and sliver rules are adapted from the Campus toolkit's fetch_campus.py (MIT licence, see CREDITS.md).
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { makeProjector } from '../../src/shared/geo.js';
 import { latticeHeight } from '../../src/shared/heightfield.js';
 import { ringArea, ringCentroid, pointInRings, simplifyDP } from '../../src/shared/poly.js';
@@ -19,7 +20,8 @@ import { assembleTrees, scanHeights } from './treelist.mjs';
 import { cutLine, gridGround, roadInput, roadReport, shapeRoads } from './roads/input.mjs';
 import { protectOf } from './roads/protect.mjs';
 import { buildTraffic } from './roads/index.mjs';
-import { trafficReport } from './roads/traffic.mjs';
+import { crosswalks, lanesOf, signalWalks, trafficReport } from './roads/traffic.mjs';
+import { decodeWalk } from '../../src/shared/walk-graph.js';
 
 const OVERRIDES = `${ROOT}tools/overrides.json`;
 const ROOFS = `${ROOT}tools/roofs.json`; // made by tools/roofs/; the bake works without it
@@ -428,7 +430,7 @@ export function buildModel() {
 
   // roads ------------------------------------------------------------------------------------
   // They shape the ground, so everything that stands on it comes after them.
-  const roads = shapeRoads(roadInput({ ...roadParts(map, toWorld, baked), grid: gridGround(grid, G, originElevM) }));
+  const roads = shapeRoads({ ...roadInput({ ...roadParts(map, toWorld, baked), grid: gridGround(grid, G, originElevM) }), crosswalks: walked() });
   const at = latticeGround(roads.lattice);
   const ground = areas.filter((a) => !roads.joined.has(a.id)); // a parking strip that became part of its street is not drawn twice
 
@@ -528,16 +530,27 @@ export function roadsStage() {
   for (const line of roadReport(buildModel().roadReport)) console.log(`roads: ${line}`);
 }
 
+// The crosswalks of the walk graph on disk, where there is one: the bus stands clear of them.
+function walked() {
+  if (!existsSync(`${DATA}walk.graph.json`)) return [];
+  return crosswalks(decodeWalk(JSON.parse(readFileSync(`${DATA}walk.graph.json`, 'utf8'))));
+}
+
 // traffic.json by itself, from the raw map: the road network is made as far as its markings, which takes no ground. It
 // writes nothing else, and only when that network is the one of the shipped graph.
 export function trafficStage() {
   const { toWorld } = makeProjector(config);
   const baked = new Set(bakedKeys(config));
-  const { traffic, graph } = buildTraffic(roadInput(roadParts(readMap(loadOsm(), toWorld, baked, loadOverrides()), toWorld, baked)));
+  const { traffic, graph } = buildTraffic({ ...roadInput(roadParts(readMap(loadOsm(), toWorld, baked, loadOverrides()), toWorld, baked)), crosswalks: walked() });
   const shipped = JSON.parse(readFileSync(`${DATA}roads.graph.json`, 'utf8'));
   // all but what the profiles add: the heights, and which pieces are bridges
   const flat = (g) => JSON.stringify([g.n.filter((v, i) => i % 4 !== 2), g.e.map((v, i) => (i % 9 === 4 ? v & ~FLAG.BRIDGE : v)), g.u, g.t]);
   if (flat(graph) !== flat(shipped)) throw new Error('the roads of this map are not those of roads.graph.json: run the world stage');
+  // the walk graph on disk, where there is one; the walks stage does the same after making it
+  if (existsSync(`${DATA}walk.graph.json`)) {
+    const walk = decodeWalk(JSON.parse(readFileSync(`${DATA}walk.graph.json`, 'utf8')));
+    signalWalks(traffic, shipped, walk, lanesOf(shipped, traffic, pathToFileURL(DATA)));
+  }
   const text = JSON.stringify(traffic);
   writeFileSync(`${DATA}traffic.json`, text);
   for (const line of trafficReport(traffic, graph)) console.log(`traffic: ${line}`);

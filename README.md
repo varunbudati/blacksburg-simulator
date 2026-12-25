@@ -17,11 +17,11 @@ The map screen lists the town's places to eat under Food, by area, in both looks
 
 ## People
 
-People walk the mapped paths and sidewalks of campus and downtown, in both looks. They keep to the right, wait at the kerb for a car, and step aside for you where there is room; where there is none they turn back. You cannot walk through them. A campus view has up to 60 of them (25 in Smooth quality), a house street a handful, and a street with no mapped walk has nobody. Where a path meets a building they fade in and out, with no door. They are nobody in particular: no names, no likeness, no marks. Add `?people=0` to the address to leave them out.
+People walk the mapped paths and sidewalks of campus and downtown, in both looks. They keep to the right, wait at the kerb for a car or a walk light, stream from hall to hall every few minutes as when classes change, and step aside for you where there is room; where there is none they turn back. You cannot walk through them. A campus view has up to 60 of them (25 in Smooth quality), a house street a handful, and a street with no mapped walk has nobody. Where a path meets a building they fade in and out, with no door. They are nobody in particular: no names, no likeness, no marks. Add `?people=0` to the address to leave them out.
 
 ## Traffic
 
-Cars of no make drive the streets round you: on the right, more on the main roads than among houses, taking turns at crossings, and stopping for people and for you. None ever touches anyone, and they wait for as long as you stand or park in their way. There are no traffic lights or signs yet. Add `?traffic=0` to the address to leave them out.
+Cars of no make drive the streets round you: on the right, more on the main roads than among houses, going by the traffic lights and the stop and yield signs, and stopping for people and for you. A plain town bus goes round a loop and stands at its stops. None ever touches anyone, and they wait for as long as you stand or park in their way. The lights' timings are our own, not the town's. Add `?traffic=0` to the address to leave them out, lights and signs included.
 
 ## Driving
 

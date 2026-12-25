@@ -84,7 +84,7 @@ test.describe('on a phone', () => {
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
 
-  test('25 walk where a desktop has 60', async ({ page }) => {
+  test('20 walk between class changes where a desktop has 48', async ({ page }) => {
     await page.goto('./?style=classic');
     await page.waitForFunction(() => window.__sim, null, { timeout: 60_000 });
     await page.evaluate(() => window.__sim.setDrawing(false));
@@ -93,7 +93,7 @@ test.describe('on a phone', () => {
     expect((await page.evaluate(() => window.__sim.choice())).profile).toBe('smooth');
     await at(page, DOWNTOWN);
     const p = await people(page);
-    expect(p.target).toBe(25);
+    expect(p.target).toBe(20); // between class changes, 0.8 of the most
     expect(p.count).toBeGreaterThan(10);
     expect(p.count).toBeLessThanOrEqual(25);
   });

@@ -879,3 +879,32 @@ test('already on the edge of kept ground, it still stops for a person', () => {
     assert.ok(c.u === 0 && c.z < at[0][1] + 8, `${c.u} m/s at ${c.z}`);
   }
 });
+
+test('it goes into a moving car no deeper than it does a parked one: the corners count', () => {
+  for (const kind of KINDS) {
+    for (const off of [0, 0.9, 1.5, -1.2]) {
+      // a car standing across the way, and one askew, given as an outline
+      for (const turn of [NORTH, EAST, 0.6]) {
+        const box = [off, -12, turn, 2.4, 0.92];
+        const c = car(kind, 0, 0, 0, NORTH);
+        let most = 0;
+        run(c, { ...open(), boxes: [box] }, GAS, 4, () => {
+          const { length, width } = CARS[kind];
+          most = Math.max(most, lies({ x: c.x, z: c.z, yaw: c.yaw, hl: length / 2, hw: width / 2 }, { x: box[0], z: box[1], yaw: box[2], hl: box[3], hw: box[4] }));
+        });
+        assert.ok(most < 0.1, `${kind}, ${off} aside, turned ${turn}: ${most.toFixed(2)} m in`);
+      }
+    }
+  }
+});
+
+// how far two rectangles lie over each other, by the sides of both
+function lies(a, b) {
+  let least = Infinity;
+  for (const yaw of [a.yaw, a.yaw + Math.PI / 2, b.yaw, b.yaw + Math.PI / 2]) {
+    const ux = Math.sin(yaw), uz = -Math.cos(yaw);
+    const half = (c) => c.hl * Math.abs(Math.sin(c.yaw) * ux - Math.cos(c.yaw) * uz) + c.hw * Math.abs(Math.cos(c.yaw) * ux + Math.sin(c.yaw) * uz);
+    least = Math.min(least, half(a) + half(b) - Math.abs((b.x - a.x) * ux + (b.z - a.z) * uz));
+  }
+  return Math.max(least, 0);
+}

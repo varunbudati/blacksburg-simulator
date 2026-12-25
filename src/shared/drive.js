@@ -110,6 +110,7 @@ export function createCar(kind, x, y, z, yaw) {
 //     ground(x, z, fromY) -> { h, paved }   the highest ground or road at or under fromY
 //     solids(x, z, y) -> grid               of car-walls.js, for a car at that height
 //     others                                optional circle set [x, z, r, ...]: what the grid does not hold, the other car
+//     boxes                                 optional: the outlines of the moving cars, as car-walls.js pushOutline takes them
 //     blocked(x, z, y, r) -> null | 'water' | 'keep' | 'unloaded' | 'edge'   for a circle of radius r
 //     over(x, z, yaw, y, size) -> bool      optional: whether a part of the body (CARS' length and width) is over ground
 //                                           that is kept from cars: the circles leave its corners out
@@ -267,8 +268,8 @@ function substep(car, throttle, steerInput, handbrake, env) {
         vx -= give * nx; vz -= give * nz;
       }
     }
-    // the corners, and what is between the circles, against the parked cars
-    for (const [dx, dz] of pushOutline(grid, car.x, car.z, car.yaw, spec.length / 2, spec.width / 2)) {
+    // the corners, and what is between the circles, against the parked cars and the moving ones
+    for (const [dx, dz] of pushOutline(grid, car.x, car.z, car.yaw, spec.length / 2, spec.width / 2, env.boxes)) {
       const d = Math.hypot(dx, dz);
       if (!(d > 1e-6)) continue;
       settled = false; hit = true;
