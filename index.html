@@ -169,16 +169,16 @@
   #map-places button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid rgb(0 0 0 / .15); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; text-align: left; cursor: pointer; touch-action: pan-y; }
   #map-places ol span { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #861F41; color: #fff; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; }
   /* The places to eat: an area opens to its rows, a building of several to its names. */
-  #map-food { display: grid; gap: 4px; }
-  #map-places #map-food h3 { margin: 4px 0 0; }
-  #map-places #map-food button { flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
-  #map-food b { min-width: 0; font-weight: 400; overflow-wrap: anywhere; }
-  #map-food small { font-size: 12px; opacity: .7; }
-  #map-food button.area b, #map-food button.group b { font-weight: 600; }
-  #map-food button.area b::before, #map-food button.group b::before { content: '\25B8'; content: '\25B8' / ''; display: inline-block; width: 1.1em; color: #861F41; }
-  #map-food button[aria-expanded="true"] b::before { content: '\25BE'; content: '\25BE' / ''; }
-  #map-food ul ul { margin: 4px 0 2px 12px; }
-  #map-food p { margin: 4px 2px 0; font-size: 12px; opacity: .75; }
+  :is(#map-food, #map-shops) { display: grid; gap: 4px; }
+  #map-places :is(#map-food, #map-shops) h3 { margin: 4px 0 0; }
+  #map-places :is(#map-food, #map-shops) button { flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+  :is(#map-food, #map-shops) b { min-width: 0; font-weight: 400; overflow-wrap: anywhere; }
+  :is(#map-food, #map-shops) small { font-size: 12px; opacity: .7; }
+  :is(#map-food, #map-shops) button.area b, :is(#map-food, #map-shops) button.group b { font-weight: 600; }
+  :is(#map-food, #map-shops) button.area b::before, :is(#map-food, #map-shops) button.group b::before { content: '\25B8'; content: '\25B8' / ''; display: inline-block; width: 1.1em; color: #861F41; }
+  :is(#map-food, #map-shops) button[aria-expanded="true"] b::before { content: '\25BE'; content: '\25BE' / ''; }
+  :is(#map-food, #map-shops) ul ul { margin: 4px 0 2px 12px; }
+  :is(#map-food, #map-shops) p { margin: 4px 2px 0; font-size: 12px; opacity: .75; }
   @media (pointer: coarse) { #map-places button { min-height: 44px; } }
   #map button:focus-visible { outline: 3px solid #E5751F; outline-offset: 1px; }
   @media (pointer: coarse) and (max-height: 500px) { #toast { top: calc(max(12px, env(safe-area-inset-top)) + 88px); max-width: min(100vw - 320px, 460px); } }

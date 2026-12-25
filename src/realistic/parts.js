@@ -98,7 +98,7 @@ export function frame(B, f, heightAt) {
 
 // The lowest top of the wall between s0 and s1 of the front: walls reach the roof line, or the record's top without one.
 // With `eave` it is the underside of the eave that hangs in front of the wall, that far out.
-function wallTop(rec, f, s0, s1, eave = 0) {
+export function wallTop(rec, f, s0, s1, eave = 0) {
   if (!rec.roof) return rec.top;
   const tx = -f.nz, tz = f.nx, loop = rec.roof.loops[0], n = loop.y.length;
   let low = Infinity;

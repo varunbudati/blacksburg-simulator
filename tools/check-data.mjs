@@ -13,6 +13,7 @@ import { PHOTOS, webpSize } from '../src/shared/photofiles.js';
 import { protectOf } from './lib/roads/protect.mjs';
 import { segmentIndex } from './lib/scatter.mjs';
 import { G, config } from './lib/terrain.mjs';
+import { SIGNS } from '../src/realistic/signs-data.js';
 import { decodeWalk } from '../src/shared/walk-graph.js';
 import { LAMPS } from '../src/shared/lamp-posts.js';
 
@@ -379,19 +380,29 @@ if (manifest.roads || decoded.length || existsSync(GRAPH)) {
     else if (n > most) fail(`${n} ${name}, expected at most ${most}`);
   }
 }
-// the food list of the map screen, made by tools/food.mjs: [name, kind, area, where, x, z, ax, az, yaw, group]
-const FOOD_KINDS = ['restaurant', 'cafe', 'bar', 'pub', 'fast food', 'ice cream', 'bakery', 'food court'];
+// the lists of the map screen, made by tools/food.mjs, a row [name, kind, area, where, x, z, ax, az, yaw, group]
+const FOOD_KINDS = ['restaurant', 'cafe', 'bar', 'pub', 'fast food', 'ice cream', 'bakery', 'food court', 'brewery'];
+const SHOP_KINDS = ['books', 'clothes', 'gifts', 'jewelry', 'music', 'bicycles', 'sports', 'outdoor', 'art', 'crafts', 'frames', 'games', 'wine',
+  'food shop', 'market', 'flowers', 'garden', 'pets', 'home', 'cameras', 'cinema', 'theater', 'museum', 'gallery', 'arcade'];
 const FOOD_AREAS = ['campus', 'downtown', 'north', 'south', 'west', 'other'];
-const FOOD_LEAST = 120;
+const FOOD_LEAST = 120, SHOPS_LEAST = 20;
 if (existsSync(`${DATA}food.json`)) {
   const food = JSON.parse(readFileSync(`${DATA}food.json`, 'utf8'));
-  const spots = Array.isArray(food.spots) ? food.spots : [];
   if (food.v !== 1 || !/^\d{4}-\d\d-\d\d$/.test(food.date ?? '')) fail('food.json has no version 1 or no date');
-  if (spots.length < FOOD_LEAST) fail(`food.json has ${spots.length} places, expected at least ${FOOD_LEAST}`);
-  const bad = spots.findIndex((s) => !(Array.isArray(s) && s.length === 10 && s[0] && FOOD_KINDS.includes(s[1]) && FOOD_AREAS.includes(s[2])
-    && typeof s[3] === 'string' && typeof s[9] === 'string' && s.slice(4, 9).every(Number.isFinite)));
-  if (bad >= 0) fail(`food.json place ${bad} is not [name, kind, area, where, x, z, ax, az, yaw, group]`);
+  for (const [list, kinds, least] of [['spots', FOOD_KINDS, FOOD_LEAST], ['shops', SHOP_KINDS, SHOPS_LEAST]]) {
+    const rows = Array.isArray(food[list]) ? food[list] : [];
+    if (rows.length < least) fail(`food.json has ${rows.length} ${list}, expected at least ${least}`);
+    const bad = rows.findIndex((s) => !(Array.isArray(s) && s.length === 10 && s[0] && kinds.includes(s[1]) && FOOD_AREAS.includes(s[2])
+      && typeof s[3] === 'string' && typeof s[9] === 'string' && s.slice(4, 9).every(Number.isFinite)));
+    if (bad >= 0) fail(`food.json ${list} row ${bad} is not [name, kind, area, where, x, z, ax, az, yaw, group]`);
+  }
 } else fail('food.json is missing: run `npm run food`');
+// the names on the shop fronts, made by tools/signs.mjs
+const sign = SIGNS.findIndex((r) => !(r.place && r.name && /^-?\d+_-?\d+$/.test(r.tile) && r.at?.length === 3 && r.n?.length === 2
+  && [...r.at, ...r.n].every(Number.isFinite) && r.w > 0 && r.h > 0 && ['dark', 'light'].includes(r.ink) && ['serif', 'sans'].includes(r.face)));
+if (!SIGNS.length) fail('signs-data.js is empty: run `npm run signs`');
+if (sign >= 0) fail(`signs-data.js board ${sign} is not complete`);
+if (SIGNS.length * 2 > 5000) fail(`${SIGNS.length} name boards are more than 5,000 triangles`);
 if (!manifest.osmBase) fail('manifest.json has no osmBase');
 // the aerial photo of the map screen (tools/photo.py): each file there, of its size in pixels, and not too heavy
 const PHOTO_LIMIT = 6 * 1024 * 1024;

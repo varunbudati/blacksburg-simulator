@@ -21,6 +21,7 @@ import { buildRealSky } from './sky.js';
 import { farMaterial, floorMaterial, buildHills } from './hills.js';
 import { buildBlob } from './blob.js';
 import { createBook, needNear, FIRST_REACH } from './book.js';
+import { createSigns } from './signs.js';
 import style from '../styles/realistic.js';
 import { setSolid } from '../world/look.js';
 import { setTerrainMaterial, setFarColours } from '../world/terrain.js';
@@ -39,7 +40,8 @@ function onCampus(ring, campus) {
 
 // Every building of the tile except those in skipIds, as buildTileBuildings draws them in Classic, with the doors and
 // other shapes added. ctx is { heightAt, around, campus, plain, detail, material, fronts }: fronts is frontsById's map of
-// the hand-made street fronts, or left out.
+// the hand-made street fronts, or left out. report(rec, { dress, door, fronts }) hears what each building got, for
+// tools/signs.mjs.
 export function buildRealisticTile(tileData, skipIds, ctx) {
   const pieces = realisticPieces(tileData, skipIds, ctx);
   let step;
@@ -82,10 +84,14 @@ export function* realisticPieces(tileData, skipIds, ctx) {
       const door = addParts(B, rec, dress, front, { heightAt: onRoads, records: near.records, plain: ctx.plain, detail: ctx.detail, skip });
       if (door) B.setDoor(from, door);
       const paving = (x, z) => near.paving(x, z, heightAt(x, z));
+      const told = ctx.report && [];
       for (const { entry, line } of fronts) {
         const others = fronts.filter((f) => f.line !== line && f.entry.top != null).flatMap((f) => f.line.pieces);
-        addFront(B, from, rec, entry, dress, { paving, detail: ctx.detail, line, others });
+        const spaces = told && [];
+        addFront(B, from, rec, entry, dress, { paving, detail: ctx.detail, line, others, spaces });
+        told?.push({ entry, spaces });
       }
+      ctx.report?.(rec, { dress, door, fronts: told });
       B.setGround(from, heightAt);
       yield;
     }
@@ -176,6 +182,9 @@ export async function loadRealistic({ base, store, config, profileName, renderer
   // Whatever leaves the scene leaves the shadow picture out of date.
   const casting = layer => ({ ...layer, dispose: object => { layer.dispose(object); shadow.dirty(); } });
   const build = (tileData, skipIds) => buildRealisticTile(decoded(tileData), skipIds, ctx);
+  // the names on the shop fronts come and go with their tile: they join when it joins the scene, not when it is built
+  const signs = createSigns({ scene, style, small: detail === 0 || globalThis.matchMedia?.('(pointer: coarse)').matches });
+  const named = (tileData, object) => { object.userData.tile = tileKey(tileData.tx, tileData.tz); return object; };
 
   return {
     material,
@@ -184,11 +193,15 @@ export async function loadRealistic({ base, store, config, profileName, renderer
     dress,                // for the hand-built landmarks
     layer: (skipIds = new Set()) => casting({
       name: 'buildings',
-      build: tileData => build(tileData, skipIds),
-      pieces: tileData => realisticPieces(decoded(tileData), skipIds, ctx),
-      dispose: object => { if (object.geometry) object.geometry.dispose(); }, // the material is shared: never disposed
+      build: tileData => named(tileData, build(tileData, skipIds)),
+      *pieces(tileData) { return named(tileData, yield* realisticPieces(decoded(tileData), skipIds, ctx)); },
+      dispose: object => {
+        signs.remove(object.userData.tile);
+        if (object.geometry) object.geometry.dispose(); // the material is shared: never disposed
+      },
     }),
-    fallback: build,
+    signs: signs.shown,
+    fallback: build,         // of a landmark that failed: on campus, where no name hangs
     ground: casting(ground),
     trees: casting(trees.layer),
     sky,
@@ -204,6 +217,7 @@ export async function loadRealistic({ base, store, config, profileName, renderer
     // a tile has joined the scene
     tileReady(tileData) {
       trees.show(tileKey(tileData.tx, tileData.tz));
+      signs.add(tileKey(tileData.tx, tileData.tz));
       shadow.dirty();
     },
     // Before each picture. `state` is the player's, `busy` the streamer's; `force` draws the shadows now. The trees go

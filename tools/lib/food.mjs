@@ -1,5 +1,6 @@
-// food.mjs: the food places of the town for the map screen: a map query of their own, one row per place, and a spot
-// before each door to arrive at. The town is not re-baked for them; run `npm run food` again after a re-bake.
+// food.mjs: the places to eat and drink, and the shops and theaters, of the town for the map screen: a map query of their
+// own, one row per place, and a spot before each door to arrive at. The town is not re-baked for them; run `npm run food`
+// again after a re-bake.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fetchWithRetry } from './http.mjs';
@@ -13,6 +14,7 @@ import { pointInRings, ringArea } from '../../src/shared/poly.js';
 import { tileKey, tileOf } from '../../src/shared/tilegrid.js';
 import { makeProjector } from '../../src/shared/geo.js';
 import { MOVE } from '../../src/shared/move.js';
+import { personal } from './names.mjs';
 import { makeStore } from '../../src/world/store.js';
 import { surroundings, frontOf } from '../../src/realistic/site.js';
 import { RealBatch } from '../../src/realistic/batch.js';
@@ -20,11 +22,25 @@ import { addParts } from '../../src/realistic/parts.js';
 import { dressFor } from '../../src/realistic/rules.js';
 import { addBuilding } from '../../src/world/buildings.js';
 import { landmarksLayer } from '../../src/landmarks/index.js';
-import { arrivalPoint, arrivalBlocked, poorFooting } from '../../src/ui/places.js';
+import { PLACES, arrivalPoint, arrivalBlocked, poorFooting } from '../../src/ui/places.js';
+import { SIGNS } from '../../src/realistic/signs-data.js';
 
-export const KINDS = ['restaurant', 'cafe', 'bar', 'pub', 'fast food', 'ice cream', 'bakery', 'food court'];
+export const KINDS = ['restaurant', 'cafe', 'bar', 'pub', 'fast food', 'ice cream', 'bakery', 'food court', 'brewery'];
 export const AREAS = ['campus', 'downtown', 'north', 'south', 'west', 'other'];
 const KIND_OF = { restaurant: 'restaurant', cafe: 'cafe', bar: 'bar', biergarten: 'bar', pub: 'pub', fast_food: 'fast food', ice_cream: 'ice cream', food_court: 'food court' };
+
+// The words for shops and shows, by the map's tags. What is not named here is not listed.
+const SHOP_WORDS = [
+  ['shop', { books: 'books', clothes: 'clothes', boutique: 'clothes', shoes: 'clothes', gift: 'gifts', jewelry: 'jewelry', music: 'music', musical_instrument: 'music',
+    bicycle: 'bicycles', sports: 'sports', outdoor: 'outdoor', art: 'art', craft: 'crafts', frame: 'frames', video_games: 'games', games: 'games', wine: 'wine',
+    health_food: 'food shop', confectionery: 'food shop', chocolate: 'food shop', deli: 'food shop', cheese: 'food shop', greengrocer: 'food shop',
+    supermarket: 'market', convenience: 'market', florist: 'flowers', garden_centre: 'garden', country_store: 'garden', pet: 'pets',
+    interior_decoration: 'home', furniture: 'home', houseware: 'home', carpet: 'home', camera: 'cameras' }],
+  ['amenity', { cinema: 'cinema', theatre: 'theater', arts_centre: 'theater' }],
+  ['tourism', { museum: 'museum', gallery: 'gallery' }],
+  ['leisure', { amusement_arcade: 'arcade' }],
+];
+export const SHOP_KINDS = [...new Set(SHOP_WORDS.flatMap(([, words]) => Object.values(words)))];
 
 const FILE = `${CACHE}food.json`, BOX_FILE = `${CACHE}food.box.json`;
 const OVERRIDES = fileURLToPath(new URL('../food-overrides.json', import.meta.url));
@@ -39,7 +55,11 @@ export function foodQuery(cfg = config) {
   return `[out:json][timeout:180][bbox:${s},${w},${n},${e}];
 (
   nwr["amenity"~"^(restaurant|cafe|bar|pub|fast_food|ice_cream|food_court|biergarten)$"];
-  nwr["shop"~"^(bakery|pastry)$"];
+  nwr["craft"="brewery"];
+  nwr["shop"];
+  nwr["amenity"~"^(cinema|theatre|arts_centre)$"];
+  nwr["tourism"~"^(museum|gallery)$"];
+  nwr["leisure"="amusement_arcade"];
 );
 out center tags;`;
 }
@@ -73,13 +93,13 @@ async function download({ offline, refresh }) {
   return checkFood(buf);
 }
 
-// The named places that are still in business. `lat, lon` of a way or relation is its centre.
-export function parsePlaces(json) {
+// The named places that are still in business, of the kinds kindOf gives. `lat, lon` of a way or relation is its centre.
+function named(json, kindOf) {
   const out = [];
   for (const e of json.elements) {
     const tags = e.tags ?? {};
-    const kind = KIND_OF[tags.amenity] ?? (tags.shop === 'bakery' || tags.shop === 'pastry' ? 'bakery' : null);
-    const gone = tags.disused === 'yes' || tags.abandoned === 'yes' || Object.keys(tags).some((k) => /^(disused|was):(amenity|shop)$/.test(k));
+    const kind = kindOf(tags);
+    const gone = tags.disused === 'yes' || tags.abandoned === 'yes' || Object.keys(tags).some((k) => /^(disused|was):(amenity|shop|craft|tourism|leisure)$/.test(k));
     const name = tags.name?.trim(), at = e.center ?? e;
     if (!kind || !name || gone || !Number.isFinite(at.lat)) continue;
     const street = tags['addr:street'] ?? '';
@@ -87,6 +107,14 @@ export function parsePlaces(json) {
   }
   return out;
 }
+
+const eating = (tags) => KIND_OF[tags.amenity] ?? (tags.shop === 'bakery' || tags.shop === 'pastry' ? 'bakery' : tags.craft === 'brewery' ? 'brewery' : null);
+
+export const parsePlaces = (json) => named(json, eating);
+
+// Shops and shows that are not places to eat. A brand tag marks a chain; a title marks a person's own name.
+export const parseShops = (json) => named(json, (tags) => (eating(tags) || tags.brand || tags['brand:wikidata'] || personal(tags.name ?? '') ? null
+  : SHOP_WORDS.map(([key, words]) => words[tags[key]]).find(Boolean)));
 
 const SAME = 25; // m: the same name this close is one place mapped twice
 
@@ -105,10 +133,17 @@ export function onePerPlace(list, closed) {
   return { places: kept.filter((p) => !gone.some((c) => p.ids.includes(c.id))), gone, missing: closed.filter((c) => !isThere(c)) };
 }
 
+// `list` without what is also in `listed` (the same name close by, or in one building) or has a name in `known`.
+export function apart(list, listed, known) {
+  const low = (name) => name.trim().toLowerCase();
+  return list.filter((p) => !known.includes(low(p.name)) && !listed.some((q) => low(q.name) === low(p.name)
+    && (Math.hypot(p.x - q.x, p.z - q.z) <= SAME || (p.building !== null && p.building === q.building))));
+}
+
 export function areaOf(x, z, campus) {
   if (pointInRings([campus], x, z)) return 'campus';
-  if (x >= 340 && x <= 1150 && z >= -700 && z <= 60) return 'downtown';
-  if (x >= 750 && z > 60) return 'south';
+  if (x >= 340 && x <= 1150 && z >= -700 && z <= 90) return 'downtown';
+  if (x >= 750 && z > 90) return 'south';
   if (z <= -650 && x > 100 && x < 1600) return 'north';
   return x <= -700 ? 'west' : 'other';
 }
@@ -348,7 +383,7 @@ export function clearAt(ground, x, z) {
 const NEAR = 5; // m: a point this close outside an outline is in that building
 
 // The building a place is in: its own way or relation, else the smallest outline that holds it, else the nearest.
-function buildingOf(place, records) {
+export function buildingOf(place, records) {
   const own = records.find((r) => r.rec.id === place.id);
   if (own) return own;
   let best = null, size = Infinity, near = null, dist = NEAR;
@@ -369,12 +404,36 @@ function buildingOf(place, records) {
   return best ?? near;
 }
 
-// The spot for one place: before its building, else where the map screen would put a player for any place, else the
+// About how wide the lettering of a name comes out on a board h high (signs.js, fit).
+export const lettering = (name, h) => 0.58 * name.length * Math.min(h / 1.15, 0.4 / 0.72);
+
+// Where to stand to read a place's own board: before its middle, facing it, far enough that a phone held upright takes
+// the whole name in (its view is about 0.65 m wide for each metre off, the camera is 4.5 m behind, and the letters come
+// out a little narrower than lettering() reckons), with nothing built between that camera and either end of the name.
+// Downtown a pavement is narrow and the player stands close to the wall, or else the board is read from across the street.
+export function signSpot({ at: [x, , z], n: [nx, nz], w, h, name }, open, stand) {
+  const wide = 0.82 * Math.min(w, lettering(name, h)), need = wide / 0.65 - 4.5;
+  const far = Math.min(8, Math.max(4, lettering(name, h) / 0.65 - 4.5));
+  const tried = [far, far + 1, far - 1, 3, 2.5, 2, 1.5, 8, 10, 12, 14, 16];
+  const outs = [...tried.filter((out) => out >= need), ...tried.filter((out) => out < need)]; // too close only for want of room
+  const points = [0, 0.6, -0.6, 1.2, -1.2].map((t) => [x + nz * t, z - nx * t]);
+  const sees = (px, pz) => [-wide / 2, wide / 2].every((end) => {
+    const cx = px + nx * 4.5, cz = pz + nz * 4.5;
+    for (let k = 0; k <= 0.85; k += 0.02) if (!open(cx + (x + nz * end - cx) * k, cz + (z - nx * end - cz) * k)) return false;
+    return true;
+  });
+  return before({ nx, nz }, outs.map((out) => [points, [out]]), open, (px, pz) => stand(px, pz) && sees(px, pz));
+}
+
+// The spot for one place: before its board where it has one, else before its building, else where the map screen would put a player for any place, else the
 // nearest good spot round it. `how` says which.
-function arrive(ground, place, building, fronts, projector) {
+export function arrive(ground, place, building, fronts, projector) {
   const { store } = ground;
   const stand = (x, z) => clearAt(ground, x, z) && !poorFooting(store, x, z) && !(config.plainGround ?? []).some((ring) => pointInRings([ring], x, z));
   const open = (x, z) => openAt(ground, x, z);
+  const sign = SIGNS.find((s) => (place.ids ?? [place.id]).includes(s.place));
+  const read = sign && signSpot(sign, open, stand);
+  if (read) return { ...read, how: 'sign' };
   if (building) {
     const near = ground.around(building.tx, building.tz), front = frontOf(building.rec, near, store.heightAt);
     const own = fronts.filter((e) => e.id === building.rec.id);
@@ -412,31 +471,37 @@ export async function loadFronts(url = FRONTS_DATA) {
 }
 
 // Downloads (or reads the cache), works out every place and writes public/data/food.json. Returns what was written, the
-// places behind the rows, and what the closed list found.
+// places behind the rows of both lists, and what the overrides found.
 export async function makeFood({ offline = false, refresh = false, write = true } = {}) {
   const json = await download({ offline, refresh });
   const projector = makeProjector(config);
   const manifest = JSON.parse(readFileSync(`${DATA}manifest.json`, 'utf8'));
-  const found = parsePlaces(json)
-    .map((p) => { const [x, z] = projector.toWorld(p.lat, p.lon); return { ...p, x, z }; })
-    .filter((p) => manifest.tiles[tileKey(...tileOf(p.x, p.z))]);
-  const ground = loadGround(found.map((p) => [p.x, p.z]));
-  for (const p of found) {
+  const plain = (p) => (config.plainGround ?? []).some((ring) => pointInRings([ring], p.x, p.z));
+  const inTown = (list) => list.map((p) => { const [x, z] = projector.toWorld(p.lat, p.lon); return { ...p, x, z }; })
+    .filter((p) => manifest.tiles[tileKey(...tileOf(p.x, p.z))] && !plain(p));
+  const food = inTown(parsePlaces(json)), shops = inTown(parseShops(json));
+  const ground = loadGround([...food, ...shops].map((p) => [p.x, p.z]));
+  for (const p of [...food, ...shops]) {
     p.at = buildingOf(p, ground.records);
     p.building = p.at?.rec.id ?? null;
     p.buildingName = p.at?.rec.name ?? null;
   }
-  const { places, gone, missing } = onePerPlace(found, JSON.parse(readFileSync(OVERRIDES, 'utf8')).closed);
+  // closed places leave both lists; chains and shops with no sign of life leave the shops
+  const { closed, chain, unseen } = JSON.parse(readFileSync(OVERRIDES, 'utf8'));
+  const eat = onePerPlace(food, closed);
+  const sell = onePerPlace(shops, [...closed, ...chain, ...unseen]);
+  const gone = [...eat.gone, ...sell.gone];
+  const missing = [...closed, ...chain, ...unseen].filter((c) => !gone.some((g) => g.id === c.id));
   const fronts = await loadFronts();
-  const rows = labelled(places.map((p) => ({ ...p, area: areaOf(p.x, p.z, config.campus) })))
+  const rowsOf = (places) => labelled(places.map((p) => ({ ...p, area: areaOf(p.x, p.z, config.campus) })))
     .map((p) => ({ ...p, arrival: arrive(ground, p, p.at, fronts, projector) }))
     .sort((a, b) => AREAS.indexOf(a.area) - AREAS.indexOf(b.area) || a.name.localeCompare(b.name, 'en') || a.x - b.x || a.z - b.z);
-  const data = {
-    v: 1,
-    date: json.osm3s.timestamp_osm_base.slice(0, 10),
-    spots: rows.map((p) => [p.name, p.kind, p.area, p.where, tenth(p.x), tenth(p.z), p.arrival.x, p.arrival.z, p.arrival.yaw, p.group]),
-  };
+  const rows = rowsOf(eat.places);
+  const shopRows = rowsOf(apart(sell.places, eat.places, PLACES.map((p) => p.name.toLowerCase())));
+  const spot = (p) => [p.name, p.kind, p.area, p.where, tenth(p.x), tenth(p.z), p.arrival.x, p.arrival.z, p.arrival.yaw, p.group];
+  const data = { v: 1, date: json.osm3s.timestamp_osm_base.slice(0, 10), spots: rows.map(spot), shops: shopRows.map(spot) };
   // a row to a line, so that a change can be read
-  if (write) writeFileSync(OUT_FILE, `{"v":1,"date":${JSON.stringify(data.date)},"spots":[\n${data.spots.map((s) => JSON.stringify(s)).join(',\n')}\n]}\n`);
-  return { data, rows, gone, missing, fronts: fronts.length };
+  const lines = (list) => `[\n${list.map((r) => JSON.stringify(r)).join(',\n')}\n]`;
+  if (write) writeFileSync(OUT_FILE, `{"v":1,"date":${JSON.stringify(data.date)},"spots":${lines(data.spots)},"shops":${lines(data.shops)}}\n`);
+  return { data, rows, shopRows, gone, missing, fronts: fronts.length };
 }

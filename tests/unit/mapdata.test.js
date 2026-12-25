@@ -159,6 +159,13 @@ test('the places to eat are listed by area, A to Z, a building of several as one
   assert.deepEqual(campus.marks, [{ name: 'Made Hall', x: 12, z: 22 }, { name: 'Aside', x: -100, z: -100 }, { name: 'Nook', x: 100, z: 100 }]);
 });
 
+test('the shops are listed as the places to eat are, under ids of their own', () => {
+  assert.deepEqual(foodList(food).shops, [], 'a file with no shops');
+  const list = foodList({ ...food, shops: [['Made Books', 'books', 'downtown', '', 1, 2, 3, 4, 0.5, '']] });
+  assert.deepEqual(list.shops.map(a => [a.id, a.name, a.count]), [['downtown', 'Downtown', 1]]);
+  assert.deepEqual(list.shops[0].rows, [{ name: 'Made Books', note: 'books', place: { id: 'shop-0', name: 'Made Books', at: { x: 3, z: 4, yaw: 0.5 } } }]);
+});
+
 test("a group's bounds hold its spots and are 300 m or more", () => {
   const near = groupBounds([{ x: 10, z: 20 }, { x: 14, z: 24 }]);
   assert.deepEqual(near, { minX: -138, maxX: 162, minZ: -128, maxZ: 172 });

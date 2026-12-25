@@ -52,6 +52,22 @@ for (const quality of ['detailed', 'smooth']) {
   });
 }
 
+const collegeAvenue = (page) => page.evaluate(() => window.__sim.signs().filter((s) => / College Ave$/.test(s.of[1] ?? '')).length);
+
+test('the names stand on the fronts of College Avenue in Realistic, and none in Classic', async ({ page }) => {
+  test.slow();
+  const [at, to] = VIEWS['College Avenue from Draper Road'];
+  await boot(page, './?style=realistic');
+  const s = await view(page, at, to);
+  expect(s.glError).toBe(0);
+  expect(await collegeAvenue(page)).toBeGreaterThanOrEqual(3);
+  await view(page, [-560, 168], [-560, 100]); // across the campus: the names leave with their tiles
+  expect(await collegeAvenue(page)).toBe(0);
+  await boot(page, './?style=classic');
+  await view(page, at, to);
+  expect(await page.evaluate(() => window.__sim.signs())).toEqual([]);
+});
+
 test('Classic asks for none of the Realistic code, downtown too', async ({ page }) => {
   const scripts = [];
   page.on('request', r => { if (/\/assets\/[^/]*\.js$|\/materials\//.test(r.url())) scripts.push(r.url()); });

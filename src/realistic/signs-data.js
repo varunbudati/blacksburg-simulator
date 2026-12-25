@@ -1,0 +1,41 @@
+// Made by tools/signs.mjs (npm run signs) from tools/signs.json and the map data. Do not edit.
+//
+// A board a row: the place's map id and its name as the map has it; of: the front [map id, address, unit] or the
+// building [map id]; the tile it is built with; at: its middle; n: the way it faces; w, h in m; board: the colour of a
+// board of its own, or null where the letters go on the front's; ink: 'dark' or 'light'; face: 'serif' or 'sans'.
+export const SIGNS = [
+  {"place":"n937026389","name":"Green's Grill & Sushi Bar","of":["w1451486546","109 College Ave",3],"tile":"2_-2","at":[585.67,10.56,-313.18],"n":[-0.6396,-0.7687],"w":7.81,"h":0.62,"board":"fronts.cream","ink":"dark","face":"sans"},
+  {"place":"w32935297","name":"The Lyric","of":["w32935297","135 College Ave",0],"tile":"2_-2","at":[572.59,10.74,-304.37],"n":[-0.6429,-0.766],"w":4.08,"h":0.93,"board":null,"ink":"dark","face":"sans"},
+  {"place":"n936994832","name":"Gillie's","of":["w1451486547","153 College Ave",0],"tile":"2_-2","at":[540.13,9.5,-273.89],"n":[-0.6402,-0.7682],"w":3.18,"h":0.62,"board":"fronts.limestone","ink":"dark","face":"sans"},
+  {"place":"n478269122","name":"Souvlaki","of":["w1451506294","201 College Ave",1],"tile":"2_-1","at":[521.32,10.13,-260.75],"n":[-0.6212,-0.7836],"w":3.52,"h":0.41,"board":null,"ink":"dark","face":"serif"},
+  {"place":"n370923766","name":"Bollo's Cafe & Bakery","of":["w1451486548","206 Draper Rd",0],"tile":"2_-1","at":[559.16,9.47,-242.58],"n":[-0.7669,0.6417],"w":6.19,"h":0.62,"board":"fronts.limestone","ink":"dark","face":"serif"},
+  {"place":"n370934406","name":"PK's Bar & Grill","of":["w32940218","432 N Main St",1],"tile":"2_-2","at":[515.03,20.51,-493.83],"n":[-0.7232,0.6906],"w":3.57,"h":0.5,"board":"fronts.white","ink":"dark","face":"serif"},
+  {"place":"w1444465835","name":"The Maroon Door","of":["w1444465835","418 N Main St",2],"tile":"2_-2","at":[558.74,18.78,-450.37],"n":[-0.7564,0.6542],"w":4.23,"h":0.66,"board":"fronts.awnRed","ink":"light","face":"sans"},
+  {"place":"n370934384","name":"Hokie House Restaurant","of":["w32940214","322 N Main St",0],"tile":"2_-2","at":[581.76,16.82,-415.13],"n":[-0.7461,0.6659],"w":3.54,"h":0.62,"board":"fronts.awnOrange","ink":"dark","face":"sans"},
+  {"place":"n937046994","name":"Sharkey's","of":["w32935287","220 N Main St",0],"tile":"2_-2","at":[621.76,11.67,-333.78],"n":[-0.7654,0.6435],"w":3.53,"h":0.62,"board":"fronts.awnYellow","ink":"dark","face":"serif"},
+  {"place":"n937028542","name":"Sugar Magnolia","of":["w1454076410","102 N Main St",0],"tile":"2_-1","at":[718.36,14.06,-219.69],"n":[-0.7682,0.6402],"w":5.26,"h":0.62,"board":"fronts.greyStone","ink":"dark","face":"sans"},
+  {"place":"w54789333","name":"The Blacksburg Tavern","of":["w54789333","105 S Main St",1],"tile":"2_-1","at":[760.73,15.91,-175.46],"n":[-0.7526,0.6585],"w":2.32,"h":0.66,"board":"fronts.white","ink":"dark","face":"sans"},
+  {"place":"w54789331","name":"Cabo Fish Taco","of":["w54789331","117 S Main St",2],"tile":"3_-1","at":[797.3,14.83,-129.21],"n":[-0.7498,0.6616],"w":3.17,"h":0.6,"board":"fronts.white","ink":"dark","face":"sans"},
+  {"place":"n13093327105","name":"Namaste Kitchen","of":["w1451486546","239 N Main",1],"tile":"2_-2","at":[606.6,10.93,-326.25],"n":[0.7663,-0.6425],"w":4.76,"h":0.66,"board":"fronts.white","ink":"dark","face":"sans"},
+  {"place":"n937022723","name":"Joe’s Diner","of":["w1451486553","221 N Main",1],"tile":"2_-2","at":[621.46,10.72,-308.28],"n":[0.7641,-0.6451],"w":3.43,"h":0.62,"board":"fronts.board","ink":"dark","face":"sans"},
+  {"place":"n937028891","name":"Campus Emporium","of":["w1451486554","207 N Main",0],"tile":"2_-2","at":[641.58,11.1,-285.07],"n":[0.7583,-0.6519],"w":4.76,"h":0.66,"board":"fronts.brownRed","ink":"light","face":"serif"},
+  {"place":"n937066162","name":"Champs Sportsbar & Cafe","of":["w1451287487","111 N Main",0],"tile":"2_-1","at":[704.86,14.26,-212.8],"n":[0.7526,-0.6585],"w":2.14,"h":0.66,"board":"fronts.greyGreen","ink":"dark","face":"serif"},
+  {"place":"w1386665531","name":"Benny Marzano's Pizza","of":["w1386665531"],"tile":"2_-1","at":[607.69,10.47,-210.96],"n":[-0.6463,-0.7631],"w":4.56,"h":0.5,"board":"trim.light","ink":"dark","face":"sans"},
+  {"place":"n359637620","name":"The Cellar","of":["w32935280"],"tile":"2_-2","at":[630.86,11.93,-360.83],"n":[0.632,0.7749],"w":2.38,"h":0.5,"board":"trim.other","ink":"dark","face":"sans"},
+  {"place":"n937083095","name":"Rivermill Bar and Grill","of":["w1451486547"],"tile":"2_-2","at":[551.7,8.99,-251.56],"n":[-0.7652,0.6438],"w":4.95,"h":0.5,"board":"fronts.limestone","ink":"dark","face":"sans"},
+  {"place":"n937004786","name":"The Little Bookworm","of":["w54788999"],"tile":"3_0","at":[958.17,23.56,55.3],"n":[-0.7494,0.6621],"w":4.16,"h":0.5,"board":"trim.light","ink":"dark","face":"serif"},
+  {"place":"n570170276","name":"Chantilly Lace","of":["w51326940"],"tile":"-5_-4","at":[-1070.97,18.64,-1001.11],"n":[-0.383,-0.9237],"w":3.17,"h":0.5,"board":"trim.light","ink":"dark","face":"sans"},
+  {"place":"n936998830","name":"India Garden","of":["w78473602"],"tile":"0_-4","at":[34.15,12.76,-787.13],"n":[0.6167,0.7872],"w":2.78,"h":0.5,"board":"trim.light","ink":"dark","face":"sans"},
+  {"place":"n937036772","name":"Sushi Factory","of":["r1723733"],"tile":"-5_-3","at":[-1068.86,17.1,-702.68],"n":[0.9235,-0.3837],"w":2.97,"h":0.5,"board":"trim.light","ink":"dark","face":"serif"},
+  {"place":"n937060450","name":"Pupuseria Mari 2","of":["w289406980"],"tile":"7_4","at":[1959.7,35.43,1155.8],"n":[-0.9687,0.2483],"w":3.57,"h":0.5,"board":"trim.other","ink":"dark","face":"sans"},
+  {"place":"n937095738","name":"El Rodeo Restaurant","of":["w54787820"],"tile":"7_6","at":[1867.96,25.26,1603.39],"n":[0.4239,-0.9057],"w":4.16,"h":0.5,"board":"trim.light","ink":"dark","face":"sans"},
+  {"place":"n937107931","name":"Ocean Samurai","of":["w54787813"],"tile":"7_6","at":[1828.06,25.26,1647.35],"n":[0.9419,-0.3359],"w":2.97,"h":0.5,"board":"trim.other","ink":"dark","face":"sans"},
+  {"place":"n9831157417","name":"Kuma Moon","of":["r1723738"],"tile":"-5_-3","at":[-1009.89,15.49,-564.93],"n":[0.9288,-0.3706],"w":2.18,"h":0.5,"board":"trim.light","ink":"dark","face":"serif"},
+  {"place":"n13021587939","name":"Hello Bagel","of":["w54787398"],"tile":"7_5","at":[1814.95,28.63,1329.02],"n":[0.9351,-0.3543],"w":2.58,"h":0.5,"board":"trim.light","ink":"dark","face":"sans"},
+  {"place":"w54782261","name":"Hethwood Market","of":["w54782261"],"tile":"-9_2","at":[-2284.98,7.66,669.54],"n":[-0.4571,-0.8894],"w":2.89,"h":0.42,"board":"trim.light","ink":"dark","face":"sans"},
+  {"place":"n14006279525","name":"The Hatch","of":["w784604643"],"tile":"7_6","at":[1926.14,25.39,1561.35],"n":[0.9712,-0.2384],"w":2.18,"h":0.5,"board":"trim.other","ink":"dark","face":"sans"},
+  {"place":"w778973074","name":"Eastern Divide","of":["w778973074"],"tile":"11_16","at":[2835.81,22.89,4117.35],"n":[0.9257,-0.3782],"w":3.17,"h":0.5,"board":"trim.light","ink":"dark","face":"serif"},
+  {"place":"w1293788516","name":"622 North","of":["w1293788516"],"tile":"0_-3","at":[235.22,22.51,-759.87],"n":[-0.6873,0.7263],"w":2.18,"h":0.5,"board":"trim.other","ink":"dark","face":"sans"},
+  {"place":"n937128080","name":"Vintage Cellar","of":["w1537462934"],"tile":"6_5","at":[1801.06,29,1292.05],"n":[0.9347,-0.3554],"w":3.17,"h":0.5,"board":"trim.other","ink":"dark","face":"sans"},
+  {"place":"n937011957","name":"RunAbout Sports","of":["w54787853"],"tile":"6_5","at":[1781.86,26.11,1521.05],"n":[0.9374,-0.3482],"w":3.13,"h":0.66,"board":"trim.light","ink":"dark","face":"sans"},
+];

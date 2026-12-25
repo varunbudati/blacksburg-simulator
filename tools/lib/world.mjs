@@ -486,8 +486,8 @@ export function buildModel() {
 
   // trees -----------------------------------------------------------------------------------
   const mapped = [];
-  for (const [, n] of [...nodes.entries()].sort((a, b) => a[0] - b[0])) {
-    if (n.tags?.natural === 'tree') mapped.push({ x: n.p[0], z: n.p[1], kind: n.tags.leaf_type === 'needleleaved' ? 1 : 0 });
+  for (const [id, n] of [...nodes.entries()].sort((a, b) => a[0] - b[0])) {
+    if (n.tags?.natural === 'tree' && !overrides[`n${id}`]?.gone) mapped.push({ x: n.p[0], z: n.p[1], kind: n.tags.leaf_type === 'needleleaved' ? 1 : 0 });
   }
   for (const w of wayList) {
     if (w.tags?.natural !== 'tree_row') continue;

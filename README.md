@@ -11,9 +11,9 @@ It starts with campus and grows to cover the whole town. Walk the Drillfield, he
 
 > Unofficial fan project. Not affiliated with or endorsed by Virginia Tech.
 
-## Places to eat
+## Places to eat and shops
 
-The map screen lists the town's places to eat under Food, by area, in both looks. Open an area to see its names on the picture and in a list, and choose one to stand outside it: at a door downtown where the building has one drawn, else by the nearest street wall. The list is from OpenStreetMap, carries its date on screen, and is only as complete and current as the map.
+The map screen lists the town's places to eat and drink under Food, and its local shops, cinemas and theaters under Shops and theaters, by area, in both looks. Chains are left out of the shops. Open an area to see its names on the picture and in a list, and choose one to stand outside it: before its name where a front carries it, else at a door downtown where the building has one drawn, else by the nearest street wall. The lists are from OpenStreetMap, carry its date on screen, and are only as complete and current as the map.
 
 ## People
 
@@ -64,7 +64,8 @@ It is a model made from public data, not a survey:
 - Roads are built from the map's tags and rules: lane widths, kerbs, markings and the height of a bridge are estimates, the ground beside a road is reshaped to meet it, and some road edges and junctions have small gaps or steps.
 - The hand-built places are estimates too: their colours, the faces no open photograph shows and much of the small detail are invented. The stadium's stands cannot be climbed, and all four of its corners are open, though some may not be in real life. The reading room in the bridge has windows but no inside.
 - Some roofs are chosen by rule, a plain flat or pitched one, where the scan cannot make one out.
-- The shop fronts downtown show how the streets looked when they were photographed, mostly some years ago. Window and door sizes are judged by eye, some fronts are filled in by rule where no photograph shows them, and what is behind the glass is invented. They carry no lettering or logos.
+- The shop fronts downtown show how the streets looked when they were photographed, mostly some years ago. Window and door sizes are judged by eye, some fronts are filled in by rule where no photograph shows them, and what is behind the glass is invented.
+- In the Realistic look many local shops, places to eat and theaters have their names on their fronts, in plain lettering of the simulator's own, not the real signs. Chains and campus buildings have none, and neither does a place with no clear spot for a board. The names are from OpenStreetMap and only as current as the list they were checked against.
 - The laser scan was flown in January 2018. A newer building takes its height from the map or the town's list, or else a rule, and has a flat or rule-made roof, and a building that is newer than the map download is missing.
 - The same scan shows where trees stood in January 2018. Trees cut since still stand, newer ones are missing, a tree far from any building is often missing, and a few finds may be something else.
 - Outside the detailed tiles the ground is plain: its shape, woods and water, with no roads, buildings or standing trees.
@@ -102,5 +103,5 @@ AI tools helped with research and project setup. All contributions are reviewed 
 ## License
 
 Code is released under the [MIT License](LICENSE). Map data © OpenStreetMap contributors, available under the
-[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/trees.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json`, `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json), `tests/unit/records/` and the outlines in `world.config.json`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Aerial photo: USDA NAIP 2023, via USGS. Virginia Tech names, logos and marks belong to
+[Open Database License](https://www.openstreetmap.org/copyright). The baked map files in `public/data/`, and `tools/roofs.json`, `tools/trees.json`, `tools/town-heights.json`, `tools/boundary.json`, `tools/roads.json`, `tools/signs.json`, `src/realistic/signs-data.js`, `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json), `tests/unit/records/` and the outlines in `world.config.json`, are databases derived from OpenStreetMap and are also available under the ODbL. Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). Building heights: Town of Blacksburg (CC0). Aerial photo: USDA NAIP 2023, via USGS. Virginia Tech names, logos and marks belong to
 Virginia Tech and are not covered by this license.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePlaces, onePerPlace, areaOf, labelled, arrivalSpot, sidesOf, doorsOf, onStreet, awayFrom, ruleDoors, foodQuery, loadFronts } from '../../tools/lib/food.mjs';
+import { parsePlaces, parseShops, apart, onePerPlace, areaOf, labelled, arrivalSpot, sidesOf, doorsOf, onStreet, awayFrom, ruleDoors, foodQuery, loadFronts } from '../../tools/lib/food.mjs';
 import { decodeBuildings } from '../../src/shared/tiledata.js';
 import { surroundings, frontOf } from '../../src/realistic/site.js';
 import { config } from '../../tools/lib/terrain.mjs';
@@ -18,17 +18,50 @@ const answer = {
   ],
 };
 
-test('the query asks for food and bakeries in the town box, with centres', () => {
+test('the one query asks for food, bakeries, breweries, shops and shows in the town box, with centres', () => {
   const q = foodQuery();
   assert.match(q, /\[bbox:[\d.,-]+\]/);
   assert.match(q, /nwr\["amenity"~"\^\(restaurant\|cafe\|bar\|pub\|fast_food\|ice_cream\|food_court\|biergarten\)\$"\]/);
-  assert.match(q, /nwr\["shop"~"\^\(bakery\|pastry\)\$"\]/);
+  for (const part of ['nwr["craft"="brewery"];', 'nwr["shop"];', 'nwr["amenity"~"^(cinema|theatre|arts_centre)$"];',
+    'nwr["tourism"~"^(museum|gallery)$"];', 'nwr["leisure"="amusement_arcade"];']) assert.ok(q.includes(part), part);
   assert.match(q, /out center tags;/);
 });
 
 test('parses nodes, ways and relations', () => {
   const got = parsePlaces(answer);
   assert.deepEqual(got.map((p) => [p.id, p.kind, p.lat]), [['n1', 'cafe', 37.23], ['w2', 'fast food', 37.231], ['r3', 'bakery', 37.232], ['n7', 'bar', 37.23]]);
+});
+
+const node = (id, tags) => ({ type: 'node', id, lat: 37.23, lon: -80.41, tags });
+const elements = (...list) => ({ elements: list.map((tags, i) => node(i + 1, tags)) });
+
+test('a brewery is a place to drink, unless the map says it is something else first', () => {
+  const got = parsePlaces(elements({ craft: 'brewery', name: 'Made-up Ales' }, { craft: 'brewery', amenity: 'pub', name: 'Made-up Taps' }, { craft: 'sawmill', name: 'Made-up Saws' }));
+  assert.deepEqual(got.map((p) => p.kind), ['brewery', 'pub']);
+});
+
+test('shops and shows get their kind from the table, and nothing else is listed', () => {
+  const tags = [{ shop: 'books' }, { shop: 'jewelry' }, { shop: 'convenience' }, { shop: 'health_food' }, { shop: 'country_store' },
+    { amenity: 'cinema' }, { amenity: 'theatre' }, { amenity: 'arts_centre' }, { tourism: 'museum' }, { tourism: 'gallery' }, { leisure: 'amusement_arcade' }];
+  assert.deepEqual(parseShops(elements(...tags.map((t, i) => ({ ...t, name: `Made-up ${i}` })))).map((p) => p.kind),
+    ['books', 'jewelry', 'market', 'food shop', 'garden', 'cinema', 'theater', 'theater', 'museum', 'gallery', 'arcade']);
+  const not = [{ shop: 'tobacco' }, { shop: 'e-cigarette' }, { shop: 'cannabis' }, { shop: 'erotic' }, { shop: 'alcohol' }, { shop: 'hairdresser' },
+    { shop: 'beauty' }, { shop: 'tattoo' }, { shop: 'car_repair' }, { shop: 'laundry' }, { shop: 'storage_rental' }, { shop: 'mall' }, { office: 'company' }];
+  assert.deepEqual(parseShops(elements(...not.map((t) => ({ ...t, name: 'Made-up' })))), []);
+});
+
+test('no chain by its brand tag, no place that is gone and no food place among the shops', () => {
+  assert.deepEqual(parseShops(elements(
+    { shop: 'clothes', name: 'A', brand: 'Made-up' }, { shop: 'clothes', name: 'B', 'brand:wikidata': 'Q1' }, { shop: 'books', name: 'C', disused: 'yes' },
+    { shop: 'books', name: 'D', 'was:shop': 'books' }, { 'disused:tourism': 'museum', tourism: 'museum', name: 'E' }, { shop: 'books' },
+    { shop: 'books', amenity: 'cafe', name: 'F' }, { shop: 'gift', name: 'Dr. Made Up' },
+  )), []);
+});
+
+test('a place listed with the food, or on the map screen already, is not listed again', () => {
+  const s = (name, x, building = null) => ({ name, x, z: 0, building });
+  const got = apart([s('Twin', 10), s('Twin', 200), s('Inside', 90, 'w1'), s('Known Place', 0), s('Own', 0)], [s('twin ', 0), s('Inside', 0, 'w1')], ['known place']);
+  assert.deepEqual(got.map((p) => [p.name, p.x]), [['Twin', 200], ['Own', 0]]);
 });
 
 const at = (id, name, x, z, building = null) => ({ id, name, x, z, building, ids: [id] });
