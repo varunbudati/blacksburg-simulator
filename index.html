@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Blacksburg Simulator (unofficial)</title>
+<link rel="icon" href="data:,">
+<script>
+  // Says so when the game's own script did not load or could not run: nothing inside it can. It sets __mainRan when it
+  // does, and reports its own failures from then on. By `load`, a module script has run or never will.
+  addEventListener('load', () => {
+    if (window.__mainRan) return;
+    const $ = id => document.getElementById(id);
+    $('error-text').textContent = 'The game could not start because part of it did not load. Check your connection and reload. If that does not help, try a newer browser.';
+    $('error').hidden = false;
+    $('start').hidden = true;
+    $('loading').classList.add('done');
+    $('reload').onclick = () => location.reload();
+    $('reload').focus();
+  });
+</script>
+<style>[hidden]{display:none!important}html,body{color:#2b2326;background:#d6e4ea;height:100%;margin:0;font:15px/1.45 system-ui,sans-serif;overflow:hidden}#game{outline:none;width:100%;height:100%;display:block}body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}#credits,#error{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}#game,#touch{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}#touch{z-index:5;pointer-events:none;position:fixed;inset:0;overflow:hidden}#touch .stick{box-sizing:border-box;background:#2b232640;border:2px solid #fffc;border-radius:50%;width:112px;height:112px;position:absolute;top:-56px;left:-56px}#touch .knob{background:#ffffffd9;border-radius:50%;width:50px;height:50px;position:absolute;top:29px;left:29px}.screen{text-align:center;place-content:center;gap:14px;padding:24px;display:grid;position:fixed;inset:0}#loading{z-index:20;background:#f3eee6}#loading.done{display:none}#loading .track{background:#0000001f;border-radius:2px;width:240px;height:4px;margin:0 auto;overflow:hidden}#bar{transform-origin:0;background:#861f41;height:100%;transition:transform .3s;transform:scaleX(0)}#status{opacity:.7;min-height:1.4em}#start{z-index:10;color:#fff;cursor:pointer;touch-action:pan-y;overscroll-behavior:contain;padding:max(16px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));background:#2b232659;display:flex;overflow:auto}#start .panel{background:#20181cd1;border-radius:16px;gap:14px;max-width:460px;margin:auto;padding:28px 32px;display:grid;box-shadow:0 8px 32px #00000059}#start h1{letter-spacing:.01em;margin:0;font-size:clamp(28px,6vw,44px)}#start .go{background:#861f41;border-bottom:3px solid #e5751f;border-radius:999px;justify-self:center;padding:12px 28px;font-size:17px;font-weight:600}#start .small{margin:0;font-size:14px}#look,#quality{cursor:default;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;font-size:14px;display:flex}#look button,#quality button{color:#fff;font:inherit;cursor:pointer;touch-action:manipulation;background:0 0;border:1px solid #fff9;border-radius:999px;padding:8px 14px}#look button[aria-pressed=true],#quality button[aria-pressed=true]{background:#861f41;border-color:#e5751f;font-weight:600}.touch-only{display:none}@media (pointer:coarse){.touch-only{display:inline}.mouse-only{display:none}}#error{z-index:30;background:#f3eee6}#error p{max-width:460px;margin:0 auto}#reload{color:#fff;font:inherit;cursor:pointer;background:#861f41;border:0;border-radius:999px;justify-self:center;padding:10px 24px;font-weight:600}#toast{z-index:25;left:50%;top:max(16px, env(safe-area-inset-top));color:#fff;pointer-events:none;background:#2b2326d9;border-radius:8px;max-width:90vw;padding:8px 14px;font-size:13px;position:fixed;transform:translate(-50%)}#toast.over{z-index:27}#area-loading{z-index:24;color:#fff;pointer-events:none;background:#2b2326d9;border-radius:8px;padding:8px 14px;font-size:13px;position:fixed;bottom:20%;left:50%;transform:translate(-50%)}#prompt{z-index:24;color:#fff;white-space:nowrap;pointer-events:none;background:#2b2326d9;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:600;position:fixed;bottom:14%;left:50%;transform:translate(-50%)}#speed{z-index:6;left:calc(max(12px, env(safe-area-inset-left)) + 82px);top:calc(max(12px, env(safe-area-inset-top)) + 170px);white-space:nowrap;color:#fff;font-variant-numeric:tabular-nums;pointer-events:none;background:#2b2326b3;border-radius:8px;padding:4px 10px;font-size:15px;font-weight:600;position:fixed;transform:translate(-50%)}#start .link{color:#fff;font:inherit;cursor:pointer;background:0 0;border:0;justify-self:center;padding:2px 6px;font-size:14px;text-decoration:underline}#no-script{z-index:30;background:#f3eee6}#credits{z-index:35;inset:max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));background:#2b232680;place-content:center;display:grid;position:fixed}#credits .panel{color:#2b2326;background:#f3eee6;border-radius:14px;gap:10px;max-width:520px;max-height:100%;padding:22px 26px;display:grid;overflow:auto;box-shadow:0 8px 32px #00000059}#credits h2{margin:0;font-size:20px}#credits ul{margin:0;padding-left:20px}#credits a{color:#861f41}#credits-close{color:#fff;font:inherit;cursor:pointer;background:#861f41;border:0;border-radius:999px;justify-self:start;padding:8px 20px;font-weight:600}#btn-camera,#btn-map{z-index:22;top:max(12px, env(safe-area-inset-top));right:max(12px, env(safe-area-inset-right));color:#fff;font:inherit;cursor:pointer;touch-action:manipulation;background:#861f41;border:0;border-bottom:3px solid #e5751f;border-radius:999px;padding:8px 14px;font-size:13px;font-weight:600;position:fixed}#btn-camera[aria-pressed=true]{background:#6b1833;box-shadow:inset 0 0 0 2px #fff}@media (hover:hover){#btn-camera:hover,#btn-map:hover{background:#9c2a4f}}#btn-camera:focus-visible,#btn-map:focus-visible{outline-offset:2px;outline:3px solid #fff;box-shadow:0 0 0 5px #861f41}#btn-map{top:calc(max(12px, env(safe-area-inset-top)) + 46px)}#minimap{z-index:6;left:max(12px, env(safe-area-inset-left));top:max(12px, env(safe-area-inset-top));pointer-events:none;border:2px solid #ffffffd9;border-radius:50%;width:160px;height:160px;position:fixed;box-shadow:0 2px 10px #00000059}#touch-car{--left:max(12px, env(safe-area-inset-left));--right:max(12px, env(safe-area-inset-right));--top:max(12px, env(safe-area-inset-top));--bottom:calc(env(safe-area-inset-bottom) + 32px);z-index:6;pointer-events:none;position:fixed;inset:0}#touch-car button{box-sizing:border-box;color:#fff;font:inherit;pointer-events:auto;touch-action:none;-webkit-tap-highlight-color:transparent;background:#2b23269e;border:2px solid #ffffffd9;border-radius:18px;padding:4px;font-size:15px;font-weight:600;position:absolute}#touch-car button.held{background:#861f41;border-color:#e5751f}#t-brake{right:var(--right);bottom:var(--bottom);width:104px;height:88px}#t-gas{right:var(--right);bottom:calc(var(--bottom) + 100px);width:104px;height:88px}#t-handbrake{right:calc(var(--right) + 116px);bottom:var(--bottom);width:76px;height:64px;font-size:12px!important}#t-enter{right:var(--right);bottom:var(--bottom);width:104px;height:72px}#t-exit{right:calc(var(--right) + 84px);top:var(--top);width:76px;height:64px}#t-reset{right:calc(var(--right) + 84px);top:calc(var(--top) + 72px);width:76px;height:64px}#t-steer{left:calc(var(--left) + 12px);bottom:calc(var(--bottom) + 20px);box-sizing:border-box;color:#fff;background:#2b23264d;border:2px solid #fff9;border-radius:999px;justify-content:space-between;align-items:center;width:min(144px,100vw - 236px);height:64px;padding:0 18px;font-size:22px;display:flex;position:absolute}#t-steer.taken{visibility:hidden}body.driving-touch #btn-camera,body.driving-touch #btn-map{box-sizing:border-box;border-radius:18px;width:76px;height:64px;padding:4px;line-height:1.2}body.driving-touch #btn-map{top:calc(max(12px, env(safe-area-inset-top)) + 72px)}body.driving-touch #btn-camera{font-size:0}body.driving-touch #btn-camera:after{content:"Camera";font-size:13px}@media (pointer:coarse){#toast{top:calc(max(12px, env(safe-area-inset-top)) + 212px);box-sizing:border-box;width:max-content;max-width:min(90vw,460px)}}@media (height<=500px){#minimap{width:110px;height:110px}#t-exit{right:calc(max(12px, env(safe-area-inset-right)) + 252px);top:max(12px, env(safe-area-inset-top))}#t-reset{right:calc(max(12px, env(safe-area-inset-right)) + 84px);top:max(12px, env(safe-area-inset-top))}body.driving-touch #btn-camera{right:calc(max(12px, env(safe-area-inset-right)) + 168px)}body.driving-touch #btn-map{top:max(12px, env(safe-area-inset-top))}#speed{left:calc(max(12px, env(safe-area-inset-left)) + 57px);top:calc(max(12px, env(safe-area-inset-top)) + 120px)}#start .panel{gap:7px;max-width:540px;padding:14px 24px}#start h1{font-size:24px}#start .go{padding:8px 24px;font-size:16px}#start .small,#look,#quality{font-size:13px}#look button,#quality button{padding:5px 12px}}#map{z-index:26;inset:0 0 calc(24px + env(safe-area-inset-bottom)) 0;touch-action:pan-y;overscroll-behavior:contain;padding:max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));background:#2b23268c;outline:none;display:flex;position:fixed;overflow:auto}#map .panel{box-sizing:border-box;background:#f3eee6;border-radius:14px;flex-direction:column;gap:6px;max-height:100%;margin:auto;padding:10px;display:flex;box-shadow:0 8px 32px #00000059}#map header{flex-wrap:wrap;flex:none;justify-content:space-between;align-items:center;gap:6px 10px;padding:0 4px;display:flex}#map-view{color:#861f41;font:inherit;cursor:pointer;touch-action:manipulation;background:#fff;border:1px solid #00000026;border-radius:999px;gap:2px;padding:2px;font-size:13px;display:flex}#map-view span{white-space:nowrap;border:1px solid #0000;border-radius:999px;padding:5px 12px}#map-view[data-view=campus] span:first-child,#map-view[data-view=town] span:last-child{color:#fff;background:#861f41;border-color:#e5751f;font-weight:600}#map-body{--side:clamp(240px, min(100vw - 48px, (100vh - 460px) * var(--aspect,1)), 640px);grid-template-columns:var(--side);touch-action:pan-y;overscroll-behavior:contain;place-content:start center;gap:10px 14px;min-height:0;padding:4px;display:grid;overflow:auto}@media (aspect-ratio>=1){#map-body{--side:clamp(220px, min(100vw - 340px, (100vh - 148px) * var(--aspect,1)), 720px);grid-template-columns:var(--side) minmax(180px, 260px)}}@media (aspect-ratio<=999/1000){#map-view{flex:1 0 calc(100% - 110px);order:1;justify-content:center}#map-view span{text-align:center;flex:1}#map-photo{order:1;margin-left:auto}}@media (aspect-ratio<=999/1000) and (width<=400px){#map header{column-gap:6px}#map-view,#map-photo{font-size:12px}#map-view{min-width:0}#map-view span{white-space:normal;flex:auto;padding:5px}#map-photo{padding:7px 9px}}@media (aspect-ratio<=999/1000){#map-body[data-view=food]{display:block}#map-body[data-view=food]>*{width:var(--side);margin:0 auto 10px}#map-body[data-view=food]>.view{z-index:1;background:#f3eee6;position:sticky;top:-4px;box-shadow:0 -4px 0 4px #f3eee6}}#map h2{margin:0;font-size:18px}#map-mine,#map-photo{color:#861f41;font:inherit;cursor:pointer;touch-action:manipulation;background:#fff;border:1px solid #861f41;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600}#map-photo[aria-pressed=true]{color:#fff;background:#861f41;box-shadow:inset 0 0 0 1px #e5751f}#map-close{color:#fff;font:inherit;cursor:pointer;touch-action:manipulation;background:#861f41;border:0;border-radius:999px;padding:8px 16px;font-size:13px;font-weight:600}#map .view{align-self:start;position:relative}#map .pic{position:relative}#map-photo-credit{text-align:right;opacity:.75;margin:2px 2px 0;font-size:11px;line-height:14px}@media (aspect-ratio>=1){#map .view{position:sticky;top:0}}#map-canvas{border-radius:8px;width:100%;display:block}#map-pins button{color:#fff;cursor:pointer;touch-action:manipulation;background:#861f41;border:2px solid #fff;border-radius:50%;width:22px;height:22px;padding:0;font:700 11px/1 system-ui,sans-serif;position:absolute;transform:translate(-50%,-50%)}#map-pins button.word{border-radius:999px;width:auto;margin-top:-26px;padding:0 8px}#map-pins button.word[data-side=below]{margin-top:26px}#map-me{pointer-events:none;width:28px;height:28px;position:absolute;transform:translate(-50%,-50%)}#map-body[data-photo] #map-pins button{box-shadow:0 0 0 1.5px #000000a6,0 1px 5px #0009}#map-body[data-photo] #map-me{filter:drop-shadow(0 0 1.5px #000)drop-shadow(0 0 1.5px #000)}#map-places{align-content:start;gap:4px;display:grid}#map-places h3{color:#861f41;margin:4px 0 0;font-size:13px}#map-places h3:first-child{margin-top:0}#map-places ol,#map-places ul{gap:4px;margin:0;padding:0;list-style:none;display:grid}#map-places button{width:100%;color:inherit;font:inherit;text-align:left;cursor:pointer;touch-action:pan-y;background:#fff;border:1px solid #00000026;border-radius:8px;align-items:center;gap:8px;padding:6px 8px;font-size:14px;display:flex}#map-places ol span{color:#fff;text-align:center;background:#861f41;border-radius:50%;flex:none;width:20px;height:20px;font-size:11px;font-weight:700;line-height:20px}:is(#map-food,#map-shops,#map-homes){gap:4px;display:grid}#map-places :is(#map-food,#map-shops,#map-homes) h3{margin:4px 0 0}#map-places :is(#map-food,#map-shops,#map-homes) button{flex-wrap:wrap;justify-content:space-between;gap:0 8px}:is(#map-food,#map-shops,#map-homes) b{overflow-wrap:anywhere;min-width:0;font-weight:400}:is(#map-food,#map-shops,#map-homes) small{opacity:.7;font-size:12px}:is(#map-food,#map-shops,#map-homes) button.area b,:is(#map-food,#map-shops,#map-homes) button.group b{font-weight:600}:is(#map-food,#map-shops,#map-homes) button.area b:before,:is(#map-food,#map-shops,#map-homes) button.group b:before{content:"▸";content:"▸" / "";color:#861f41;width:1.1em;display:inline-block}:is(#map-food,#map-shops,#map-homes) button[aria-expanded=true] b:before{content:"▾";content:"▾" / ""}:is(#map-food,#map-shops,#map-homes) ul ul{margin:4px 0 2px 12px}:is(#map-food,#map-shops,#map-homes) p{opacity:.75;margin:4px 2px 0;font-size:12px}@media (pointer:coarse){#map-places button{min-height:44px}}#map button:focus-visible{outline-offset:1px;outline:3px solid #e5751f}@media (pointer:coarse) and (height<=500px){#toast{top:calc(max(12px, env(safe-area-inset-top)) + 88px);max-width:min(100vw - 320px,460px)}}#credit{z-index:40;right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom);color:#2b2326;pointer-events:none;background:#ffffffbf;border-radius:6px 0 0;padding:3px 8px;font-size:11px;position:fixed}</style>
+  <script type="module" crossorigin src="./assets/index-CBU_934T.js"></script>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div id="touch"></div>
+<div id="touch-car">
+  <div id="t-steer" aria-hidden="true" hidden><span>&#9664;</span><span>&#9654;</span></div>
+  <button id="t-gas" type="button" hidden>Gas</button>
+  <button id="t-brake" type="button" hidden>Brake</button>
+  <button id="t-handbrake" type="button" hidden>Hand brake</button>
+  <button id="t-enter" type="button" hidden>Enter</button>
+  <button id="t-exit" type="button" hidden>Exit</button>
+  <button id="t-reset" type="button" hidden>Reset</button>
+</div>
+
+<div id="start" class="screen">
+  <div class="panel">
+    <h1>Blacksburg Simulator</h1>
+    <div class="go"><span class="mouse-only">Click to start</span><span class="touch-only">Tap to play</span></div>
+    <p class="small"><span class="mouse-only">W A S D or the arrow keys to walk, Shift to run, the mouse to look around, V to switch views. M opens the map. In a car: E to get in or out, R to go back to the road, Space for the handbrake. A game controller works too.</span><span class="touch-only">Left thumb to walk, pushed further to run. Right thumb to look around. The Map button jumps to places. Near a car, tap Enter. In a car: left thumb to steer, Gas and Brake under the right.</span></p>
+    <div id="look" role="group" aria-label="Look">
+      <span>Look</span>
+      <button type="button" value="classic">Classic</button>
+      <button type="button" value="realistic">Realistic</button>
+    </div>
+    <div id="quality" role="group" aria-label="Quality">
+      <span>Quality</span>
+      <button type="button" value="auto">Auto</button>
+      <button type="button" value="smooth">Smooth</button>
+      <button type="button" value="detailed">Detailed</button>
+    </div>
+    <button id="credits-link" class="link" type="button">Credits</button>
+    <p class="small">An unofficial fan project. It is not made by, affiliated with or endorsed by Virginia Tech.</p>
+  </div>
+</div>
+
+<div id="loading" class="screen">
+  <div class="track"><div id="bar"></div></div>
+  <div id="status">Loading</div>
+</div>
+
+<noscript><div id="no-script" class="screen"><p>This game needs JavaScript. Turn it on and reload the page.</p></div></noscript>
+
+<div id="error" class="screen" hidden>
+  <p id="error-text"></p>
+  <button id="reload" type="button">Reload</button>
+</div>
+
+<div id="credits" hidden>
+  <div class="panel" role="dialog" aria-label="Credits">
+    <h2>Credits</h2>
+    <ul>
+      <li>© OpenStreetMap contributors. Map data under the Open Database Licence (ODbL). <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">openstreetmap.org/copyright</a></li>
+      <li>Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).</li>
+      <li>Aerial photo: USDA NAIP 2023, via USGS. Map services and data available from U.S. Geological Survey, National Geospatial Program.</li>
+      <li>Building heights: Town of Blacksburg (CC0), and so are the outlines of new buildings and most names of homes.</li>
+      <li>Building, ground and bark pictures from ambientCG (ambientcg.com) and Poly Haven (polyhaven.com), CC0 1.0.</li>
+      <li>three.js, MIT licence.</li>
+      <li>Campus toolkit, MIT licence. Parts of the lighting, sky, building, landmark, debug, map-bake and loading screen code are adapted from it.</li>
+    </ul>
+    <a href="https://github.com/varunbudati/blacksburg-simulator/blob/main/CREDITS.md" target="_blank" rel="noopener">Full credits</a>
+    <a href="./licenses.txt" target="_blank" rel="noopener">Licence notices</a>
+    <button id="credits-close" type="button">Close</button>
+  </div>
+</div>
+
+<button id="btn-camera" type="button" aria-pressed="false" hidden>First-person view (V)</button>
+<button id="btn-map" type="button" aria-haspopup="dialog" hidden>Map<span class="mouse-only"> (M)</span></button>
+<canvas id="minimap" aria-hidden="true" hidden></canvas>
+<div id="hud-car" hidden>
+  <div id="prompt" role="status" hidden></div>
+  <div id="speed" hidden></div>
+</div>
+<div id="map" tabindex="-1" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-label="Map">
+    <header>
+      <h2>Map</h2>
+      <button id="map-view" type="button" data-view="campus"><span>Campus and downtown</span><span>Town</span></button>
+      <button id="map-photo" type="button" aria-pressed="false">Satellite</button>
+      <button id="map-mine" type="button" hidden>My pickup</button>
+      <button id="map-close" type="button">Close</button>
+    </header>
+    <div id="map-body">
+      <div class="view">
+        <div class="pic"><canvas id="map-canvas" aria-hidden="true"></canvas><div id="map-pins" aria-hidden="true"></div><canvas id="map-me" aria-hidden="true"></canvas></div>
+        <p id="map-photo-credit" hidden></p>
+      </div>
+      <div id="map-places"></div>
+    </div>
+  </div>
+</div>
+<div id="area-loading" role="status" hidden>Loading this area…</div>
+<div id="toast" role="status" hidden></div>
+<div id="credit">© OpenStreetMap contributors</div>
+
+</body>
+</html>
