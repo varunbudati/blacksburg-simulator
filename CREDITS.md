@@ -8,6 +8,8 @@ Map data comes from OpenStreetMap contributors, © OpenStreetMap contributors, a
 
 The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/trees.json` (trees found outside the map's outlines and woods), `tools/town-heights.json` (keyed by the map's ids), `tools/since.json` (the map ids in it), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids), `tools/homes.json` (apartments and student housing by the map's ids), `tools/bus.json` (the town bus's streets by name and its stops by the map's ids), in `public/materials/` `street-things.json`, `far-trees.bin`, `far-houses.bin` and `open-land.bin`, in `src/realistic/` `pavement-data.js`, `street-ages.js`, `street-names-data.js` and `water-levels.js`, and in `src/shared/` `lamp-posts.js` and `bus-swing.js`, `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), the outlines in `world.config.json` and the test pieces in `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json) and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
 
+The published map files in `data/` and `materials/` and the tables in the game's script are the database as the game uses it. The lists named above under `tools/`, `src/` and `tests/`, and `world.config.json`, are in the private source; anyone who wants one can ask by opening an issue in the public repository (https://github.com/varunbudati/blacksburg-simulator/issues).
+
 ## Places to eat and shops
 
 The places to eat and the shops and theaters on the map screen, their names, kinds and positions, are from OpenStreetMap, © OpenStreetMap contributors, under the Open Database Licence. `tools/food.mjs` makes `public/data/food.json` from them, which records the date of the map data and is also available under the ODbL. Places reported closed are left out, and from the shops also chains and places with no recent sign of being open; `tools/food-overrides.json` names each with its source. It also adds the few that the map does not have yet, each with its source, at the middle of their building on the map.
@@ -136,6 +138,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+### Vite
+
+The game is built with [Vite](https://vite.dev/), and a few lines of it in the built script load the script's pieces. It is under the MIT licence; the notice is in `public/licenses.txt`.
 
 ### Campus toolkit
 
