@@ -16,6 +16,16 @@ There are two looks, and the start screen switches between them. Realistic has s
 
 This repository holds the finished game as the website serves it. The source code is not published here.
 
+## Windows app
+
+The same game also comes as an app, in a window of its own, that plays without the internet. It is for Windows 10 or 11 on a 64-bit (x64) computer.
+
+**[Download it for Windows](https://github.com/varunbudati/blacksburg-simulator/releases/latest)**
+
+Take the file that ends in `setup.exe` to install it, or the zip to unpack it anywhere and start `Blacksburg Simulator.exe` from there.
+
+The app is not signed, so Windows does not know who made it and may show a blue "Windows protected your PC" box. **More info**, then **Run anyway**, starts it. Do that only for a copy from this page. The app does not look for updates: a newer version is a new download.
+
 ## Controls
 
 Walk with W A S D or the arrow keys and look with the mouse. Shift runs, V switches the view and M opens the map. A game controller works too, except for the map. On a touch screen, the left thumb walks and the right looks.
