@@ -6,11 +6,15 @@ Files named here under `tools/`, `src/` and `tests/` belong to the game's source
 
 Map data comes from OpenStreetMap contributors, © OpenStreetMap contributors, and is available under the Open Database Licence (ODbL): https://www.openstreetmap.org/copyright
 
-The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/trees.json` (trees found outside the map's outlines and woods), `tools/town-heights.json` (keyed by the map's ids), `tools/since.json` (the map ids in it), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids), `tools/homes.json` (apartments and student housing by the map's ids), `tools/bus.json` (the town bus's streets by name and its stops by the map's ids), `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), the outlines in `world.config.json` and the test pieces in `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json) and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
+The baked files in `public/data/` are derived from it, and so are `tools/roofs.json` (roofs on the map's outlines and ids), `tools/trees.json` (trees found outside the map's outlines and woods), `tools/town-heights.json` (keyed by the map's ids), `tools/since.json` (the map ids in it), `tools/boundary.json`, `tools/roads.json` (keyed by the map's ids), `tools/homes.json` (apartments and student housing by the map's ids), `tools/bus.json` (the town bus's streets by name and its stops by the map's ids), in `public/materials/` `street-things.json`, `far-trees.bin`, `far-houses.bin` and `open-land.bin`, in `src/realistic/` `pavement-data.js`, `street-ages.js`, `street-names-data.js` and `water-levels.js`, and in `src/shared/` `lamp-posts.js` and `bus-swing.js`, `src/realistic/fronts-data/` (map ids and wall corners from the map's outlines), the outlines in `world.config.json` and the test pieces in `tests/fixtures/` (roads/, car-starts.json and drillfield-lawn.json) and `tests/unit/records/` (cuts of the map; their ground heights and roofs are from USGS 3DEP): all are also available under the ODbL.
 
 ## Places to eat and shops
 
 The places to eat and the shops and theaters on the map screen, their names, kinds and positions, are from OpenStreetMap, © OpenStreetMap contributors, under the Open Database Licence. `tools/food.mjs` makes `public/data/food.json` from them, which records the date of the map data and is also available under the ODbL. Places reported closed are left out, and from the shops also chains and places with no recent sign of being open; `tools/food-overrides.json` names each with its source. It also adds the few that the map does not have yet, each with its source, at the middle of their building on the map.
+
+## Names on the map
+
+The names of streets, campus buildings, parks and ponds that the map screen writes, and its main roads, are from OpenStreetMap, © OpenStreetMap contributors, under the Open Database Licence. `tools/map-names.mjs` makes `public/data/map-names.json` from them, which records the date of the map data and is also available under the ODbL.
 
 ## Apartments and student housing
 
@@ -40,9 +44,13 @@ The terrain is baked from the U.S. Geological Survey 3D Elevation Program (3DEP)
 
 Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP). https://www.usgs.gov/3d-elevation-program
 
+The land from there to the horizon in the Realistic look (`public/materials/hills.bin`, made by `tools/hills/make.py`) has its heights from the same data, every 40 m; its woods and fields are told apart in the Survey's "USGS Imagery Only" map, also in the U.S. public domain.
+
 ## Aerial photo
 
 The satellite view of the map screen (`public/data/photo/`) is an aerial photo from the U.S. Department of Agriculture's National Agriculture Imagery Program (NAIP), Virginia 2023, taken at 0.6 m, which is in the U.S. public domain. `tools/photo.py` fetches it from the U.S. Geological Survey's image service and scales it down.
+
+From the same photo `tools/land.py` makes the open land round the town in the Realistic look: the colours of its fields (`public/materials/open-land.webp`), and where its trees and fences stand (`public/materials/open-land.bin`).
 
 USDA NAIP 2023, via USGS. Map services and data available from U.S. Geological Survey, National Geospatial Program. https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer
 
@@ -64,19 +72,40 @@ The fronts along College Avenue and Main Street are our own shapes, on the map's
 
 ## Building materials
 
-The Realistic look's wall and roof pictures (`public/materials/walls.webp`) are made by `tools/materials/make.py`. The photographs behind them are released under CC0 1.0 (public domain):
+The Realistic look's wall and roof pictures (`public/materials/walls.webp`, and `relief.webp` for the shape of their surfaces) are made by `tools/materials/make.py`. The photographs behind them are released under CC0 1.0 (public domain):
 
-- ambientCG, https://ambientcg.com: [Bricks085](https://ambientcg.com/view?id=Bricks085), [WoodSiding009](https://ambientcg.com/view?id=WoodSiding009), [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017), [Concrete034](https://ambientcg.com/view?id=Concrete034), [RoofingTiles003](https://ambientcg.com/view?id=RoofingTiles003) and [Gravel022](https://ambientcg.com/view?id=Gravel022). CC0 1.0.
-- Poly Haven, https://polyhaven.com: [red_brick_03](https://polyhaven.com/a/red_brick_03), [box_profile_metal_sheet](https://polyhaven.com/a/box_profile_metal_sheet) and [grey_roof_tiles_02](https://polyhaven.com/a/grey_roof_tiles_02). CC0 1.0.
+- ambientCG, https://ambientcg.com: [WoodSiding009](https://ambientcg.com/view?id=WoodSiding009), [PaintedPlaster017](https://ambientcg.com/view?id=PaintedPlaster017), [Concrete034](https://ambientcg.com/view?id=Concrete034), [Gravel040](https://ambientcg.com/view?id=Gravel040), [Gravel022](https://ambientcg.com/view?id=Gravel022) and [Rock050](https://ambientcg.com/view?id=Rock050). CC0 1.0.
+- Poly Haven, https://polyhaven.com: [rough_block_wall](https://polyhaven.com/a/rough_block_wall), [red_brick](https://polyhaven.com/a/red_brick), [brick_wall_10](https://polyhaven.com/a/brick_wall_10) and [grey_roof_tiles_02](https://polyhaven.com/a/grey_roof_tiles_02). CC0 1.0.
 
-The Hokie Stone is our own pattern, drawn by `tools/materials/hokie.py`; no photograph is used for it.
+The Hokie Stone is laid by our own code (`src/realistic/ashlar.js`): the sizes, the colours and the order of its blocks are ours, and only the split faces of the blocks are cut out of a photograph (rough_block_wall, by `tools/materials/hokie.py`). The shrubs, the rooms behind the shop windows and what stands in them are our own drawing too.
 
-Its ground pictures (`public/materials/ground.webp`) are made by `tools/materials/ground.py` from these photographs, also CC0 1.0; the fallen leaves on the woodland floor are drawn by the script:
+Its ground pictures (`public/materials/ground.webp`, `ground-relief.webp` and `ground-leaves.webp`, and a sharper sheet for Ultra) are made by `tools/materials/ground.py` from these photographs, also CC0 1.0:
 
-- ambientCG: [Grass004](https://ambientcg.com/view?id=Grass004), [Asphalt031](https://ambientcg.com/view?id=Asphalt031) and [Concrete034](https://ambientcg.com/view?id=Concrete034). CC0 1.0.
-- Poly Haven: [red_brick_floor](https://polyhaven.com/a/red_brick_floor). CC0 1.0.
+- ambientCG: [Grass004](https://ambientcg.com/view?id=Grass004), [Ground003](https://ambientcg.com/view?id=Ground003), [Ground037](https://ambientcg.com/view?id=Ground037), [LeafSet012](https://ambientcg.com/view?id=LeafSet012), [LeafSet027](https://ambientcg.com/view?id=LeafSet027), [LeafSet028](https://ambientcg.com/view?id=LeafSet028) and [LeafSet030](https://ambientcg.com/view?id=LeafSet030). CC0 1.0.
+- Poly Haven: [leaves_forest_ground](https://polyhaven.com/a/leaves_forest_ground), [river_small_rocks](https://polyhaven.com/a/river_small_rocks), [brown_mud_02](https://polyhaven.com/a/brown_mud_02), [asphalt_02](https://polyhaven.com/a/asphalt_02) and [brushed_concrete_03](https://polyhaven.com/a/brushed_concrete_03). CC0 1.0.
 
-The leaves of its trees (`public/materials/leaves.webp`) are our own drawing, made by `tools/materials/leaves.py`; only the bark comes from a photograph, ambientCG's [Bark014](https://ambientcg.com/view?id=Bark014), CC0 1.0.
+The bricks, joints, cracks and painted lines on the ground, the ripples of its water, the stones, rushes, shrubs and blades of grass are our own shapes and patterns. How high each pond and stream stands (`src/realistic/water-levels.js`, made by `tools/water.mjs`) comes from the elevation data above.
+
+Its street pictures (`public/materials/streets.webp`, `streets-relief.webp` and `streets-wear.webp`, and sharper ones for Ultra) are made by `tools/materials/streets.py` from these photographs, also CC0 1.0; the cracks are drawn by the script:
+
+- ambientCG: [Asphalt032](https://ambientcg.com/view?id=Asphalt032), [Asphalt015](https://ambientcg.com/view?id=Asphalt015), [Concrete048](https://ambientcg.com/view?id=Concrete048) and [PavingStones118](https://ambientcg.com/view?id=PavingStones118). CC0 1.0.
+
+The traffic lights, signs, lamps, poles, benches and the other things along its streets are our own shapes. Where the poles, hydrants, letter boxes and the like stand is a rule of ours (`tools/street-things.mjs`), not a survey.
+
+Its sky (`public/materials/sky.webp`, and a sharper one for Ultra) is made by `tools/sky/make.py` from one photograph, Poly Haven's [kloofendal_48d_partly_cloudy_puresky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), CC0 1.0. The strength and colour of the light come from the same photograph.
+
+Its trees (`public/materials/trees.bin`) are grown by our own code, `tools/foliage/`; no model of a tree is used. The sprays of leaves on them (`foliage.webp` and `foliage-tilt.webp`, and sharper ones for Ultra) are put together by the same tools out of single leaves cut from these photographs, and the bark beside them comes from photographs too, all CC0 1.0. The needles of its pines and spruces are our own drawing.
+
+- ambientCG, leaves: [LeafSet010](https://ambientcg.com/view?id=LeafSet010), [LeafSet014](https://ambientcg.com/view?id=LeafSet014), [LeafSet016](https://ambientcg.com/view?id=LeafSet016), [LeafSet019](https://ambientcg.com/view?id=LeafSet019), [LeafSet022](https://ambientcg.com/view?id=LeafSet022), [LeafSet024](https://ambientcg.com/view?id=LeafSet024), [LeafSet027](https://ambientcg.com/view?id=LeafSet027) and [LeafSet030](https://ambientcg.com/view?id=LeafSet030). CC0 1.0.
+- Poly Haven, bark: [bark_willow_02](https://polyhaven.com/a/bark_willow_02), [bark_brown_02](https://polyhaven.com/a/bark_brown_02), [chinese_hackberry_bark](https://polyhaven.com/a/chinese_hackberry_bark), [pine_bark](https://polyhaven.com/a/pine_bark) and [chinese_cedar_bark](https://polyhaven.com/a/chinese_cedar_bark). CC0 1.0.
+
+## People
+
+The figures of the Realistic look (`public/materials/people/`, and sharper ones for Ultra) are made by `tools/people/`. Their bodies start from the MakeHuman project's base mesh, shape targets, skeleton weights and skin pictures, and their hair, eyelashes and eyebrows on the asset packs' sheets, which their authors have released under CC0 1.0 (public domain): http://www.makehumancommunity.org. Only those asset files are used, read by our own scripts, and none of the program itself. The clothes, shoes, caps and bags are our own: cut and hung on the bodies by the same scripts, and plain, with no marks. The people are made up and are meant to look like nobody.
+
+## Cars
+
+The cars, the pickup, the van and the bus of the Realistic look (`public/materials/cars.bin`, and finer ones for Ultra) are our own, made by `tools/cars/`: plain types that follow no maker's car, with no maker's marks or lettering; their number plates carry marks that are no letters. The people who sit in them are cut from the figures above.
 
 ## Software
 

@@ -77,8 +77,14 @@ Map and elevation data
 
 Map data © OpenStreetMap contributors, available under the Open Database
 Licence (ODbL): https://www.openstreetmap.org/copyright
-The map files in data/ are a database derived from OpenStreetMap and are
-also available under the ODbL.
+The map files in data/, and in materials/ street-things.json, far-trees.bin,
+far-houses.bin and open-land.bin, are databases derived from OpenStreetMap and
+are also available under the ODbL.
 
 Elevation data courtesy of the U.S. Geological Survey, 3D Elevation Program (3DEP).
-Building, ground and bark pictures from ambientCG (https://ambientcg.com) and Poly Haven (https://polyhaven.com), CC0 1.0.
+
+Aerial photo (public domain): the fields of the open land round the town and the map screen's satellite view are made from the U.S.
+Department of Agriculture's National Agriculture Imagery Program, Virginia 2023, via the U.S. Geological Survey.
+The bodies and skin of the figures start from the MakeHuman project's base mesh, targets, weights and skins (http://www.makehumancommunity.org), CC0 1.0.
+The people in the cars are cut from those figures; the cars themselves are our own.
+Building, ground, street, leaf and bark pictures from ambientCG (https://ambientcg.com) and Poly Haven (https://polyhaven.com), CC0 1.0.
