@@ -107,7 +107,7 @@ The figures of the Realistic look (`public/materials/people/`, and sharper ones 
 
 ## Cars
 
-The cars, the pickup, the van and the bus of the Realistic look (`public/materials/cars.bin`, and finer ones for Ultra) are our own, made by `tools/cars/`: plain types that follow no maker's car, with no maker's marks or lettering; their number plates carry marks that are no letters. The people who sit in them are cut from the figures above.
+The cars, the pickup, the van and the bus of the Realistic look (`public/materials/cars.bin`, the files of single bodies in `public/materials/cars/`, and finer ones for Ultra) are our own, made by `tools/cars/`: plain types that follow no maker's car, with no maker's marks or lettering; their number plates carry marks that are no letters. The people who sit in them are cut from the figures above.
 
 ## Software
 

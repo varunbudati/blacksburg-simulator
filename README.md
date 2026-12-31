@@ -24,13 +24,15 @@ The same game also comes as an app, in a window of its own, that plays without t
 
 Take the file that ends in `setup.exe` to install it, or the zip to unpack it anywhere and start `Blacksburg Simulator.exe` from there.
 
-The app is not signed, so Windows does not know who made it and may show a blue "Windows protected your PC" box. **More info**, then **Run anyway**, starts it. Do that only for a copy from this page. The app does not look for updates: a newer version is a new download.
+The app is not signed, so Windows does not know who made it and may show a blue "Windows protected your PC" box. **More info**, then **Run anyway**, starts it. Do that only for a copy from this page. The app does not look for updates: a newer version is a new download. It can be behind the game in your browser, and lack some of what this page tells of.
 
 ## Controls
 
-Walk with W A S D or the arrow keys and look with the mouse. Shift runs, V switches the view and M opens the map. A game controller works too, except for the map. On a touch screen, the left thumb walks and the right looks.
+Walk with W A S D or the arrow keys and look with the mouse. Shift runs, V switches the view and M opens the map, where one click on any point or place takes you there. A game controller works too, except for the map. On a touch screen, the left thumb walks and the right looks. In a car the left thumb steers, Gas, Brake and Hand brake are under the right, and Exit, Camera, Reset and Map are at the top.
 
-You can drive two cars: a pickup on Drillfield Drive, behind you when you start, and a small car on College Avenue. Walk up to one and press E (on a touch screen, tap Enter). The other parked cars cannot be driven.
+You can drive two cars. Yours is a blue pickup at first, on Drillfield Drive, behind you when you start. A spare green hatchback waits on College Avenue. Walk up to one and press E (on a touch screen, tap Enter). The other parked cars cannot be driven.
+
+You can choose your own car: a hatchback, sedan, crossover, SUV, pickup or minivan, in one of ten colors. Press C or the Car button, or choose Change car on the map. On a touch screen, in a car, use Change car on the map. Each body drives in its own way. The choice is remembered on your computer or phone. If your car is not beside you, it is brought nearer where it can be, and stays there. If you are sitting in it, you stay in it. From the green hatchback you are shown your own car: take it, or keep the green one.
 
 | Key | In a car |
 |---|---|
@@ -38,10 +40,11 @@ You can drive two cars: a pickup on Drillfield Drive, behind you when you start,
 | S or down | brake, then reverse |
 | A and D, or left and right | steer |
 | Space | handbrake |
-| E | get out |
+| E | get out (a rolling car is braked to a stop first) |
 | R | back to the road |
 | V | the view from behind, or from the driver's seat |
-| M | the map |
+| C | choose your car and its color |
+| M | the map; a click on any point of it, or on a place, takes you there on foot, and your car to a parking place or the roadside nearby |
 
 ## What is not exact
 
