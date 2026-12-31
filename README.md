@@ -24,7 +24,11 @@ The same game also comes as an app, in a window of its own, that plays without t
 
 Take the file that ends in `setup.exe` to install it, or the zip to unpack it anywhere and start `Blacksburg Simulator.exe` from there.
 
-The app is not signed, so Windows does not know who made it and may show a blue "Windows protected your PC" box. **More info**, then **Run anyway**, starts it. Do that only for a copy from this page. The app does not look for updates: a newer version is a new download. It can be behind the game in your browser, and lack some of what this page tells of.
+The app is not signed, so Windows does not know who made it and may show a blue "Windows protected your PC" box. **More info**, then **Run anyway**, starts it. Do that only for a copy from this page.
+
+The installed app updates itself. Each time it starts, it looks here on GitHub for a newer version and downloads it while you play, up to about 160 MB. The new version goes in when you close the game. A small window shows while it installs: wait until it is gone before you start the game again. An update needs about 1 GB free on the disk. Without the internet, the game plays on as it is.
+
+The zip does not update itself, and neither does version 0.1.0: download the next version here by hand. If the game does not start after an update, run the newest setup from this page; your settings stay. The app can be behind the game in your browser, and lack some of what this page tells of.
 
 ## Controls
 
