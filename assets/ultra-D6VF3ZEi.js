@@ -1,4 +1,4 @@
-import{a as e,i as t,n,o as r,r as i}from"./realistic-Ccjs4u-c.js";import{$a as a,$o as o,Ba as s,It as c,Mt as l,Oi as u,Pa as d,Rn as f,Xn as p,ai as m,as as h,ea as g,fs as _,is as v,no as y,oi as b,pn as x,rs as S,vi as C,xn as w,zr as T}from"./road-mesh-COzFBHNc.js";var E=4,D=`
+import{a as e,i as t,n,o as r,r as i}from"./realistic-W2MUxAx4.js";import{$a as a,$o as o,Ba as s,It as c,Mt as l,Oi as u,Pa as d,Rn as f,Xn as p,ai as m,as as h,ea as g,fs as _,is as v,no as y,oi as b,pn as x,rs as S,vi as C,xn as w,zr as T}from"./road-mesh-COzFBHNc.js";var E=4,D=`
 void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`,O=`
 uniform sampler2D uPicture, uShade, uGlow;
 uniform vec2 uTexel;
