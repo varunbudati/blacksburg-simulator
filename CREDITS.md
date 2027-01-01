@@ -94,12 +94,16 @@ Its street pictures (`public/materials/streets.webp`, `streets-relief.webp` and 
 
 The traffic lights, signs, lamps, poles, benches and the other things along its streets are our own shapes. Where the poles, hydrants, letter boxes and the like stand is a rule of ours (`tools/street-things.mjs`), not a survey.
 
-Its sky (`public/materials/sky.webp`, and a sharper one for Ultra) is made by `tools/sky/make.py` from one photograph, Poly Haven's [kloofendal_48d_partly_cloudy_puresky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky), CC0 1.0. The strength and colour of the light come from the same photograph.
+Its skies are made by `tools/sky/make.py` from photographs, all CC0 1.0 from Poly Haven, and the strength and colour of each one's light come from the same photograph. The sky of a fair afternoon (`public/materials/sky.webp`, and a sharper one for Ultra) is [kloofendal_48d_partly_cloudy_puresky](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky). The other four (`public/materials/skies/`) are [kloofendal_43d_clear_puresky](https://polyhaven.com/a/kloofendal_43d_clear_puresky) for a clear sky, [sunflowers_puresky](https://polyhaven.com/a/sunflowers_puresky) for a mostly cloudy one, [overcast_soil_puresky](https://polyhaven.com/a/overcast_soil_puresky) for an overcast one and [kloofendal_misty_morning_puresky](https://polyhaven.com/a/kloofendal_misty_morning_puresky) for mist and fog.
 
 Its trees (`public/materials/trees.bin`) are grown by our own code, `tools/foliage/`; no model of a tree is used. The sprays of leaves on them (`foliage.webp` and `foliage-tilt.webp`, and sharper ones for Ultra) are put together by the same tools out of single leaves cut from these photographs, and the bark beside them comes from photographs too, all CC0 1.0. The needles of its pines and spruces are our own drawing.
 
 - ambientCG, leaves: [LeafSet010](https://ambientcg.com/view?id=LeafSet010), [LeafSet014](https://ambientcg.com/view?id=LeafSet014), [LeafSet016](https://ambientcg.com/view?id=LeafSet016), [LeafSet019](https://ambientcg.com/view?id=LeafSet019), [LeafSet022](https://ambientcg.com/view?id=LeafSet022), [LeafSet024](https://ambientcg.com/view?id=LeafSet024), [LeafSet027](https://ambientcg.com/view?id=LeafSet027) and [LeafSet030](https://ambientcg.com/view?id=LeafSet030). CC0 1.0.
 - Poly Haven, bark: [bark_willow_02](https://polyhaven.com/a/bark_willow_02), [bark_brown_02](https://polyhaven.com/a/bark_brown_02), [chinese_hackberry_bark](https://polyhaven.com/a/chinese_hackberry_bark), [pine_bark](https://polyhaven.com/a/pine_bark) and [chinese_cedar_bark](https://polyhaven.com/a/chinese_cedar_bark). CC0 1.0.
+
+## Weather
+
+The Live weather is Blacksburg's latest report from the US National Weather Service, station KBCB (Virginia Tech's airport), which is in the U.S. public domain. The player's browser, or the Windows app, asks https://api.weather.gov for it. The request is the same for everybody: it carries no name, no cookie and nothing about your game. As with any web address your browser visits, the service sees your internet address and which browser you use.
 
 ## People
 

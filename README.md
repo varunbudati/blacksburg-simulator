@@ -16,9 +16,15 @@ There are two looks, and the start screen switches between them. Realistic has s
 
 This repository holds the finished game as the website serves it. The source code is not published here.
 
+## Weather
+
+The sky, the light, the air and the wind follow the weather outside in Blacksburg. The start screen's Weather row has Live, which is the first choice, and Clear, Cloudy, Overcast, Fog and Windy; the town changes at once, and the choice is remembered on your computer or phone. With Live, a line under the row says what it is like outside. When it rains or snows there, the game shows that hour's sky, air and wind, not yet the rain or snow itself.
+
+For Live, your browser, or the Windows app, asks the US National Weather Service (`api.weather.gov`, station KBCB) for Blacksburg's latest report: when the game starts, and then about every twenty minutes while it is on screen. The request is the same for everybody: it carries no name, no cookie and nothing about you or your game. As with any web address you visit, the service sees your internet address and which browser you use (the app gives itself as a plain Chrome browser, not by its own name). If it cannot be reached, it is a fair afternoon. With any other choice nothing is asked.
+
 ## Windows app
 
-The same game also comes as an app, in a window of its own, that plays without the internet. It is for Windows 10 or 11 on a 64-bit (x64) computer.
+The same game also comes as an app, in a window of its own, that plays without the internet too. With the internet it has the Live weather, the one thing the game asks for there (see Weather); choose another weather and it asks for nothing. It is for Windows 10 or 11 on a 64-bit (x64) computer.
 
 **[Download it for Windows](https://github.com/varunbudati/blacksburg-simulator/releases/latest)**
 
@@ -26,7 +32,7 @@ Take the file that ends in `setup.exe` to install it, or the zip to unpack it an
 
 The app is not signed, so Windows does not know who made it and may show a blue "Windows protected your PC" box. **More info**, then **Run anyway**, starts it. Do that only for a copy from this page.
 
-The installed app updates itself. Each time it starts, it looks here on GitHub for a newer version and downloads it while you play, up to about 160 MB. The new version goes in when you close the game. A small window shows while it installs: wait until it is gone before you start the game again. An update needs about 1 GB free on the disk. Without the internet, the game plays on as it is.
+The installed app updates itself. Each time it starts, it looks here on GitHub for a newer version and downloads it while you play, up to about 160 MB. The new version goes in when you close the game. A small window shows while it installs: wait until it is gone before you start the game again. An update needs about 1 GB free on the disk. Without the internet, the game plays on as it is. An installed copy of version 0.2.0 gets version 0.3.0, which has the Live weather, by itself.
 
 The zip does not update itself, and neither does version 0.1.0: download the next version here by hand. If the game does not start after an update, run the newest setup from this page; your settings stay. The app can be behind the game in your browser, and lack some of what this page tells of.
 
