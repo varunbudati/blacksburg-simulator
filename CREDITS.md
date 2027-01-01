@@ -103,7 +103,7 @@ Its trees (`public/materials/trees.bin`) are grown by our own code, `tools/folia
 
 ## Weather
 
-The Live weather is Blacksburg's latest report from the US National Weather Service, station KBCB (Virginia Tech's airport), which is in the U.S. public domain. The player's browser, or the Windows app, asks https://api.weather.gov for it. The request is the same for everybody: it carries no name, no cookie and nothing about your game. As with any web address your browser visits, the service sees your internet address and which browser you use.
+The Live weather is Blacksburg's latest report from the US National Weather Service, station KBCB (Virginia Tech's airport), which is in the U.S. public domain. Where snow falls, fell or can lie, the depth on the ground is taken from the daily climate report of the service's Blacksburg office and the last three days of the station's reports, also in the public domain. The player's browser asks https://api.weather.gov for them; the Windows app asks only for the latest report. The requests are the same for everybody: they carry no name, no cookie and nothing about your game. As with any web address your browser visits, the service sees your internet address and which browser you use.
 
 ## People
 
