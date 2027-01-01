@@ -18,13 +18,13 @@ This repository holds the finished game as the website serves it. The source cod
 
 ## Weather
 
-The sky, the light, the air and the wind follow the weather outside in Blacksburg. The start screen's Weather row has Live, which is the first choice, and Clear, Cloudy, Overcast, Fog and Windy; the town changes at once, and the choice is remembered on your computer or phone. With Live, a line under the row says what it is like outside. When it rains or snows there, the game shows that hour's sky, air and wind, not yet the rain or snow itself.
+The sky, the light, the air and the wind follow the weather outside in Blacksburg. The start screen's Weather row has Live, which is the first choice, and Clear, Cloudy, Overcast, Rain, Fog and Windy; the town changes at once, and the choice is remembered on your computer or phone. With Live, a line under the row says what it is like outside. When it rains there, it rains in the game, and the ground gets wet and dries again. When it snows, the game shows that hour's sky, air and wind, not yet the snow itself. Rain, picked in the row, wets the town in under a minute and fills the puddles in about three; where your device asks for less motion, the town is simply wet.
 
 For Live, your browser, or the Windows app, asks the US National Weather Service (`api.weather.gov`, station KBCB) for Blacksburg's latest report: when the game starts, and then about every twenty minutes while it is on screen. The request is the same for everybody: it carries no name, no cookie and nothing about you or your game. As with any web address you visit, the service sees your internet address and which browser you use (the app gives itself as a plain Chrome browser, not by its own name). If it cannot be reached, it is a fair afternoon. With any other choice nothing is asked.
 
 ## Windows app
 
-The same game also comes as an app, in a window of its own, that plays without the internet too. With the internet it has the Live weather, the one thing the game asks for there (see Weather); choose another weather and it asks for nothing. It is for Windows 10 or 11 on a 64-bit (x64) computer.
+The same game also comes as an app, in a window of its own, that plays without the internet too. With the internet it has the Live weather, the one thing the game asks for there (see Weather); choose another weather and it asks for nothing. What is new comes to the website first, and to the app with its next version. It is for Windows 10 or 11 on a 64-bit (x64) computer.
 
 **[Download it for Windows](https://github.com/varunbudati/blacksburg-simulator/releases/latest)**
 
